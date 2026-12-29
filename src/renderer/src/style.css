@@ -119,6 +119,7 @@ nav button.active, nav button.active:hover:not(:disabled) { background: none; co
 .panel-head { padding: 8px 8px 0; border-bottom: 1px solid var(--line); }
 .foot { padding: 12px 14px; border-top: 1px solid var(--line); }
 .foot > button { width: 100%; min-height: 32px; }
+.foot-note { margin: 8px 0 0; font-size: 12px; }
 .exporting { display: grid; gap: 6px; }
 .panel { overflow: hidden auto; scrollbar-gutter: stable; padding: 14px; flex: 1; }
 .panel > button + .info { margin-top: 12px; }

@@ -1,5 +1,6 @@
-import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { encodedPieces } from '../core/reuse'
 import { buildRoute, type Fps, type Piece, pointAtRideTime, toRouteGpx, toRouteXml } from '../core/route'
 import type { RideTrack } from '../core/track'
 import { placeTexts } from '../core/texts'
@@ -10,6 +11,12 @@ import { PREVIEW_CROP, previewPicture } from './picture'
 
 export interface ExportItem {
     id: string
+    /** if it is another one than that of the job */
+    dir?: string
+    /** describes the content of the video, see `videoKey` */
+    key?: string
+    /** The video that exists already, only the files next to it are written. `move`: it is an earlier export in the same folder, its other files are replaced */
+    reuse?: { video: string, base: string, size: number, frames: number[], move: boolean }
     title: string
     /** file name without extension */
     base: string
@@ -45,7 +52,7 @@ export interface ExportProgress {
     /** size of all videos so far */
     bytes: number
 }
-export interface ExportedRoute { id: string, title: string, xml: string, video: string, preview: string, distance: number, ascent: number, duration: number }
+export interface ExportedRoute { dir: string, base: string, key?: string, frames: number[], size: number, id: string, title: string, xml: string, video: string, preview: string, distance: number, ascent: number, duration: number }
 
 export const exportedFiles = (base: string) => [`${base}.xml`, `${base}.gpx`, `${base}.mp4`, `${base}_preview.jpg`]
 
@@ -86,9 +93,13 @@ const filters = (s: ExportSettings) => [
 
 export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportProgress) => void, signal?: AbortSignal): Promise<ExportedRoute[]> => {
     const { settings, track } = job
+    const dirOf = (item: ExportItem) => item.dir ?? job.dir
     // find problems before the video is encoded, that can take hours
     for (const item of job.items) {
-        try { buildRoute(item.pieces, track, item.fps) }
+        const [, , target] = exportedFiles(item.base).map(f => path.join(dirOf(item), f)), same = (file: string) => path.relative(file, target) === ''
+        if (!item.reuse && item.pieces.some(p => same(p.path))) throw new Error(`"${item.title}": the export would overwrite its own recording, please choose another folder`)
+        if (item.reuse && (await stat(item.reuse.video).catch(() => undefined))?.size !== item.reuse.size) throw new Error(`"${item.title}": the exported video has been changed or moved`)
+        try { buildRoute(item.reuse ? encodedPieces(item.pieces, item.reuse.frames) : item.pieces, track, item.fps) }
         catch (err) { throw new Error(`"${item.title}": ${(err as Error).message}`) }
     }
     // the preview images as well: an image file can be missing or damaged
@@ -97,23 +108,35 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
         try { pictures.push(await previewPicture(item.preview.path, item.preview.time, signal)) }
         catch (err) { throw signal?.aborted ? new CancelledError() : new Error(`"${item.title}": ${(err as Error).message}`) }
     }
-    const encoder = await chooseEncoder(settings, signal)
+    const encoder = job.items.some(i => !i.reuse) ? await chooseEncoder(settings, signal) : []
     await mkdir(job.dir, { recursive: true })
     const temp = path.join(job.dir, `.incyclist-export-${process.pid}-${Date.now()}`)
     await mkdir(temp)
-    const results: ExportedRoute[] = []
+    const results: ExportedRoute[] = [], written = new Set<string>()
+    // Windows and macOS do not distinguish them: only the case of the title has changed
+    const plain = (file: string) => process.platform === 'linux' ? file : file.toLowerCase()
+    /** videos that get another name wait here: two of them could have changed names */
+    const waiting = new Map<ExportItem, string>()
 
     try {
+        for (const item of job.items) {
+            if (!item.reuse?.move || item.reuse.base === item.base) continue
+            const file = `${item.reuse.video}.${path.basename(temp)}`
+            await rename(item.reuse.video, file)
+            waiting.set(item, file)
+        }
         const frames = (item: ExportItem) => item.pieces.reduce((s, p) => s + p.frames, 0)
-        const all = job.items.reduce((s, item) => s + frames(item), 0)
+        // copying is not worth mentioning
+        const all = Math.max(1, job.items.reduce((s, item) => s + (item.reuse ? 0 : frames(item)), 0))
         let before = 0, bytes = 0
         for (const [index, item] of job.items.entries()) {
             const { fps } = item, frameRate = fps.num / fps.den
-            const total = frames(item)
-            const encoded: Piece[] = [], files: string[] = []
-            let done = 0, lostMarker = false
+            const [xml, gpx, video, preview] = exportedFiles(item.base).map(name => path.join(dirOf(item), name))
+            const total = item.reuse ? 0 : frames(item)
+            const counts: number[] = [], files: string[] = []
+            let done = 0
 
-            for (const [i, piece] of item.pieces.entries()) {
+            for (const [i, piece] of item.reuse ? [] : item.pieces.entries()) {
                 const file = path.join(temp, `${index}-${i}.mp4`)
                 const codec = (await readVideoInfo(piece.path)).video?.codec
                 await runDecoding(codec, decoder => ['-y', ...decoder, '-ss', piece.start.toFixed(4), '-i', piece.path, '-map', '0:v:0', '-an', '-dn', '-sn', '-map_metadata', '-1',
@@ -128,24 +151,29 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
 
                 // the end of a file can have fewer frames than announced: what counts is what is in the video
                 const frames = (await readVideoInfo(file)).video?.frames ?? 0
-                if (!frames) { lostMarker ||= !!piece.marker; continue }
-                encoded.push({ ...piece, frames, marker: piece.marker || lostMarker })
-                lostMarker = false
+                counts.push(frames)
+                if (!frames) continue
                 files.push(file)
                 done += frames
             }
+            const encoded = encodedPieces(item.pieces, item.reuse?.frames ?? counts)
             if (!encoded.length) throw new Error(`No video for "${item.title}"`)
 
             before += total
-            onProgress({ item: index, step: 'finish', progress: 1, overall: before / all, bytes })
+            onProgress({ item: index, step: 'finish', progress: 1, overall: all > 1 ? before / all : (index + 1) / job.items.length, bytes })
             const route = buildRoute(encoded, track, fps)
-            const list = path.join(temp, `${index}.txt`)
-            await writeFile(list, files.map(f => `file '${path.basename(f)}'`).join('\n'))
-            const joined = path.join(temp, `${index}.mp4`)
-            await runFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', list, '-map', '0:v:0', '-c', 'copy', '-video_track_timescale', String(fps.num), '-movflags', '+faststart', joined], { signal })
-
-            const [xml, gpx, video, preview] = exportedFiles(item.base).map(name => path.join(job.dir, name))
-            await rename(joined, video)
+            if (waiting.has(item)) { await rename(waiting.get(item)!, video); waiting.delete(item) }
+            else if (path.relative(item.reuse?.video ?? '', video) !== '') {
+                const joined = path.join(temp, `${index}.mp4`)
+                if (item.reuse) await copyFile(item.reuse.video, joined)
+                else {
+                    const list = path.join(temp, `${index}.txt`)
+                    await writeFile(list, files.map(f => `file '${path.basename(f)}'`).join('\n'))
+                    await runFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', list, '-map', '0:v:0', '-c', 'copy', '-video_track_timescale', String(fps.num), '-movflags', '+faststart', joined], { signal })
+                }
+                if (signal?.aborted) throw new CancelledError()
+                await rename(joined, video)
+            }
             await writeFile(preview, pictures[index])
             await writeFile(gpx, toRouteGpx(item.title, route))
             await writeFile(xml, toRouteXml({
@@ -154,9 +182,18 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
                 texts: placeTexts(route, item.range, item.texts, item.licence)
             }, route, fps))
             for (const f of files) await rm(f, { force: true })
-            results.push({ id: item.id, title: item.title, xml, video, preview, distance: route.distance, ascent: route.ascent, duration: route.duration })
+            for (const f of [xml, gpx, video, preview]) written.add(plain(f))
+            results.push({ dir: dirOf(item), base: item.base, key: item.key, frames: item.reuse?.frames ?? counts, size: (await stat(video)).size, id: item.id, title: item.title, xml, video, preview, distance: route.distance, ascent: route.ascent, duration: route.duration })
+        }
+        // the title has changed: the old files would show the route twice
+        for (const item of job.items) {
+            if (!item.reuse?.move) continue
+            for (const f of exportedFiles(item.reuse.base).map(f => path.join(dirOf(item), f))) if (!written.has(plain(f))) await rm(f, { force: true })
         }
         return results
     }
-    finally { await rm(temp, { recursive: true, force: true }) }
+    finally {
+        for (const [item, file] of waiting) await rename(file, item.reuse!.video)
+        await rm(temp, { recursive: true, force: true })
+    }
 }

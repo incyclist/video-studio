@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { locate } from '../../core/job'
 import { projectedSize, remainingSeconds } from '../../core/size'
 import { type Join, newId, removedByCuts } from '../../core/suggest'
@@ -8,7 +8,7 @@ import { Foot, Head } from './Frame'
 import { clock, duration, fileSize, km, num, roughly, t } from './i18n'
 import { Icon, type IconName } from './Icon'
 import {
-    addCorrection, chainAll, countryAt, currentSample, edit, endGroup, loadFfmpeg, loadTerrain, markClimbHere, notify, openCandidate, openFfmpegSetup, removeItem, runExport, seek, setEdge, setMarker, setStep, showOverview, showRange, sinceZero, splitCandidate, type Step,
+    addCorrection, chainAll, countryAt, currentSample, edit, endGroup, exportStates, loadFfmpeg, loadTerrain, markClimbHere, notify, openCandidate, openFfmpegSetup, removeItem, runExport, seek, setEdge, setMarker, setStep, showOverview, showRange, sinceZero, splitCandidate, type Step,
     suggestNewCuts, toggleCut, updateCandidate, useStudio
 } from './store'
 import { TasksStep } from './Tasks'
@@ -183,14 +183,34 @@ const MetaStep = ({ candidate: c }: Props) => {
     </>
 }
 
+/** what is left to do for each video; looks for the files again when the user comes back to the app */
+const useExportStates = () => {
+    const { project, placements, track } = useStudio(), [states, setStates] = useState<Awaited<ReturnType<typeof exportStates>>>({})
+    useEffect(() => {
+        let active = true
+        const look = () => void exportStates().then(s => { if (active) setStates(s) })
+        const timer = setTimeout(look, 200)
+        window.addEventListener('focus', look)
+        return () => { active = false; clearTimeout(timer); window.removeEventListener('focus', look) }
+    }, [project, placements, track])
+    return states
+}
+
 /** `only`: one candidate, otherwise all */
 export const ExportButton = ({ only }: { only?: string }) => {
-    const { project: { candidates }, exportProgress: p } = useStudio(), n = candidates.length
+    const { project: { candidates }, exportProgress: p } = useStudio(), n = candidates.length, states = useExportStates()
     const left = p && remainingSeconds((Date.now() - p.since) / 1000, p.overall), size = p && projectedSize(p.bytes, p.overall)
     if (p) return <div className="exporting"><progress value={p.overall} />
         <div className="row"><small>{t('Video', 'Video')} {p.item + 1}/{p.total} · {p.step === 'video' ? `${num(p.progress * 100)} %` : t('wird fertiggestellt', 'finishing')}{left !== undefined && ` · ${t('noch', 'still')} ${roughly(left)}`}{size !== undefined && ` · ${t('insgesamt etwa', 'about')} ${fileSize(size)}${t('', ' in total')}`}</small>
             <button className="right" onClick={() => window.studio.cancelExport()}>{t('Abbrechen', 'Cancel')}</button></div></div>
-    return <button className="primary" onClick={() => runExport(only)}><Icon name="upload" />{only ? t('Dieses Video exportieren …', 'Export this video …') : t(`${n} Videos exportieren …`, `Export ${n} videos …`)}</button>
+    const all = candidates.filter(c => !only || c.id === only).map(c => states[c.id]), ready = all.filter(s => s === 'ready').length
+    if (ready && ready === all.length) return <>
+        <button className="primary" onClick={() => runExport(only, true)}><Icon name="save" />{t('Änderungen speichern', 'Save the changes')}</button>
+        <p className="muted foot-note">{only ? t('Das exportierte Video passt noch, es wird nicht neu berechnet.', 'The exported video still fits, it is not encoded again.') : t('Die exportierten Videos passen noch, sie werden nicht neu berechnet.', 'The exported videos still fit, they are not encoded again.')} <button className="link inline" onClick={() => runExport(only)}>{t('In anderen Ordner …', 'To another folder …')}</button></p>
+    </>
+    const note = only || all.length === 1 ? all[0] === 'changed' && t('Start, Ende, Schnitte oder Format sind anders als beim letzten Export: Das Video wird neu berechnet.', 'Start, end, cuts or format are not the same as in the last export: the video is encoded again.')
+        : ready > 0 && t(`${ready} von ${all.length} Videos ${ready === 1 ? 'ist' : 'sind'} schon fertig und ${ready === 1 ? 'wird' : 'werden'} nicht neu berechnet.`, `${ready} of ${all.length} videos ${ready === 1 ? 'is' : 'are'} ready and not encoded again.`)
+    return <><button className="primary" onClick={() => runExport(only)}><Icon name="upload" />{only ? t('Dieses Video exportieren …', 'Export this video …') : t(`${n} Videos exportieren …`, `Export ${n} videos …`)}</button>{note && <p className="muted foot-note">{note}</p>}</>
 }
 
 export const ExportResult = ({ only }: { only?: string }) => {

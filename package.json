@@ -4,7 +4,7 @@
   "version": "0.3.0",
   "description": "Creates Incyclist video routes (XML + MP4 + preview) from GoPro footage and a Garmin GPX recording",
   "author": "Incyclist community",
-  "license": "GPL-3.0-or-later",
+  "license": "MIT",
   "type": "module",
   "main": "./out/main/index.js",
   "scripts": {

@@ -104,6 +104,34 @@ describe('export formats', () => {
         expect(steps.at(-1)!.bytes / size).toBeCloseTo(1, 1)
     }, 60_000)
 
+    test('an exported video gets another title, other cut markers and a preview image without being encoded again', async () => {
+        const dir = file('update'), first = two('update', clip)
+        const done = await exportCandidates(first, () => {}), before = done.map(d => readFileSync(d.video))
+        const again = (names: string[], to = dir) => ({
+            ...first, dir: to, items: first.items.map((item, i) => ({ ...item, title: names[i], base: names[i], preview: { path: file('photo.png'), time: 0 },
+                reuse: { video: done[i].video, base: done[i].base, size: done[i].size, frames: done[i].frames, move: to === dir } }))
+        })
+        // the first one gets the old name of the second one
+        const updated = await exportCandidates(again(['two', 'three']), () => {})
+        expect(readdirSync(dir).sort()).toEqual(['three', 'two'].flatMap(b => [`${b}.gpx`, `${b}.mp4`, `${b}.xml`, `${b}_preview.jpg`]))
+        updated.forEach((u, i) => expect(readFileSync(u.video).equals(before[i])).toBe(true))
+        expect(readFileSync(updated[0].xml, 'utf8')).toContain('<title>two</title>')
+        expect(readFileSync(updated[0].xml, 'utf8')).toContain('two.mp4')
+
+        await expect(exportCandidates(again(['a', 'b']), () => {})).rejects.toThrow('changed or moved')
+        // nothing is lost if it fails
+        expect(readdirSync(dir)).toHaveLength(8)
+        const copy = { ...first, dir: file('copy'), items: first.items.map((item, i) => ({ ...item, reuse: { video: updated[i].video, base: updated[i].base, size: updated[i].size, frames: updated[i].frames, move: false } })) }
+        const copied = await exportCandidates(copy, () => {})
+        expect(readFileSync(copied[0].video).equals(before[0])).toBe(true)
+        expect(readdirSync(dir)).toHaveLength(8)
+    }, 60_000)
+
+    test('a recording is never overwritten', async () => {
+        const job = two('source', clip)
+        await expect(exportCandidates({ ...job, dir: path.dirname(clip), items: [{ ...job.items[0], base: path.basename(clip, '.mp4') }] }, () => {})).rejects.toThrow('another folder')
+    })
+
     test('can be cancelled before the first video', async () => {
         const abort = new AbortController()
         const job = exportCandidates(two('cancelled', clip), () => {}, abort.signal)

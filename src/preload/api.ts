@@ -52,6 +52,8 @@ export interface StudioApi {
     loadPresets(): Promise<string | undefined>
     /** bytes */
     freeSpace(dir: string): Promise<number>
+    /** bytes, undefined: there is no such file */
+    fileSize(file: string): Promise<number | undefined>
     ask(question: Question): Promise<boolean>
     /** undefined: cancelled */
     export(job: ExportJob): Promise<ExportedRoute[] | undefined>

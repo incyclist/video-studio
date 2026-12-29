@@ -177,6 +177,19 @@ export interface InfoText { id: string, t: number, text: Translations }
 /** the same at the beginning of every video */
 export interface Licence { enabled: boolean, text: Translations }
 
+/** A video that was exported: as long as its content is the same, it does not have to be encoded again */
+export interface ExportRecord {
+    dir: string
+    /** name of all files, without extension */
+    base: string
+    /** see `videoKey` */
+    key: string
+    /** of every piece, as they were encoded */
+    frames: number[]
+    /** bytes, to notice that it is another file */
+    size: number
+}
+
 export interface Project {
     version: 2
     videoFiles: string[]
@@ -195,6 +208,8 @@ export interface Project {
     /** languages of the texts besides English. Undefined: not chosen yet */
     textLanguages?: string[]
     exportSettings: ExportSettings
+    /** by id of the candidate. Not part of undo */
+    exports?: Record<string, ExportRecord>
 }
 
 export const defaultProject = (): Project => ({

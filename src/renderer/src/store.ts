@@ -2,10 +2,11 @@ import { iso1A2Code } from '@rapideditor/country-coder'
 import { create } from 'zustand'
 import { lacksH265 } from '../../core/ffmpegGuide'
 import { parseGpx } from '../../core/gpx'
-import { createExportJob } from '../../core/job'
+import { createExportJob, planCandidate } from '../../core/job'
 import { type Issue, reopen, solve } from '../../core/issues'
 import { type Preset, readPresets, sameSettings, STANDARD } from '../../core/presets'
 import { estimateSize, neededSpace, sumSizes } from '../../core/size'
+import { type ExportState, exportState, recordedVideo, videoKey } from '../../core/reuse'
 import { chain, mergeCuts, newCandidate, newId, replaceSuggestions, suggestCandidates, suggestCuts } from '../../core/suggest'
 import { isEmpty } from '../../core/texts'
 import { autoSync, isCertain, type Placement, placeRecordings, type SyncMethod, withReference } from '../../core/sync'
@@ -213,7 +214,7 @@ const step = (from: 'undoStack' | 'redoStack', to: 'undoStack' | 'redoStack') =>
     if (!target) return
     lastGroup = undefined
     // the list of files is not part of undo
-    const next = { ...target, videoFiles: project.videoFiles, gpxFile: project.gpxFile }
+    const next = { ...target, videoFiles: project.videoFiles, gpxFile: project.gpxFile, exports: project.exports }
     set(s => ({ project: next, selectedId: undefined, exported: {}, [from]: s[from].slice(0, -1), [to]: [...s[to], project] }))
     refresh(project)
     saveSoon()
@@ -828,18 +829,21 @@ export const saveProject = () => guarded(undefined, async () => {
 
 /** shows what is going to happen, before the computer is busy for a long time */
 const confirmExport = (job: ExportJob, free: number | undefined) => {
-    const chapters = get().recordings.flatMap(r => r.chapters)
-    const videos = job.items.map(item => {
+    const chapters = get().recordings.flatMap(r => r.chapters), encoded = job.items.filter(i => !i.reuse), ready = job.items.length - encoded.length
+    const copied = job.items.reduce((s, i) => s + (i.reuse && !i.reuse.move ? i.reuse.size : 0), 0)
+    const videos = encoded.map(item => {
         const source = chapters.find(c => c.path === item.pieces[0].path)!, fps = item.fps.num / item.fps.den
         return { width: source.width, height: source.height, fps, seconds: item.pieces.reduce((s, p) => s + p.frames, 0) / fps }
     })
-    const sizes = videos.map(v => estimateSize(job.settings, v)), needed = neededSpace(sizes), short = free !== undefined && free < needed
+    const sizes = videos.map(v => estimateSize(job.settings, v)), needed = neededSpace(sizes) + copied, short = free !== undefined && free < needed
+    if (!encoded.length && !short) return true
     const n = videos.length, total = duration(videos.reduce((s, v) => s + v.seconds, 0))
     return window.studio.ask({
         warning: short, message: short ? t('Der Platz auf dem Laufwerk reicht vielleicht nicht.', 'There may not be enough space on the drive.') : n === 1 ? t('1 Video exportieren?', 'Export 1 video?') : t(`${n} Videos exportieren?`, `Export ${n} videos?`),
         detail: [
             `${n === 1 ? t('1 Video', '1 video') : t(`${n} Videos`, `${n} videos`)}, ${t('zusammen', 'total')} ${total}`,
             `${t('Geschätzte Größe', 'Estimated size')}: ${sizeRange(sumSizes(sizes))}`,
+            ...ready ? [ready === 1 ? t('1 weiteres Video ist schon fertig, es wird nicht neu berechnet', '1 more video is ready, it is not encoded again') : t(`${ready} weitere Videos sind schon fertig, sie werden nicht neu berechnet`, `${ready} more videos are ready, they are not encoded again`)] : [],
             `${t('Während des Exports nötig', 'Needed during the export')}: ${t('bis zu', 'up to')} ${fileSize(needed)}`,
             ...free === undefined ? [] : [`${t('Frei', 'Free')}: ${fileSize(free)}`],
             `${t('Ordner', 'Folder')}: ${job.dir}`
@@ -848,8 +852,20 @@ const confirmExport = (job: ExportJob, free: number | undefined) => {
     })
 }
 
-/** all candidates, or only one */
-export const runExport = (only?: string) => guarded(undefined, async () => {
+/** new: never exported. changed: has to be encoded again. ready: the description can be saved without encoding */
+export const exportStates = async (): Promise<Record<string, ExportState>> => {
+    const { project, placements, track } = get()
+    if (!track) return {}
+    return Object.fromEntries(await Promise.all(project.candidates.map(async c => {
+        const record = project.exports?.[c.id]
+        if (!record) return [c.id, 'new']
+        const { pieces, fps } = planCandidate(c, project, placements, track)
+        return [c.id, exportState(record, videoKey(pieces, fps, project.exportSettings), await window.studio.fileSize(recordedVideo(record)) === record.size)]
+    })))
+}
+
+/** All candidates, or only one. `save`: only the description has changed, the files stay where they are */
+export const runExport = (only?: string, save = false) => guarded(undefined, async () => {
     const { project, placements, track } = get()
     if (!track) return
     const ffmpeg = await loadFfmpeg()
@@ -857,16 +873,21 @@ export const runExport = (only?: string) => guarded(undefined, async () => {
     if (project.exportSettings.codec === 'h265' && lacksH265(ffmpeg)) throw new Error(t('Dieses ffmpeg kann kein H.265 schreiben. Bitte H.264 in den Exporteinstellungen wählen.', 'This ffmpeg cannot write H.265. Please choose H.264 in the export settings.'))
     const wrong = project.candidates.find(c => (only ? c.id === only : c.enabled) && !/^([A-Z]{2})?$/.test(c.country))
     if (wrong) throw new Error(`"${wrong.name}": ${t('Das Land muss aus zwei Buchstaben bestehen, z.B. DE', 'The country must have two letters, e.g. DE')}`)
-    const dir = await window.studio.chooseFolder()
-    if (!dir) return
-    const job = createExportJob(project, placements, track, dir, only)
-    if (!await confirmExport(job, await window.studio.freeSpace(dir).catch(() => undefined))) return
+    const states = await exportStates(), ready = Object.keys(states).filter(id => states[id] === 'ready')
+    // the files can have disappeared a moment ago
+    save &&= project.candidates.every(c => only && c.id !== only || ready.includes(c.id))
+    const dir = save ? undefined : await window.studio.chooseFolder()
+    if (!dir && !save) return
+    const job = createExportJob(project, placements, track, dir, only, ready)
+    if (dir && !await confirmExport(job, await window.studio.freeSpace(dir).catch(() => undefined))) return
     set({ exportProgress: { item: 0, step: 'video', progress: 0, overall: 0, bytes: 0, total: job.items.length, since: Date.now() }, playing: false })
     try {
         const done = await window.studio.export(job)
         if (done?.length) {
-            set(s => ({ exported: { ...s.exported, ...Object.fromEntries(done.map(e => [e.id, e])) } }))
-            notify(done.length === 1 ? t('1 Video exportiert.', '1 video exported.') : t(`${done.length} Videos exportiert.`, `${done.length} videos exported.`), true, { label: t('Im Ordner zeigen', 'Show in folder'), run: () => window.studio.reveal(done[0].xml) })
+            const exports = Object.fromEntries(done.map(({ id, dir, base, key, frames, size }) => [id, { dir, base, key: key!, frames, size }]))
+            set(s => ({ exported: { ...s.exported, ...Object.fromEntries(done.map(e => [e.id, e])) }, project: { ...s.project, exports: { ...s.project.exports, ...exports } } }))
+            saveSoon()
+            notify(save ? t('Route aktualisiert, das Video ist unverändert.', 'Route updated, the video is the same.') : done.length === 1 ? t('1 Video exportiert.', '1 video exported.') : t(`${done.length} Videos exportiert.`, `${done.length} videos exported.`), true, { label: t('Im Ordner zeigen', 'Show in folder'), run: () => window.studio.reveal(done[0].xml) })
         }
     }
     finally { set({ exportProgress: undefined }) }

@@ -8,6 +8,7 @@ import { listIssues, reopen, solve } from '../src/core/issues'
 import { BUILT_IN, readPresets, readSettings, sameSettings, STANDARD } from '../src/core/presets'
 import { findProblems } from '../src/core/problems'
 import { buildRoute, cutTime, fileBase, fileBases, outputFps, toRouteGpx, toRouteXml } from '../src/core/route'
+import { encodedPieces, exportState, videoKey } from '../src/core/reuse'
 import { estimateSize, neededSpace, projectedSize, remainingSeconds, sumSizes } from '../src/core/size'
 import { MARKER_DISTANCE, findJoins, keptIntervals, mergeCuts, newCandidate, removedByCuts, replaceSuggestions, suggestCandidates, suggestCuts } from '../src/core/suggest'
 import { autoSync, isCertain, placeRecordings, withReference } from '../src/core/sync'
@@ -565,5 +566,23 @@ describe('info texts', () => {
     test('XML has one line per text, without empty languages', () => {
         const xml = toRouteXml({ id: 'x', title: 'x', country: 'DE', description: '', base: 'x', preview: 'x.jpg', parts: [], texts: [{ distance: 12.4, text: { de: 'eins\nzwei "&<', en: 'one', fr: ' ' } }] }, route, { num: 30, den: 1 })
         expect(xml).toContain('<information distance="12" en="one" de="eins\\nzwei &quot;&amp;&lt;" />')
+    })
+})
+
+describe('an exported video is used again', () => {
+    const fps = { num: 30, den: 1 }, pieces = [{ path: '/a/GH01.MP4', start: 1, frames: 90, t: 1001 }, { path: '/a/GH01.MP4', start: 9, frames: 60, t: 1009, marker: true }, { path: '/a/GH02.MP4', start: 0, frames: 60, t: 1020 }]
+    const key = videoKey(pieces, fps, STANDARD), change = (i: number, c: object) => pieces.map((p, k) => k === i ? { ...p, ...c } : p)
+
+    test('as long as the picture is the same', () => {
+        expect(videoKey(change(1, { marker: false, path: '/moved/GH01.MP4', t: 1010, start: 9.001 }), fps, STANDARD)).toBe(key)
+        expect(videoKey(pieces, fps, { ...STANDARD, bitrate: 99 })).toBe(key)
+        for (const other of [videoKey(change(0, { start: 2 }), fps, STANDARD), videoKey(change(0, { frames: 80 }), fps, STANDARD), videoKey(pieces.slice(1), fps, STANDARD), videoKey(pieces, { num: 60, den: 1 }, STANDARD), videoKey(pieces, fps, { ...STANDARD, crf: 30 })]) expect(other).not.toBe(key)
+        const record = { dir: '/x', base: 'x', key, frames: [90, 60, 60], size: 1 }
+        expect([exportState(undefined, key, true), exportState(record, key, false), exportState(record, key, true), exportState(record, 'other', true)]).toEqual(['new', 'new', 'ready', 'changed'])
+    })
+
+    test('with the pieces as they were encoded', () => {
+        const encoded = encodedPieces(pieces, [88, 0, 60])
+        expect(encoded.map(p => [p.path, p.frames, !!p.marker])).toEqual([['/a/GH01.MP4', 88, false], ['/a/GH02.MP4', 60, true]])
     })
 })

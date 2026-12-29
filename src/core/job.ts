@@ -1,4 +1,5 @@
 import type { ExportItem, ExportJob } from '../main/exporter'
+import { recordedVideo, videoKey } from './reuse'
 import { buildRoute, fileBases, type Fps, outputFps, type Piece, planPieces } from './route'
 import { findJoins, type Join, keptIntervals } from './suggest'
 import type { Placement } from './sync'
@@ -31,7 +32,8 @@ export const planRoute = (plan: CandidatePlan, track: RideTrack) => {
     catch { return undefined }
 }
 
-export const createExportJob = (project: Project, placements: Placement[], track: RideTrack, dir: string, only?: string): ExportJob => {
+/** `ready`: ids of the videos that do not have to be encoded. Without `dir` they stay in the folder where they are */
+export const createExportJob = (project: Project, placements: Placement[], track: RideTrack, dir: string | undefined, only?: string, ready: string[] = []): ExportJob => {
     // the names must not depend on what is exported this time
     const all = [...project.candidates].sort((a, b) => a.t0 - b.t0), bases = fileBases(all)
     const item = (c: Candidate): ExportItem => {
@@ -39,11 +41,16 @@ export const createExportJob = (project: Project, placements: Placement[], track
         const frame = locate(placements, c.previewT) ?? (kept[0] && locate(placements, kept[0].t0))
         const preview = c.previewImage ? { path: c.previewImage, time: 0 } : frame && { path: frame.chapter.path, time: frame.time }
         if (!pieces.length || !preview) throw new Error(`"${c.name}": nothing was filmed in this part`)
+        const record = ready.includes(c.id) ? project.exports?.[c.id] : undefined, target = dir ?? record?.dir
+        if (!target) throw new Error('No folder')
         return {
+            dir: target, key: videoKey(pieces, fps, project.exportSettings),
+            ...record ? { reuse: { video: recordedVideo(record), base: record.base, size: record.size, frames: record.frames, move: record.dir === target } } : {},
             id: c.id, title: c.name, base: bases[all.indexOf(c)], country: c.country, description: c.description, fps, pieces, preview,
             next: all.some(o => o.id === c.next) ? c.next : undefined,
             parts: c.parts, range: { t0: c.t0, t1: c.t1 }, texts: project.infoTexts, licence: project.licence
         }
     }
-    return { dir, track, settings: project.exportSettings, items: all.filter(c => only ? c.id === only : c.enabled).map(item) }
+    const items = all.filter(c => only ? c.id === only : c.enabled).map(item)
+    return { dir: dir ?? items[0].dir!, track, settings: project.exportSettings, items }
 }

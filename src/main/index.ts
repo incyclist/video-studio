@@ -62,8 +62,11 @@ const thumbnail = async (file: string, time: number) => `data:image/jpeg;base64,
 
 const startExport = async (job: ExportJob) => {
     if (exporting) throw new Error('An export is already running')
-    const files = job.items.flatMap(i => exportedFiles(i.base))
-    const present = (await Promise.all(files.map(async f => await exists(path.join(job.dir, f)) ? f : ''))).filter(Boolean)
+    const filesOf = (dir: string | undefined, base: string) => exportedFiles(base).map(f => path.join(dir ?? job.dir, f))
+    // an update replaces its own files
+    const own = job.items.flatMap(i => i.reuse?.move ? filesOf(i.dir, i.reuse.base) : [])
+    const files = job.items.flatMap(i => filesOf(i.dir, i.base)).filter(f => !own.includes(f))
+    const present = (await Promise.all(files.map(async f => await exists(f) ? path.basename(f) : ''))).filter(Boolean)
     if (present.length) {
         const german = app.getLocale().startsWith('de')
         const { response } = await dialog.showMessageBox(window!, {
@@ -132,6 +135,7 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     savePresets: (json: string) => writeFile(userFile('presets.json'), json),
     loadPresets: () => readFile(userFile('presets.json'), 'utf8').catch(() => undefined),
     freeSpace: async (dir: string) => { const { bavail, bsize } = await statfs(dir); return bavail * bsize },
+    fileSize: (file: string) => stat(file).then(s => s.size, () => undefined),
     ask: async (q: Question) => (await dialog.showMessageBox(window!, { type: q.warning ? 'warning' : 'question', message: q.message, detail: q.detail, buttons: [q.yes, q.no], defaultId: q.warning ? 1 : 0, cancelId: 1 })).response === 0,
     export: withFfmpeg(startExport),
     cancelExport: () => exporting?.abort(),

@@ -1,6 +1,6 @@
 // Drives the built app with the test ride, from the files to the exported videos: TESTDATA=<folder> node test/ui.mjs [folder for screenshots]
 import { execFileSync } from 'node:child_process'
-import { chmodSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { chmodSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import ffmpeg from 'ffmpeg-static'
@@ -341,6 +341,28 @@ await withApp(async ({ app, page, temp, out, shot, check, canvas, answer, decide
     check(files.length === 8 && files.includes('DE_Lahn_Ohm.xml'), `files: ${files.join(', ')}`)
     const xml = readFileSync(path.join(out, 'DE_Lahn_Ohm.xml'), 'utf8')
     check(['<gpx-import>', '<title>Lahn &amp; Ohm</title>', '<next-video>', '<cut time=', '<segment name=', '<information distance="0" en="Video: Test', '\\naus dem 13. Jahrhundert"'].every(s => xml.includes(s)), 'gpx-import with title, next-video, cuts, segments and info texts')
+
+    // only the description changes: the video is not encoded again
+    const stamp = file => { const { mtimeMs, size } = statSync(path.join(out, file)); return `${mtimeMs} ${size}` }
+    const video = stamp('DE_Lahn_Ohm.mp4')
+    await step('Angaben')
+    await page.getByLabel('Titel').fill('Lahn und Ohm')
+    await step('Export')
+    await button('Exportierte Route aktualisieren').waitFor()
+    await shot('13a-save')
+    await button('Exportierte Route aktualisieren').click()
+    await page.locator('.messages').getByText('das Video ist unverändert').waitFor()
+    const renamed = readdirSync(out)
+    check(renamed.length === 8 && !renamed.includes('DE_Lahn_Ohm.xml') && stamp('DE_Lahn_und_Ohm.mp4') === video, 'the title is saved without encoding, the files have the new name')
+    check(readFileSync(path.join(out, 'DE_Lahn_und_Ohm.xml'), 'utf8').includes('<title>Lahn und Ohm</title>'), 'the XML has the new title')
+    await page.locator('summary', { hasText: 'Einstellungen anpassen' }).click()
+    await page.getByLabel('Auflösung').selectOption('1080')
+    await page.getByText('Das Video wird neu berechnet').waitFor()
+    check(await button('Exportierte Route aktualisieren').count() === 0, 'another format: the video has to be encoded')
+    await button('Rückgängig').click()
+    await button('Exportierte Route aktualisieren').waitFor()
+    await step('Angaben')
+    await page.getByLabel('Titel').fill('Lahn & Ohm')
 
     // open the autosaved project again, the preview image has been moved in the meantime
     await page.waitForTimeout(1700)

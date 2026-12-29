@@ -36,7 +36,7 @@ export const Toolbar = ({ empty }: { empty: boolean }) => {
             {file && project === saved && <small>{t('Gespeichert', 'Saved')}</small>}</>}</div>
         <nav>{steps.map(([id, label, done], i) => {
             const possible = id === 'files' || loaded
-            return <button key={id} className={tab === id ? 'active' : ''} aria-current={tab === id ? 'step' : undefined} disabled={!possible} title={possible ? undefined : t('Zuerst GPX und Aufnahmen einlesen', 'Load GPX and recordings first')} onClick={() => openTab(id)}>
+            return <button key={id} className={tab === id ? 'active' : ''} aria-current={tab === id ? 'step' : undefined} disabled={!possible} title={possible ? undefined : t('Zuerst Fahrt und Aufnahmen einlesen', 'Load the ride and the recordings first')} onClick={() => openTab(id)}>
                 <b className={done ? 'done' : ''}>{done ? <Icon name="check" size={12} /> : i + 1}</b><span>{label}{id === 'sync' && certain && <small>{t('optional', 'optional')}</small>}</span></button>
         })}</nav>
         <div className="row tools-right">
@@ -80,8 +80,8 @@ export const StartView = () => {
             <p className="muted">{t('Aus Aufnahmen und GPS-Aufzeichnung einer Fahrt werden Incyclist-Videos.', 'Recordings and the GPS recording of a ride become Incyclist videos.')}</p>
             <ol className="steps">
                 <li><h3>{t('GPS-Aufzeichnung', 'GPS recording')}</h3>
-                    <p className="muted">{t('Die aufgezeichnete Fahrt, als GPX aus Garmin Connect exportiert.', 'The recorded ride, exported as GPX from Garmin Connect.')}</p>
-                    <button className="primary" onClick={chooseGpx}><Icon name="route" />{t('GPX-Datei wählen …', 'Choose GPX file …')}</button></li>
+                    <p className="muted">{t('Die aufgezeichnete Fahrt, als GPX oder TCX, z. B. aus Garmin Connect exportiert.', 'The recorded ride, exported as GPX or TCX, e.g. from Garmin Connect.')}</p>
+                    <button className="primary" onClick={chooseGpx}><Icon name="route" />{t('GPX/TCX-Datei wählen …', 'Choose GPX/TCX file …')}</button></li>
                 <li><h3>{t('Aufnahmen', 'Recordings')}</h3>
                     <p className="muted">{t('Am einfachsten den Ordner der Kamera wählen, z. B. DCIM/100GOPRO. Geteilte Aufnahmen werden zusammengesetzt.', 'The easiest way is to choose the folder of the camera, e.g. DCIM/100GOPRO. Split recordings are joined.')}</p>
                     <div className="row"><button onClick={chooseVideoFolder}><Icon name="folder-open" />{t('Ordner wählen …', 'Choose folder …')}</button><button onClick={chooseVideos}><Icon name="film" />{t('Einzelne Dateien …', 'Single files …')}</button></div></li>

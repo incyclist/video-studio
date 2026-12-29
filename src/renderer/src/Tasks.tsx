@@ -10,12 +10,13 @@ export const issueText = (i: Issue) => ({
     speed: `${t('Geschwindigkeitssprung', 'Jump in speed')} (${num(i.value)} km/h)`,
     slow: `${t('Zu langsam für Incyclist', 'Too slow for Incyclist')} (${num(i.value, 1)} km/h)`,
     gps: `${t('GPS-Lücke', 'GPS gap')} ${num(i.value)} s`,
-    jump: `${t('Positionswechsel ohne Cut-Marker', 'Change of position without cut marker')} (${num(i.value)} m)`
+    jump: `${t('Positionswechsel ohne Cut-Marker', 'Change of position without cut marker')} (${num(i.value)} m)`,
+    join: `${t('Tempo ändert sich am Schnitt', 'Speed changes at the cut')} (${num(i.value)} km/h)`
 }[i.kind])
 
 const solutionText = (s: Solution) => ({
     smooth: t('Profil glätten', 'Smooth the profile'), limit: t('Steigung begrenzen', 'Limit the gradient'), constant: t('Konstante Steigung', 'Constant gradient'),
-    linear: t('Geschwindigkeit linear machen', 'Make the speed linear'), cut: t('Herausschneiden', 'Cut out'), marker: t('Cut-Marker setzen', 'Set a cut marker'), keep: t('So lassen', 'Leave as it is')
+    linear: t('Geschwindigkeit ausgleichen', 'Even out the speed'), cut: t('Herausschneiden', 'Cut out'), marker: t('Cut-Marker setzen', 'Set a cut marker'), keep: t('So lassen', 'Leave as it is')
 }[s])
 
 /** The shapes differ as well as the colours, the same as in the timeline */

@@ -25,7 +25,7 @@ export const withApp = async (run, env) => {
     try {
         await page.evaluate(() => localStorage.setItem('lang', 'de'))
         await page.reload()
-        await page.getByRole('button', { name: 'GPX-Datei wählen' }).waitFor()
+        await page.getByRole('button', { name: 'GPX/TCX-Datei wählen' }).waitFor()
         await run({
             app, page, temp, out, shot, check, canvas,
             /** files that the next dialog returns */

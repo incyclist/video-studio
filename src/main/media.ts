@@ -76,9 +76,9 @@ const readTelemetry = async (rec: Recording): Promise<void> => {
     }
 }
 
-const USABLE = /\.(mp4|mov|gpx)$/i
+const USABLE = /\.(mp4|mov|gpx|tcx)$/i
 
-/** Replaces folders by the videos and GPX files in them, e.g. the memory card of the camera. LRV files are found by the name of their video. */
+/** Replaces folders by the videos, GPX and TCX files in them, e.g. the memory card of the camera. LRV files are found by the name of their video. */
 export const expandFolders = async (paths: string[], depth = 3): Promise<string[]> => {
     const lists = await Promise.all(paths.map(async p => {
         if (!(await stat(p)).isDirectory()) return USABLE.test(p) ? [p] : []

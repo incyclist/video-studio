@@ -195,11 +195,15 @@ const correctPositions = (x: Float64Array, y: Float64Array, t0: number, correcti
             const { dist } = accumulate(px, py)
             const near = accumulate(x.slice(Math.max(0, a - 3), b + 4), y.slice(Math.max(0, a - 3), b + 4)).speed
             const v0 = Math.max(0.5, near[Math.min(3, a)]), v1 = Math.max(0.5, near[Math.min(3, a) + n])
+            const mean = (v0 + v1) / 2, missing = dist[n] - n * mean
+            // must not become so slow in the middle that the bike stands
+            const gentle = Math.min(v0, v1) + missing / n * Math.PI / 2 > 1.5
             let k = 0
             for (let i = 1; i < n; i++) {
                 const u = i / n
-                // the range keeps its length, so the speeds at both ends are scaled to fit
-                const s = dist[n] * (v0 * u + (v1 - v0) * u * u / 2) / ((v0 + v1) / 2)
+                const even = v0 * u + (v1 - v0) * u * u / 2
+                // the range keeps its length: what is missing or too much is added in the middle, without a jump at the ends
+                const s = gentle ? n * even + missing * (1 - Math.cos(Math.PI * u)) / 2 : dist[n] * even / mean
                 while (k < n - 1 && dist[k + 1] <= s) k++
                 const w = dist[k + 1] > dist[k] ? (s - dist[k]) / (dist[k + 1] - dist[k]) : 0
                 x[a + i] = px[k] + (px[k + 1] - px[k]) * w

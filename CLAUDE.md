@@ -1,0 +1,47 @@
+# Incyclist Video Studio
+
+Desktop app (Electron, React, TypeScript) that creates Incyclist video routes (XML, MP4, GPX, preview image) from GoPro
+footage and a GPX recording. `README.md` explains how it is used; read it before you change behaviour.
+It is used at a desk with mouse and keyboard, like a video editor. It is not used while riding.
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `npm run testdata` | Simulated ride with known truth in `testdata/`. Needed once before the tests |
+| `npm run dev` | Start the app with hot reload |
+| `npm run typecheck` | Type check. Run it after every change, the tests do not do it |
+| `npm test` | Unit tests and a complete export that is loaded with the parser of `incyclist-services` |
+| `npm run build` | Type check and build into `out/`. The UI tests drive this build |
+| `node test/ui.mjs <dir>`, `node test/ui-videos.mjs <dir>` | Drive the real app and write screenshots to `<dir>` |
+
+After a change that the user can see, use the `verify-app` skill.
+
+## Structure
+
+- `src/core`: all calculations. No Electron, no DOM, no file access, so that everything can be tested directly.
+- `src/main`: files, ffmpeg, export, autosave. Functions for the UI are in `handlers` in `src/main/index.ts`.
+- `src/preload`: `StudioApi` in `api.ts` is the contract between UI and main process. A new function needs an entry in
+  `api.ts`, in the list in `preload/index.ts` and in `handlers`.
+- `src/renderer/src`: React UI. State and all actions are in `store.ts` (zustand), components only show and call them.
+- `test`: `*.test.ts` run with vitest, `ui*.mjs` drive the app with Playwright.
+
+## Rules
+
+- **Two languages.** Every text in the UI is written as `t('Deutsch', 'English')`. Check that both fit.
+- **Times are times of the ride.** Stops, cuts and corrections belong to the time of the ride, not to a position in a video.
+  They must stay valid when the reference point changes.
+- **The export must load in Incyclist.** `test/pipeline.test.ts` checks it. Do not change the format of the XML or GPX
+  without that test, and keep the route id the same when a video is exported again.
+- **Saved projects must keep loading.** New fields in the project are optional or get a default.
+- **Recordings never leave the computer.** Only map tiles and, if the user selects it, terrain tiles are loaded.
+- **Do not add ffmpeg to anything that is published.** ffmpeg is a separate program with its own license.
+- **Never block the UI.** Long work runs in the main process, reports its progress and can be cancelled.
+- Keep the renderer sandboxed. Files are only served to it after the user has opened them (`playable`).
+
+## Working here
+
+- Branch from `main` as `feat/<name>` or `fix/<name>`, open a draft pull request, conventional commit messages.
+- This repository is a fork: pass `--repo incyclist/video-studio` to `gh pr create`.
+- This repository is public. Do not mention internal documents, hosts or tickets in code, commits or pull requests.
+- License: see `LICENSE`. Only add dependencies with a permissive license.

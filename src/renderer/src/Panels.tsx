@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { locate } from '../../core/job'
 import { GOOD_MATCH, outsideRide } from '../../core/sync'
 import { removedByCuts } from '../../core/suggest'
+import { isEmpty } from '../../core/texts'
 import type { Candidate } from '../../core/types'
 import { CandidateEditor } from './CandidateEditor'
 import { chooseGpx, chooseVideoFolder, chooseVideos, Foot } from './Frame'
@@ -114,6 +115,7 @@ const HALF_HOUR = 1800
 const CandidateCard = ({ candidate: c }: { candidate: Candidate }) => {
     const { exported, chosenId, track, project: { cuts } } = useStudio(), chosen = c.id === chosenId, start = fullRange().t0
     const plan = usePlan(c), { picture, lost } = useThumbnail(c), card = useRef<HTMLDivElement>(null)
+    const texts = useStudio(s => s.project.infoTexts).filter(x => x.t >= c.t0 && x.t <= c.t1 && !isEmpty(x.text)).length
     const removed = removedByCuts(c, useStudio(s => s.placements), cuts).count
     useEffect(() => { if (chosen) card.current!.scrollIntoView({ block: 'nearest' }) }, [chosen])
     return <div ref={card} className={`card candidate ${chosen ? 'selected' : ''}`} onDoubleClick={() => openCandidate(c.id)}>
@@ -122,7 +124,7 @@ const CandidateCard = ({ candidate: c }: { candidate: Candidate }) => {
             <span><strong>{c.name}</strong>
                 <small>{duration(c.t0 - start)} – {duration(c.t1 - start)}</small>
                 {plan?.route ? <small>{km(plan.route.distance)} · {num(plan.route.ascent)} {t('hm', 'm up')}</small> : track && <small className="warn">{t('Nichts gefilmt', 'Nothing filmed')}</small>}
-                {exported[c.id] ? <small><b className="ok"><Icon name="check" size={12} /> {t('exportiert', 'exported')}</b></small> : <small>{removed ? `${removed} ${removed === 1 ? t('Schnitt', 'cut') : t('Schnitte', 'cuts')}` : t('ohne Schnitt', 'no cuts')}</small>}
+                {exported[c.id] ? <small><b className="ok"><Icon name="check" size={12} /> {t('exportiert', 'exported')}</b></small> : <small>{removed ? `${removed} ${removed === 1 ? t('Schnitt', 'cut') : t('Schnitte', 'cuts')}` : t('ohne Schnitt', 'no cuts')}{texts > 0 && ` · ${texts} ${texts === 1 ? t('Infotext', 'info text') : t('Infotexte', 'info texts')}`}</small>}
                 {lost && <small className="warn">{t('Vorschaubild fehlt', 'Preview image is missing')}</small>}</span>
         </button>
         <button className="close" title={t('Löschen', 'Delete')} onClick={() => deleteCandidate(c.id)}><Icon name="x" /></button>
@@ -139,7 +141,7 @@ export const CandidatesPanel = () => {
     const perRecording = { label: t('Ein Video pro Aufnahme', 'One video per recording'), run: () => void suggestAgain() }, halfHour = { label: t('Videos von etwa 30 min', 'Videos of about 30 min'), run: () => void suggestAgain(HALF_HOUR) }
     return <>
         <h2>{t('Welche Videos sollen entstehen?', 'Which videos do you want?')}</h2>
-        <p className="muted">{t('Hier legst du nur Start und Ende fest. Schnitte, Angaben und Export kommen danach unter „Bearbeiten“.', 'Here you only set start and end. Cuts, details and export come next, in “Edit”.')}</p>
+        <p className="muted">{t('Hier legst du nur Start und Ende fest. Schnitte, Texte und Export kommen danach unter „Bearbeiten“.', 'Here you only set start and end. Cuts, texts and export come next, in “Edit”.')}</p>
         {candidates.map(c => <CandidateCard key={c.id} candidate={c} />)}
         {started !== undefined && <div className="card started"><strong>{t('Neues Video', 'New video')}</strong>
             <small>{t('Start bei', 'Starts at')} {duration(started - fullRange().t0)}{time > started && ` · ${t('bisher', 'so far')} ${km(currentSample(track, time)!.dist - currentSample(track, started)!.dist)}`}</small>

@@ -1,4 +1,4 @@
-import type { ExportSettings } from './types'
+import type { ExportSettings, Licence } from './types'
 
 export interface Preset { id: string, name: string, settings: ExportSettings }
 
@@ -39,13 +39,15 @@ export const sameSettings = (a: ExportSettings, b: ExportSettings) => {
     return key(a) === key(b)
 }
 
-export interface PresetFile { presets: Preset[], defaultId?: string }
+/** what the user wants to have in all projects */
+export interface PresetFile { presets: Preset[], defaultId?: string, licence?: Licence }
 
 export const readPresets = (json: string | undefined): PresetFile => {
     try {
         const raw = JSON.parse(json ?? '{}')
         const presets = (Array.isArray(raw.presets) ? raw.presets : []).filter((p: any) => p?.id && p?.name).map((p: any): Preset => ({ id: String(p.id), name: String(p.name), settings: readSettings(p.settings) }))
-        return { presets, defaultId: typeof raw.defaultId === 'string' ? raw.defaultId : undefined }
+        const text = Object.fromEntries(Object.entries(raw.licence?.text ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string'))
+        return { presets, defaultId: typeof raw.defaultId === 'string' ? raw.defaultId : undefined, ...raw.licence ? { licence: { enabled: raw.licence.enabled === true, text } } : {} }
     }
     catch { return { presets: [] } }
 }

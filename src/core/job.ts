@@ -42,7 +42,7 @@ export const createExportJob = (project: Project, placements: Placement[], track
         return {
             id: c.id, title: c.name, base: bases[all.indexOf(c)], country: c.country, description: c.description, fps, pieces, preview,
             next: all.some(o => o.id === c.next) ? c.next : undefined,
-            parts: c.parts
+            parts: c.parts, range: { t0: c.t0, t1: c.t1 }, texts: project.infoTexts, licence: project.licence
         }
     }
     return { dir, track, settings: project.exportSettings, items: all.filter(c => only ? c.id === only : c.enabled).map(item) }

@@ -82,6 +82,9 @@ describe.skipIf(!existsSync(path.join(data, 'truth.json')))('simulated ride', ()
         const all = { ...candidates[0], id: 'all', name: 'Alles', t0, t1, next: undefined, parts: [{ id: 'p', name: 'Mitte', t0: t0 + 10, t1: t0 + 60 }] }
         project = { ...project, cuts, candidates: [...candidates, all] }
         project.exportSettings = { ...project.exportSettings, height: 720, crf: 26 }
+        project.licence = { enabled: true, text: { en: 'Video: "A & B" <CC BY-NC-SA 4.0>', de: ' ' } }
+        // only the second video has two texts
+        project.infoTexts = [{ id: 'i', t: candidates[1].t0 + 30, text: { de: 'Links: das Schloss\naus dem 13. Jahrhundert', en: 'On the left: the castle' } }]
         routes = await exportCandidates(createExportJob(project, placements, track, path.join(out, 'export')), p => {
             if (p.step === 'finish') done(`video ${p.item + 1}`)
             progress.push(p.progress)
@@ -137,6 +140,18 @@ describe.skipIf(!existsSync(path.join(data, 'truth.json')))('simulated ride', ()
         const [part] = all.data.segments
         expect(part.name).toBe('Mitte')
         expect(Number(part.end)).toBeGreaterThan(Number(part.start) + 150)
+    })
+
+    test('Incyclist shows the info texts at their places', async () => {
+        const licence = { distance: 0, localizedText: { en: 'Video: "A & B" <CC BY-NC-SA 4.0>' } }
+        const texts = async (id: string) => (await importRoute(routes.find(r => r.id === id)!.xml)).details.infoTexts
+        expect(await texts(project.candidates[0].id)).toMatchObject([licence])
+        const second = await texts(project.candidates[1].id)
+        expect(second).toHaveLength(2)
+        expect(second[0]).toMatchObject(licence)
+        expect(second[1].distance).toBeGreaterThan(50)
+        // Incyclist makes line breaks of the two characters
+        expect(second[1].localizedText).toEqual({ de: String.raw`Links: das Schloss\naus dem 13. Jahrhundert`, en: 'On the left: the castle' })
     })
 
     test('position in the route fits to the picture for the whole video', async () => {

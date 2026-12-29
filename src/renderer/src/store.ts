@@ -7,9 +7,10 @@ import { type Issue, reopen, solve } from '../../core/issues'
 import { type Preset, readPresets, sameSettings, STANDARD } from '../../core/presets'
 import { estimateSize, neededSpace, sumSizes } from '../../core/size'
 import { chain, mergeCuts, newCandidate, newId, replaceSuggestions, suggestCandidates, suggestCuts } from '../../core/suggest'
+import { isEmpty } from '../../core/texts'
 import { autoSync, isCertain, type Placement, placeRecordings, type SyncMethod, withReference } from '../../core/sync'
 import { buildTrack, markClimb, type RideTrack, sampleTrack, type TerrainSample } from '../../core/track'
-import { type Candidate, type Correction, type Cut, defaultProject, type ExportSettings, type Interval, type NewCorrection, type Project, readProject, type Recording, type Solution, type TrackPoint } from '../../core/types'
+import { type Candidate, type Correction, type Cut, defaultProject, type ExportSettings, type Interval, type Licence, type NewCorrection, type Project, readProject, type Recording, type Solution, type TrackPoint } from '../../core/types'
 import type { Backup, Origin } from '../../main/autosave'
 import type { ExportedRoute, ExportJob, ExportProgress } from '../../main/exporter'
 import type { FfmpegState } from '../../main/ffmpegSetup'
@@ -21,7 +22,7 @@ declare global { interface Window { studio: StudioApi } }
 export type Tool = 'select' | 'move' | 'match'
 export type Tab = 'files' | 'sync' | 'candidates'
 /** what is done with the open candidate */
-export type Step = 'range' | 'stops' | 'tasks' | 'track' | 'meta' | 'test'
+export type Step = 'range' | 'stops' | 'tasks' | 'track' | 'texts' | 'meta' | 'test'
 
 export interface MenuItem { label: string, hint?: string, disabled?: boolean, separate?: boolean, run: () => void }
 export interface Message { id: string, text: string, good?: boolean, action?: { label: string, run: () => void } }
@@ -78,6 +79,13 @@ interface State {
     /** export settings of the user, for all projects */
     presets: Preset[]
     defaultPreset?: string
+    defaultLicence?: Licence
+    /** the info text whose card is open, or the licence */
+    textId?: string
+    /** a new info text, as long as nothing has been written */
+    draft?: { id: string, t: number }
+    /** language of the field that was used last */
+    textLang?: string
     undoStack: Project[]
     redoStack: Project[]
     /** undefined: not looked for yet */
@@ -87,7 +95,7 @@ interface State {
 
 const initial = (): State => ({
     project: defaultProject(), recordings: [], points: [], rideName: '', media: {}, placements: [], time: 0, playing: false, skipCuts: true,
-    view: { t0: 0, t1: 1 }, tab: 'files', step: 'stops', activeId: undefined, chosenId: undefined, opened: [], cutEdge: undefined, tool: 'select', speed: 1, analysing: 0, messages: [], undoStack: [], redoStack: [], file: undefined, saved: undefined, terrain: undefined, track: undefined,
+    view: { t0: 0, t1: 1 }, tab: 'files', step: 'stops', activeId: undefined, chosenId: undefined, opened: [], cutEdge: undefined, textId: undefined, draft: undefined, textLang: undefined, defaultLicence: undefined, tool: 'select', speed: 1, analysing: 0, messages: [], undoStack: [], redoStack: [], file: undefined, saved: undefined, terrain: undefined, track: undefined,
     syncInfo: undefined, selection: undefined, selectedId: undefined, busy: undefined, exportProgress: undefined, exported: {}, issueId: undefined, presets: [], defaultPreset: undefined, menu: undefined, started: undefined, unfinished: undefined, backups: [], ffmpeg: undefined, ffmpegDialog: false
 })
 
@@ -454,6 +462,7 @@ export const suggestAgain = async (seconds?: number) => {
 export const openCandidate = (id: string, step?: Step) => {
     const c = get().project.candidates.find(c => c.id === id)
     if (!c) return
+    if (id !== get().activeId) closeText()
     const { time, selection, opened, step: last } = get()
     set({
         activeId: id, chosenId: id, tab: 'candidates', selectedId: undefined, issueId: undefined, tool: 'select', playing: false, opened: [...opened.filter(o => o !== id), id],
@@ -465,7 +474,7 @@ export const openCandidate = (id: string, step?: Step) => {
     setStep(step ?? (opened.includes(id) ? last : 'stops'))
     setView(viewRange())
 }
-export const closeCandidate = () => { set({ activeId: undefined, selectedId: undefined, issueId: undefined, selection: undefined, cutEdge: undefined, playing: false }); setView(fullRange()) }
+export const closeCandidate = () => { set({ activeId: undefined, selectedId: undefined, issueId: undefined, selection: undefined, cutEdge: undefined, playing: false }); closeText(); setView(fullRange()) }
 /** the video that "Edit" means if none is open */
 export const videoToEdit = (s: State) => {
     const { candidates } = s.project
@@ -482,6 +491,7 @@ export const chooseCandidate = (id: string, time?: number) => {
 }
 export const setStep = (step: Step) => {
     const { view } = get(), c = activeCandidate(), all = !!c && view.t0 <= c.t0 && view.t1 >= c.t1
+    if (step !== 'texts') closeText()
     set({ step, playing: false, tool: 'select' })
     if (step === 'test') set({ skipCuts: true })
     setView(all ? viewRange() : view)
@@ -599,6 +609,70 @@ export const removeItem = (id: string) => {
     set(s => ({ selectedId: undefined, activeId: s.activeId === id ? undefined : s.activeId }))
 }
 
+// ---- info texts ---------------------------------------------------------------------------------------------
+
+/** id of the card of the licence */
+export const LICENCE = 'licence'
+/** a text without content is not kept */
+const closeText = () => {
+    const { textId, project: { infoTexts } } = get()
+    if (infoTexts.some(x => x.id === textId && isEmpty(x.text))) edit({ infoTexts: infoTexts.filter(x => x.id !== textId) })
+    set({ textId: undefined, draft: undefined, textLang: undefined })
+}
+export const openText = (id: string | undefined) => {
+    if (id !== get().textId) closeText()
+    if (get().step !== 'texts') setStep('texts')
+    const text = get().project.infoTexts.find(x => x.id === id)
+    set({ textId: id, playing: false, selectedId: undefined, selection: undefined })
+    if (text) seek(text.t, true)
+    else if (id === LICENCE) seek(activeCandidate()!.t0, true)
+}
+export const inVideo = (time: number) => { const c = activeCandidate(); return !!c && time >= c.t0 && time <= c.t1 }
+export const addTextHere = (time = get().time) => {
+    if (!isEditing() || get().step === 'test') return
+    if (!inVideo(time)) { notify(t('Diese Stelle gehört nicht zu diesem Video.', 'This place is not in this video.')); return }
+    openText(undefined)
+    const id = newId()
+    set({ draft: { id, t: time }, textId: id })
+    seek(time, true)
+}
+export const writeText = (id: string, lang: string, value: string) => {
+    const { draft, project: { infoTexts, licence } } = get(), group = `text-${id}-${lang}`
+    if (id === LICENCE) edit({ licence: { enabled: true, text: { ...licence?.text, [lang]: value } } }, group)
+    else if (infoTexts.some(x => x.id === id)) edit({ infoTexts: infoTexts.map(x => x.id === id ? { ...x, text: { ...x.text, [lang]: value } } : x) }, group)
+    else if (draft?.id === id && value) { edit({ infoTexts: [...infoTexts, { ...draft, text: { [lang]: value } }] }, group); set({ draft: undefined }) }
+}
+export const moveText = (id: string, time: number, group?: string) => {
+    const { draft, project: { infoTexts } } = get(), c = activeCandidate()
+    if (!c) return
+    const t = Math.min(c.t1, Math.max(c.t0, time))
+    if (draft?.id === id) set({ draft: { id, t } })
+    else edit({ infoTexts: infoTexts.map(x => x.id === id ? { ...x, t } : x) }, group)
+    seek(t, true)
+}
+export const deleteText = (id: string) => {
+    const before = get().project.infoTexts, text = before.find(x => x.id === id)
+    set({ textId: undefined, draft: undefined })
+    if (!text) return
+    edit({ infoTexts: before.filter(x => x.id !== id) })
+    notify(t('Infotext gelöscht.', 'Info text deleted.'), true, { label: t('Rückgängig', 'Undo'), run: () => { const { infoTexts } = get().project; if (!infoTexts.some(x => x.id === id)) edit({ infoTexts: [...infoTexts, text] }) } })
+}
+export const addLanguage = (lang: string) => { edit({ textLanguages: [...get().project.textLanguages, lang] }); set({ textLang: lang }) }
+export const removeLanguage = (lang: string) => edit({ textLanguages: get().project.textLanguages.filter(l => l !== lang) })
+export const setLicence = (enabled: boolean) => {
+    const { licence } = get().project
+    edit({ licence: { enabled, text: licence?.text ?? {} } })
+    if (enabled && isEmpty(licence?.text)) openText(LICENCE)
+    keepLicence()
+}
+/** new projects begin with the same one */
+export const keepLicence = () => {
+    const { project: { licence }, presets, defaultPreset, defaultLicence } = get()
+    if (JSON.stringify(licence) === JSON.stringify(defaultLicence)) return
+    set({ defaultLicence: licence })
+    storePresets(presets, defaultPreset)
+}
+
 /** from the list of videos */
 export const deleteCandidate = (id: string) => {
     const before = get().project.candidates, c = before.find(c => c.id === id)
@@ -619,6 +693,8 @@ export const explainCutting = () => notify(t('Schneiden geht unter „Bearbeiten
 
 /** by a key: easily pressed by accident */
 export const deleteSelected = () => {
+    const { textId, step } = get()
+    if (isEditing() && step === 'texts' && textId && textId !== LICENCE) { deleteText(textId); return }
     const { selectedId, project } = get(), cut = project.cuts.find(c => c.id === selectedId)
     if (!cut || !isEditing()) return
     removeItem(cut.id)
@@ -678,15 +754,15 @@ export const loadTerrain = async () => {
 
 const storePresets = (presets: Preset[], defaultPreset: string | undefined) => {
     set({ presets, defaultPreset })
-    void guarded(undefined, () => window.studio.savePresets(JSON.stringify({ presets, defaultId: defaultPreset }, null, 2)))
+    void guarded(undefined, () => window.studio.savePresets(JSON.stringify({ presets, defaultId: defaultPreset, licence: get().defaultLicence }, null, 2)))
 }
 export const loadPresets = async () => {
-    const { presets, defaultId } = readPresets(await window.studio.loadPresets())
+    const { presets, defaultId, licence } = readPresets(await window.studio.loadPresets())
     const settings = presets.find(p => p.id === defaultId)?.settings
     set(s => ({
-        presets, defaultPreset: settings && defaultId,
+        presets, defaultPreset: settings && defaultId, defaultLicence: licence,
         // only a project that has not been touched yet
-        project: settings && !s.project.videoFiles.length && !s.project.gpxFile && sameSettings(s.project.exportSettings, STANDARD) ? { ...s.project, exportSettings: settings } : s.project
+        project: !s.project.videoFiles.length && !s.project.gpxFile && sameSettings(s.project.exportSettings, STANDARD) ? { ...s.project, exportSettings: settings ?? s.project.exportSettings, licence } : s.project
     }))
 }
 /** the same name replaces the preset */
@@ -707,8 +783,8 @@ const startProject = async (project: Project, origin: Origin | undefined, file?:
     lastGroup = undefined
     needsSync = false
     autosaveOrigin = origin
-    const { busy, presets, defaultPreset, ffmpeg, ffmpegDialog } = get()
-    set({ ...initial(), project, file, busy, presets, defaultPreset, ffmpeg, ffmpegDialog })
+    const { busy, presets, defaultPreset, defaultLicence, ffmpeg, ffmpegDialog } = get()
+    set({ ...initial(), project, file, busy, presets, defaultPreset, defaultLicence, ffmpeg, ffmpegDialog })
 }
 /** for the start screen */
 export const loadUnfinished = async () => {
@@ -716,8 +792,8 @@ export const loadUnfinished = async () => {
     set({ unfinished, backups })
 }
 export const newProject = async () => {
-    const { presets, defaultPreset } = get(), exportSettings = presets.find(p => p.id === defaultPreset)?.settings ?? STANDARD
-    await startProject({ ...defaultProject(), exportSettings }, {})
+    const { presets, defaultPreset, defaultLicence } = get(), exportSettings = presets.find(p => p.id === defaultPreset)?.settings ?? STANDARD
+    await startProject({ ...defaultProject(), exportSettings, licence: defaultLicence }, {})
     await loadUnfinished()
 }
 

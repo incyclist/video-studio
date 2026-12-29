@@ -6,7 +6,7 @@ import path from 'node:path'
 import ffmpeg from 'ffmpeg-static'
 import { data, withApp } from './app.mjs'
 
-await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, questions, tab, step, button, project, select, menu }) => {
+await withApp(async ({ app, page, temp, out, shot, check, canvas, answer, decide, questions, tab, step, button, project, select, menu }) => {
     const photo = path.join(temp, 'Foto 100%.jpg'), broken = path.join(temp, 'kaputt.jpg')
     execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=1600x1200', '-frames:v', '1', '-update', '1', path.join(temp, 'photo.jpg')])
     renameSync(path.join(temp, 'photo.jpg'), photo); writeFileSync(broken, 'no image')
@@ -216,6 +216,56 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
     check(await page.locator('.steps-nav .count.done').count() === 1, 'the step shows that all tasks are done')
     await shot('9e-tasks-done')
 
+    // info texts: by key, by right click, too close, moved, deleted
+    await page.keyboard.press('t')
+    const field = lang => page.locator(`.card.text.selected textarea[lang=${lang}]`), cards = () => page.locator('.card.text .closed').count()
+    await field('de').waitFor()
+    check(await field('de').evaluate(e => e === document.activeElement), 'T adds an info text, ready to write')
+    await step('Texte')
+    await step('Angaben'); await step('Texte')
+    check(await cards() === 0 && await page.getByText('Noch kein Infotext').count() === 1, 'an empty one disappears')
+    const inTimeline = async part => { const b = await canvas(); return [b.x + b.width * part, b.y + 150] }
+    await button('Ganzes Video zeigen').click()
+    await page.mouse.click(...await inTimeline(0.4), { button: 'right' })
+    await page.getByRole('menuitem', { name: 'Infotext hier einfügen' }).click()
+    await field('de').fill('Links: das Landgrafenschloss\naus dem 13. Jahrhundert')
+    await page.locator('.info-text', { hasText: 'Landgrafenschloss' }).waitFor()
+    check(await page.getByText('Ohne Englisch sehen').count() === 1 && await page.locator('.steps-nav .count:not(.done)').innerText() === '1', 'English is missing')
+    await field('en').fill('On the left: the Landgraves’ Castle')
+    await page.locator('.info-text', { hasText: 'Landgraves' }).waitFor()
+    check(await page.locator('.steps-nav .count:not(.done)').count() === 0, 'nothing is missing any more, the preview shows the language of the field')
+    await shot('9f-text')
+    const [{ t: castle }] = (await project()).infoTexts
+    await button('Weiter: Angaben').waitFor()
+    await page.getByRole('button', { name: '1 s', exact: true }).last().click()
+    await page.keyboard.press('t')
+    await field('de').fill('Elisabethkirche'); await page.keyboard.press('Tab')
+    await button('Für alle Sprachen').click()
+    check(await page.getByText('Zu nah am vorigen Text').count() === 1, 'too close to the text before it')
+    await button('Dahinter schieben').click()
+    const texts = (await project()).infoTexts
+    check(await page.getByText('Zu nah am vorigen Text').count() === 0 && texts[1].t - castle >= 5 && texts[1].text.en === 'Elisabethkirche', `moved behind it (${(texts[1].t - castle).toFixed(1)} s)`)
+    await page.getByLabel('Sprache hinzufügen').selectOption('fr')
+    check(await field('fr').count() === 1, 'French added')
+    await page.getByTitle('Sprache entfernen').click()
+    check(await field('fr').count() === 0, 'and removed again')
+    // the mark in the timeline
+    const strip = await canvas(), mark = strip.x + (texts[0].t - target.candidates[0].t0) / (target.candidates[0].t1 - target.candidates[0].t0) * strip.width + 8
+    await page.mouse.move(mark, strip.y + 31); await page.mouse.down(); await page.mouse.move(mark - 60, strip.y + 31, { steps: 5 }); await page.mouse.up()
+    const dragged = (await project()).infoTexts[0].t
+    check(dragged < castle - 5, `mark dragged by ${(dragged - castle).toFixed(0)} s`)
+    await page.mouse.click(mark - 60, strip.y + 31)
+    check(await field('de').inputValue().then(v => v.startsWith('Links')), 'a click on the mark opens the text')
+    await page.keyboard.press('Delete')
+    check((await project()).infoTexts.length === 1, 'deleted by key')
+    await page.locator('.messages').getByRole('button', { name: 'Rückgängig' }).click()
+    check((await project()).infoTexts.length === 2, 'and brought back')
+    await page.getByLabel('Lizenztext am Anfang').check()
+    await field('de').fill('Video: Test, CC BY-NC-SA 4.0')
+    await button('Für alle Sprachen').click()
+    await shot('9g-texts')
+    check((await project()).licence.text.en === 'Video: Test, CC BY-NC-SA 4.0', 'licence text')
+
     // details
     await step('Angaben')
     await page.getByLabel('Titel').fill('Lahn & Ohm')
@@ -282,7 +332,7 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
     const files = readdirSync(out)
     check(files.length === 8 && files.includes('DE_Lahn_Ohm.xml'), `files: ${files.join(', ')}`)
     const xml = readFileSync(path.join(out, 'DE_Lahn_Ohm.xml'), 'utf8')
-    check(['<gpx-import>', '<title>Lahn &amp; Ohm</title>', '<next-video>', '<cut time=', '<segment name='].every(s => xml.includes(s)), 'gpx-import with title, next-video, cuts and segments')
+    check(['<gpx-import>', '<title>Lahn &amp; Ohm</title>', '<next-video>', '<cut time=', '<segment name=', '<information distance="0" en="Video: Test', '\\naus dem 13. Jahrhundert"'].every(s => xml.includes(s)), 'gpx-import with title, next-video, cuts, segments and info texts')
 
     // open the autosaved project again, the preview image has been moved in the meantime
     await page.waitForTimeout(1700)
@@ -293,6 +343,7 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
     await shot('13b-unfinished')
     const kept = JSON.parse(await page.evaluate(() => window.studio.loadPresets()))
     check(kept.presets[0].settings.bitrate === 3 && kept.defaultId === kept.presets[0].id, 'preset is still there after a restart')
+    check(kept.licence?.enabled && kept.licence.text.en.startsWith('Video: Test'), 'the licence text is kept for new projects')
     await button('Fortsetzen').click()
     await tab('Videos festlegen')
     await page.locator('.candidate').nth(1).waitFor()
@@ -313,7 +364,11 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
     const look = async where => { const text = await page.locator('body').innerText(); const m = text.match(/.*([äöüß]|\b(und|der|die|das|nicht|Schnitt|Stopp|Strecke|Aufnahme|Aufnahmen|Bild)\b).*/); if (m) german.push(`${where}: ${m[0]}`) }
     for (const name of ['Load', 'Reference point', 'Choose videos']) { await tab(name); await look(name) }
     await page.locator('.candidate .edit').first().click()
-    for (const name of ['Start/end', 'Cuts', 'Tasks', 'Track', 'Details', 'Export']) { await step(name); await page.evaluate(() => document.querySelectorAll('details').forEach(d => { d.open = true })); await look(name) }
+    for (const name of ['Start/end', 'Cuts', 'Tasks', 'Track', 'Texts', 'Details', 'Export']) { await step(name); await page.evaluate(() => document.querySelectorAll('details').forEach(d => { d.open = true })); await look(name) }
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1100, 700))
+    await step('Texts'); await page.locator('.card.text .closed').first().click()
+    await shot('14b-english-texts')
+    await step('Export')
     await shot('14-english')
     check(!german.length, `English complete ${german.join(' | ')}`)
 })

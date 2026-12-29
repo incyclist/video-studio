@@ -7,10 +7,11 @@ import { planCandidate, planRoute } from '../src/core/job'
 import { listIssues, reopen, solve } from '../src/core/issues'
 import { BUILT_IN, readPresets, readSettings, sameSettings, STANDARD } from '../src/core/presets'
 import { findProblems } from '../src/core/problems'
-import { cutTime, fileBase, fileBases, outputFps, toRouteGpx } from '../src/core/route'
+import { buildRoute, cutTime, fileBase, fileBases, outputFps, toRouteGpx, toRouteXml } from '../src/core/route'
 import { estimateSize, neededSpace, projectedSize, remainingSeconds, sumSizes } from '../src/core/size'
 import { MARKER_DISTANCE, findJoins, keptIntervals, mergeCuts, newCandidate, removedByCuts, replaceSuggestions, suggestCandidates, suggestCuts } from '../src/core/suggest'
 import { autoSync, isCertain, placeRecordings, withReference } from '../src/core/sync'
+import { behindPrevious, checkText, placeTexts, wrap } from '../src/core/texts'
 import { buildTrack, gradientAt, markClimb, nearestTime, sampleTrack } from '../src/core/track'
 import { type Correction, defaultProject, readProject, type Recording } from '../src/core/types'
 // @ts-expect-error plain JavaScript, shared with the generator script
@@ -523,5 +524,46 @@ describe('files', () => {
         expect(readPresets(JSON.stringify(file))).toEqual(file)
         expect(readPresets('broken')).toEqual({ presets: [] })
         expect(readPresets(undefined)).toEqual({ presets: [], defaultId: undefined })
+    })
+})
+
+describe('info texts', () => {
+    const points = Array.from({ length: 101 }, (_, i) => ({ t: 1000 + i, lat: 50 + i * 8 / 111_195, lng: 8, ele: 200 }))
+    const track = buildTrack(points, defaultProject().track)
+    // 20 seconds are cut out
+    const route = buildRoute([{ path: 'a', start: 0, frames: 900, t: 1000 }, { path: 'a', start: 50, frames: 1500, t: 1050, marker: true }], track, { num: 30, den: 1 })
+    const range = { t0: 1000, t1: 1100 }, text = (id: string, t: number, de: string, en = de) => ({ id, t, text: { de, en } })
+
+    test('breaks long lines at a space', () => {
+        expect(wrap('kurz\n\nzweite')).toEqual(['kurz', '', 'zweite'])
+        const lines = wrap('word '.repeat(30))
+        expect(lines.length).toBe(3)
+        expect(lines.every(l => l.length <= 55 && !l.startsWith(' ') && !l.endsWith(' '))).toBe(true)
+        expect(wrap('x'.repeat(80))).toEqual(['x'.repeat(80)])
+    })
+
+    test('lie where the place appears in the finished video', () => {
+        const placed = placeTexts(route, range, [text('c', 1060, 'C'), text('b', 1035, 'B'), text('a', 1010, 'A'), text('empty', 1012, ' '), text('other', 1200, 'D')], { enabled: true, text: { en: 'CC' } })
+        expect(placed.map(p => p.id)).toEqual([undefined, 'a', 'b', 'c'])
+        expect(placed.map(p => Math.round(p.ms / 1000))).toEqual([0, 10, 30, 40])
+        expect(placed.map(p => p.moved)).toEqual([false, false, true, false])
+        expect(placed[1].distance).toBeGreaterThan(70)
+        expect(placed[1].distance).toBeLessThan(90)
+        expect(placeTexts(route, range, [], { enabled: false, text: { en: 'CC' } })).toEqual([])
+    })
+
+    test('finds what a rider would not see', () => {
+        // the cut moves them together
+        const placed = placeTexts(route, range, [text('a', 1028, 'A'), text('b', 1051, 'B', ''), text('c', 1070, 'x '.repeat(70))])
+        expect(checkText(placed, 'a')).toEqual({ noEnglish: false, tooClose: false, long: false, moved: false })
+        expect(checkText(placed, 'b')).toMatchObject({ noEnglish: true, tooClose: true })
+        expect(checkText(placed, 'c')).toMatchObject({ long: true })
+        const t = behindPrevious(route, placed, 'b')!
+        expect(checkText(placeTexts(route, range, [text('a', 1028, 'A'), text('b', t, 'B')]), 'b').tooClose).toBe(false)
+    })
+
+    test('XML has one line per text, without empty languages', () => {
+        const xml = toRouteXml({ id: 'x', title: 'x', country: 'DE', description: '', base: 'x', preview: 'x.jpg', parts: [], texts: [{ distance: 12.4, text: { de: 'eins\nzwei "&<', en: 'one', fr: ' ' } }] }, route, { num: 30, den: 1 })
+        expect(xml).toContain('<information distance="12" en="one" de="eins\\nzwei &quot;&amp;&lt;" />')
     })
 })

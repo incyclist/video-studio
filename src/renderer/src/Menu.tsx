@@ -3,7 +3,7 @@ import type { Join } from '../../core/suggest'
 import type { Candidate, Cut } from '../../core/types'
 import { duration, t } from './i18n'
 import {
-    activeCandidate, addCandidate, cancelCut, cutHere, deleteCandidate, endHere, isEditing, type MenuItem, moveCut, openCandidate, removeItem, seek, setEdge, setMarker, showRange, sinceZero, splitCandidate, startHere, toggleCut, useStudio
+    activeCandidate, addCandidate, addTextHere, cancelCut, cutHere, deleteCandidate, deleteText, endHere, inVideo, isEditing, LICENCE, type MenuItem, moveCut, moveText, openCandidate, openText, removeItem, seek, setEdge, setMarker, showRange, sinceZero, splitCandidate, startHere, toggleCut, useStudio
 } from './store'
 
 type Place = { clientX: number, clientY: number }
@@ -48,7 +48,8 @@ const placeItems = (time: number, current: boolean): MenuItem[] => {
         { label: t('Ende des Videos hierher', 'Move end of the video here'), run: () => endHere(time) },
         splitItem(c, time)
     ] : []
-    return [...cutItems(time), ...first(edges), ...first(show)]
+    const text = { label: t('Infotext hier einfügen …', 'Add info text here …'), disabled: !inVideo(time), run: () => addTextHere(time) }
+    return [...cutItems(time), ...first([text]), ...first(edges), ...first(show)]
 }
 
 const open = (e: Place, title: string, items: MenuItem[]) => {
@@ -58,6 +59,15 @@ const open = (e: Place, title: string, items: MenuItem[]) => {
 }
 export const openMenu = open
 export const openPlaceMenu = (e: Place, time: number, current = false) => open(e, sinceZero(time), placeItems(time, current))
+
+/** an info text of the open video, or the licence */
+export const openTextMenu = (e: Place, id: string, title: string) => open(e, title, [
+    { label: t('Bearbeiten', 'Edit'), run: () => openText(id) },
+    ...id === LICENCE ? [] : [
+        { label: t('Zum aktuellen Bild verschieben', 'Move to the current picture'), disabled: !inVideo(useStudio.getState().time), run: () => moveText(id, useStudio.getState().time) },
+        { label: t('Löschen', 'Delete'), separate: true, run: () => deleteText(id) }
+    ]
+])
 
 /** a video in the overview, `time`: the place that was clicked */
 export const openCandidateMenu = (e: Place, c: Candidate, time: number) => {

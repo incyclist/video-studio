@@ -54,7 +54,7 @@ describe('export formats', () => {
         const settings = { ...STANDARD, height: 720 as const, speed: 'fast' as const, ...change }, fps = outputFps(60, settings.fps), frames = 3 * Math.round(fps.num / fps.den)
         const [route] = await exportCandidates({
             dir: file(name), settings, track, items: [{
-                id: name, title: name, base: name, country: 'DE', description: '', fps, parts: [], preview: { path: image ?? clip, time: 0 },
+                id: name, title: name, base: name, country: 'DE', description: '', fps, parts: [], range: { t0: 1000, t1: 1012 }, texts: [], preview: { path: image ?? clip, time: 0 },
                 pieces: [{ path: clip, start: 0, frames, t: 1000 }, { path: clip, start: 5, frames, t: 1005, marker: true }]
             }]
         }, () => {})
@@ -87,7 +87,7 @@ describe('export formats', () => {
 
     const two = (name: string, second: string) => {
         const fps = outputFps(60, 0)
-        const item = (id: string, image: string) => ({ id, title: id, base: id, country: 'DE', description: '', fps, parts: [], preview: { path: image, time: 0 }, pieces: [{ path: clip, start: 0, frames: 90, t: 1000 }] })
+        const item = (id: string, image: string) => ({ id, title: id, base: id, country: 'DE', description: '', fps, parts: [], range: { t0: 1000, t1: 1012 }, texts: [], preview: { path: image, time: 0 }, pieces: [{ path: clip, start: 0, frames: 90, t: 1000 }] })
         return { dir: file(name), settings: { ...STANDARD, height: 720 as const, speed: 'fast' as const }, track, items: [item('one', file('photo.jpg')), item('two', second)] }
     }
 

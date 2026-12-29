@@ -84,7 +84,7 @@ export interface Candidate extends Interval {
     /** used as Incyclist route id, must stay the same when it is exported again */
     id: string
     name: string
-    /** included in the export */
+    /** always true: before version 0.4 a video could be left out of the export */
     enabled: boolean
     /** two letters */
     country: string
@@ -212,5 +212,7 @@ export const readProject = (json: string): Project | undefined => {
         project.candidates = old.map((s, i) => ({ ...s, country, description, parts: [], next: chain ? old[i + 1]?.id ?? (loop && i ? old[0].id : undefined) : undefined }))
         delete (project as { segments?: unknown }).segments
     }
+    // a suggestion that was left out had been replaced by a video of the user
+    project.candidates = project.candidates.filter(c => c.enabled || !c.suggested).map(c => ({ ...c, enabled: true }))
     return project
 }

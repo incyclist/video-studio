@@ -263,7 +263,9 @@ describe('suggestions', () => {
         // from a recording: a little longer than the suggestion, which begins behind the first stop
         const { candidates, replaced } = replaceSuggestions([a, b], { t0: a.t0 - 5, t1: a.t1 + 5 })
         expect(replaced).toEqual([a])
-        expect(candidates.map(c => c.enabled)).toEqual([false, true])
+        expect(candidates).toEqual([b])
+        // nothing leads to a video that is not there any more
+        expect(replaceSuggestions([a, b], b).candidates).toEqual([{ ...a, next: undefined }])
         expect(replaceSuggestions([a, b], { t0: a.t0 + 20, t1: a.t0 + 60 }).replaced).toEqual([a])
         // only the edge in common, or changed by the user
         expect(replaceSuggestions([a, b], { t0: a.t1 - 10, t1: b.t0 + 10 }).replaced).toEqual([])

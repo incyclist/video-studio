@@ -8,7 +8,7 @@ import { Foot, Head } from './Frame'
 import { clock, duration, fileSize, km, num, roughly, t } from './i18n'
 import { Icon, type IconName } from './Icon'
 import {
-    addCorrection, closeCandidate, countryAt, currentSample, edit, endGroup, loadFfmpeg, loadTerrain, markClimbHere, notify, openFfmpegSetup, removeItem, runExport, seek, setEdge, setMarker, setStep, showRange, sinceZero, splitCandidate, type Step,
+    addCorrection, chainAll, countryAt, currentSample, edit, endGroup, loadFfmpeg, loadTerrain, markClimbHere, notify, openCandidate, openFfmpegSetup, removeItem, runExport, seek, setEdge, setMarker, setStep, showOverview, showRange, sinceZero, splitCandidate, type Step,
     suggestNewCuts, toggleCut, updateCandidate, useStudio
 } from './store'
 import { TasksStep } from './Tasks'
@@ -45,28 +45,31 @@ const MarkerSelect = ({ join: { key: id, automatic } }: { join: Join }) => {
 }
 
 const StopsStep = ({ candidate: c, plan }: Props) => {
-    const { track, placements, project: { cuts, stops }, selectedId } = useStudio()
+    const { track, placements, project, selectedId } = useStudio(), { cuts, stops } = project
     const [video, setVideo] = useState(''), [state, setState] = useState('')
     const [from, setFrom] = useState<number>(), [to, setTo] = useState<number>(), [min, setMin] = useState(0)
     const set = (change: Partial<typeof stops>) => edit({ stops: { ...stops, ...change } }, 'stops')
     const videoOf = (i: Interval) => placements.findIndex(p => overlaps(i, p))
     const shown = cuts.filter(cut => overlaps(cut, c) && (!video || placements[videoOf(cut)]?.rec.id === video) && (!state || cut.enabled === (state === 'cut'))
-        && cut.t1 >= (from ?? -Infinity) && cut.t0 <= (to ?? Infinity) && cut.t1 - cut.t0 >= min)
+        && cut.t1 >= (from ?? -Infinity) && cut.t0 <= (to ?? Infinity) && cut.t1 - cut.t0 >= min).sort((a, b) => Number(b.source === 'manual') - Number(a.source === 'manual') || a.t0 - b.t0)
     const off = plan.joins.filter(j => j.kind === 'off')
-    const removed = removedByCuts(c, placements, cuts)
+    const removed = removedByCuts(c, placements, cuts), others = project.candidates.filter(o => o.id !== c.id)
+    const own = cuts.filter(cut => cut.source === 'manual' && removedByCuts(c, placements, [cut]).count).length, stopped = removed.count - own
+    const more = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
     const show = (i: Interval, id?: string) => { useStudio.setState({ selectedId: id, playing: false }); seek(i.t0 - 2); showRange(i, 60) }
     const many = (enabled: boolean) => edit({ cuts: cuts.map(x => shown.includes(x) ? { ...x, enabled } : x) })
     const row = (cut: Cut) => {
-        const join = plan.joins.find(j => j.key === cut.id), n = videoOf(cut)
+        const join = plan.joins.find(j => j.key === cut.id), n = videoOf(cut), also = others.filter(o => overlaps(cut, o))
         return <div className={`item stop ${cut.id === selectedId ? 'selected' : ''}`} key={cut.id}>
             <button className={`toggle ${cut.enabled ? 'on' : ''}`} aria-pressed={cut.enabled} onClick={() => toggleCut(cut.id)}>{cut.enabled ? <><Icon name="scissors" />{t('entfernt', 'removed')}</> : t('bleibt', 'kept')}</button>
-            <button className="link" onClick={() => show(cut, cut.id)}>{cut.source === 'stop' ? t('Stopp', 'Stop') : t('Schnitt', 'Cut')} {km(currentSample(track, cut.t0)!.dist)}<small>{n >= 0 && `#${n + 1} · `}{sinceZero(cut.t0)} · {t('Dauer', 'length')} {duration(cut.t1 - cut.t0)}</small></button>
+            <button className="link" onClick={() => show(cut, cut.id)}>{cut.source === 'stop' ? t('Stopp', 'Stop') : t('Schnitt', 'Cut')} {km(currentSample(track, cut.t0)!.dist)}<small>{n >= 0 && `#${n + 1} · `}{sinceZero(cut.t0)} · {t('Dauer', 'length')} {duration(cut.t1 - cut.t0)}{also.length > 0 && ` · ${t('gilt auch in', 'also applies in')} ${also.map(o => t(`„${o.name}“`, `“${o.name}”`)).join(', ')}`}</small></button>
             {cut.source === 'manual' && <button className="close" title={t('Löschen', 'Delete')} onClick={() => removeItem(cut.id)}><Icon name="x" /></button>}
             {cut.id === selectedId && join && <MarkerSelect join={join} />}
         </div>
     }
     return <>
-        <p><strong>{removed.count}</strong> {t('Stopps/Schnitte entfernen', 'stops/cuts remove')} <strong>{duration(removed.seconds)}</strong>. <span className="muted">{t('Anklicken geht auch in der Zeitleiste (Zeile „Stopps“), auf der Karte und im Bild, mit Rechtsklick gibt es mehr.', 'You can click them in the timeline (row “Stops”), on the map and in the picture as well, right-click for more.')}</span></p>
+        <h2>{removed.count ? `${t('Schon entfernt', 'Already removed')}: ${more(stopped, t('Stopp', 'stop'), t('Stopps', 'stops'))}, ${more(own, t('eigener Schnitt', 'cut of your own'), t('eigene Schnitte', 'cuts of your own'))}` : t('Nichts entfernt.', 'Nothing removed.')}</h2>
+        <p className="muted">{removed.count > 0 && `${t('Zusammen', 'In total')} ${duration(removed.seconds)}. `}{t('Stopps findet Video Studio von selbst, hier musst du nur etwas tun, wenn etwas nicht passt.', 'Video Studio finds stops by itself. You only need to do something here if one is wrong.')}</p>
         <details open={!!video || !!state || from !== undefined || to !== undefined || min > 0}><summary>{t('Filter', 'Filter')} ({shown.length}/{cuts.filter(cut => overlaps(cut, c)).length})</summary>
             <label className="field">{t('Aufnahme', 'Recording')}<select value={video} onChange={e => setVideo(e.target.value)}><option value="">{t('Alle', 'All')}</option>{placements.map((p, i) => overlaps(p, c) && <option key={p.rec.id} value={p.rec.id}>#{i + 1} {p.rec.name}</option>)}</select></label>
             <div className="field">{t('Zeit', 'Time')}<span className="row"><TimeInput zero={c.t0} label={t('von', 'from')} value={from ?? c.t0} onChange={setFrom} />–<TimeInput zero={c.t0} label={t('bis', 'to')} value={to ?? c.t1} onChange={setTo} /></span></div>
@@ -79,8 +82,8 @@ const StopsStep = ({ candidate: c, plan }: Props) => {
         {!shown.length && <p className="muted">{t('Keine Stopps.', 'No stops.')}</p>}
         {off.length > 0 && <><h3>{t('Kamera war aus', 'Camera was off')}</h3>
             {off.map(j => <div className="item stop" key={j.key}><button className="link" onClick={() => show(j)}>{t('Sprung um', 'Jump of')} {num(j.distance)} m<small>{sinceZero(j.t0)} · {t('Pause', 'break')} {duration(j.t1 - j.t0)}</small></button><MarkerSelect join={j} /></div>)}</>}
-        <h3>{t('Eigener Schnitt', 'Your own cut')}</h3>
-        <p className="muted">{t('Bereich in der Zeitleiste aufziehen und „Herausschneiden“ wählen.', 'Drag a range in the timeline and choose “Cut out”.')}</p>
+        <h3 className="with-icon"><Icon name="scissors" />{t('Etwas herausschneiden', 'Cut something out')}</h3>
+        <p className="muted">{t('Rechtsklick auf die erste Stelle: „Schnitt hier beginnen“, dann auf die zweite: „Schnitt hier beenden“. Oder in der Zeitleiste einen Bereich aufziehen.', 'Right-click the first place: “Start cut here”, then the second: “End cut here”. Or drag a range in the timeline.')}</p>
         <details><summary>{t('Stopps neu suchen', 'Search stops again')}</summary>
             <Slider label={t('Stillstand unter', 'Standing below')} value={stops.stopSpeed} min={1} max={8} step={0.5} unit="km/h" onChange={stopSpeed => set({ stopSpeed, slowSpeed: Math.max(stops.slowSpeed, stopSpeed) })} />
             <Slider label={t('Schnitt erweitern bis', 'Extend the cut up to')} value={stops.slowSpeed} min={3} max={20} step={0.5} unit="km/h" onChange={slowSpeed => set({ slowSpeed: Math.max(slowSpeed, stops.stopSpeed) })} />
@@ -163,6 +166,7 @@ const MetaStep = ({ candidate: c }: Props) => {
             {c.country === detected ? <small>{t('automatisch erkannt', 'detected automatically')}</small> : detected && <button onClick={() => update({ country: detected })}>{t('Erkannt', 'Detected')}: {detected}</button>}</span></label>
         <label className="field column">{t('Beschreibung', 'Description')}<textarea rows={2} value={c.description} onChange={e => update({ description: e.target.value }, 'description')} onBlur={endGroup} /></label>
         <label className="field">Next-Video<select value={c.next ?? ''} onChange={e => update({ next: e.target.value || undefined })}><option value="">{t('– keins –', '– none –')}</option>{candidates.filter(o => o.id !== c.id).map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
+        {candidates.length > 1 && <button title={t('Nach jedem Video folgt das nächste der Fahrt', 'Every video is followed by the next one of the ride')} onClick={chainAll}>{t('Alle Videos verketten', 'Chain all videos')}</button>}
 
         <h3>{t('Vorschaubild', 'Preview image')} (384×216)</h3>
         {picture ? <img className="preview" src={picture} alt={t('Vorschaubild', 'Preview image')} /> : <div className="noimage">{t('Kein Vorschaubild', 'No preview image')}</div>}
@@ -178,14 +182,14 @@ const MetaStep = ({ candidate: c }: Props) => {
     </>
 }
 
-/** `only`: one candidate, otherwise all that are enabled */
+/** `only`: one candidate, otherwise all */
 export const ExportButton = ({ only }: { only?: string }) => {
-    const { project: { candidates }, exportProgress: p, started } = useStudio(), n = candidates.filter(c => c.enabled).length
+    const { project: { candidates }, exportProgress: p } = useStudio(), n = candidates.length
     const left = p && remainingSeconds((Date.now() - p.since) / 1000, p.overall), size = p && projectedSize(p.bytes, p.overall)
     if (p) return <div className="exporting"><progress value={p.overall} />
         <div className="row"><small>{t('Video', 'Video')} {p.item + 1}/{p.total} · {p.step === 'video' ? `${num(p.progress * 100)} %` : t('wird fertiggestellt', 'finishing')}{left !== undefined && ` · ${t('noch', 'still')} ${roughly(left)}`}{size !== undefined && ` · ${t('insgesamt etwa', 'about')} ${fileSize(size)}${t('', ' in total')}`}</small>
             <button className="right" onClick={() => window.studio.cancelExport()}>{t('Abbrechen', 'Cancel')}</button></div></div>
-    return <button className={!only && started !== undefined ? '' : 'primary'} disabled={!only && !n} onClick={() => runExport(only)}><Icon name="upload" />{only ? t('Dieses Video exportieren …', 'Export this video …') : n === 1 ? t('1 Video exportieren …', 'Export 1 video …') : t(`${n} Videos exportieren …`, `Export ${n} videos …`)}</button>
+    return <button className="primary" onClick={() => runExport(only)}><Icon name="upload" />{only ? t('Dieses Video exportieren …', 'Export this video …') : t(`${n} Videos exportieren …`, `Export ${n} videos …`)}</button>
 }
 
 export const ExportResult = ({ only }: { only?: string }) => {
@@ -196,9 +200,16 @@ export const ExportResult = ({ only }: { only?: string }) => {
             <button onClick={() => window.studio.reveal(e.xml)}>{t('Im Ordner zeigen', 'Show in folder')}</button></div>)}</>
 }
 
+/** another video that is not finished */
+const OpenTasks = ({ candidate: c }: { candidate: Candidate }) => {
+    const open = usePlan(c)?.open.length
+    return open ? <Info kind="warn">{t('Offene Aufgaben', 'Open tasks')}: <button className="link inline" onClick={() => openCandidate(c.id, 'tasks')}>{t(`„${c.name}“`, `“${c.name}”`)}</button> ({open})</Info> : null
+}
+
 const TestStep = ({ candidate: c, plan }: Props) => {
     const { playing, speed, project: { candidates } } = useStudio()
-    const { route, open } = plan
+    const { route, open } = plan, several = candidates.length > 1
+    const [all, setAll] = useState(false), only = all && several ? undefined : c.id
     return <>
         <p className="muted">{t('So läuft das fertige Video in Incyclist: links das Bild, darunter Profil, Steigung und Geschwindigkeit. Ein Klick in das Profil springt dorthin.', 'This is how the finished video runs in Incyclist: the picture on the left, below it profile, gradient and speed. Click the profile to go there.')}</p>
         <div className="row"><button disabled={!route} onClick={() => { if (!playing) seek(c.t0); useStudio.setState({ playing: !playing }) }}>{playing ? t('Anhalten', 'Stop') : t('Von Anfang an abspielen', 'Play from the start')}</button>
@@ -210,7 +221,9 @@ const TestStep = ({ candidate: c, plan }: Props) => {
         {open.length > 0 && <Info kind="warn">{open.length} {open.length === 1 ? t('Aufgabe ist noch offen', 'task is still open') : t('Aufgaben sind noch offen', 'tasks are still open')} <button className="link inline" onClick={() => setStep('tasks')}>{t('ansehen', 'show')}</button></Info>}
         <h2>Export</h2>
         <ExportSettingsForm seconds={route?.duration} />
-        {route && <><ExportResult only={c.id} /><Foot><ExportButton only={c.id} /></Foot></>}
+        {several && <div className="choice"><button className={only ? 'active' : ''} onClick={() => setAll(false)}>{t('Dieses Video', 'This video')}</button><button className={only ? '' : 'active'} onClick={() => setAll(true)}>{t(`Alle ${candidates.length} Videos`, `All ${candidates.length} videos`)}</button></div>}
+        {!only && candidates.filter(o => o.id !== c.id).map(o => <OpenTasks key={o.id} candidate={o} />)}
+        {(route || !only) && <><ExportResult only={only} /><Foot><ExportButton only={only} /></Foot></>}
     </>
 }
 
@@ -220,13 +233,13 @@ export const CandidateEditor = ({ candidate }: { candidate: Candidate }) => {
     const { step } = useStudio(), plan = usePlan(candidate)
     if (!plan) return null
     const steps: [Step, string, IconName][] = [
-        ['range', t('Start/Ende', 'Start/end'), 'log-in'], ['stops', t('Stopps', 'Stops'), 'scissors'], ['tasks', t('Aufgaben', 'Tasks'), 'list-checks'],
+        ['range', t('Start/Ende', 'Start/end'), 'log-in'], ['stops', t('Schnitte', 'Cuts'), 'scissors'], ['tasks', t('Aufgaben', 'Tasks'), 'list-checks'],
         ['track', t('Strecke', 'Track'), 'mountain'], ['meta', t('Angaben', 'Details'), 'text-cursor-input'], ['test', 'Export', 'upload']
     ]
     const index = steps.findIndex(([id]) => id === step), following = steps[index + 1], Content = STEPS[step]
     return <>
         <Head>
-            <div className="row head"><button className="ghost" onClick={closeCandidate}><Icon name="chevron-left" />{t('Alle Videos', 'All videos')}</button><h2 title={candidate.name}>{candidate.name}</h2></div>
+            <div className="row head"><button className="ghost" onClick={showOverview}><Icon name="chevron-left" />{t('Alle Videos', 'All videos')}</button><h2 title={candidate.name}>{candidate.name}</h2></div>
             <div className="steps-nav" role="tablist">{steps.map(([id, label, icon]) => <button key={id} role="tab" aria-selected={id === step} className={id === step ? 'active' : ''} onClick={() => setStep(id)}><Icon name={icon} />{label}
                 {id === 'tasks' && plan.issues.length > 0 && <b className={`count ${plan.open.length ? '' : 'done'}`}>{plan.open.length || <Icon name="check" size={10} />}</b>}</button>)}</div>
         </Head>

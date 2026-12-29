@@ -50,11 +50,12 @@ export const mergeCuts = (old: Cut[], found: Cut[]): Cut[] => {
     return [...mine, ...rest].sort((a, b) => a.t0 - b.t0)
 }
 
-/** The user makes a video of a range: suggestions with the same part, that have not been touched, are not exported any more */
+/** The user makes a video of a range: it replaces suggestions with the same part that have not been touched */
 export const replaceSuggestions = (list: Candidate[], range: Interval): { candidates: Candidate[], replaced: Candidate[] } => {
     const length = (i: Interval) => i.t1 - i.t0
-    const replaced = list.filter(c => c.suggested && c.enabled && Math.min(c.t1, range.t1) - Math.max(c.t0, range.t0) >= Math.min(length(c), length(range)) / 2)
-    return { candidates: list.map(c => replaced.includes(c) ? { ...c, enabled: false } : c), replaced }
+    const replaced = list.filter(c => c.suggested && Math.min(c.t1, range.t1) - Math.max(c.t0, range.t0) >= Math.min(length(c), length(range)) / 2)
+    const gone = new Set(replaced.map(c => c.id))
+    return { candidates: list.filter(c => !gone.has(c.id)).map(c => c.next && gone.has(c.next) ? { ...c, next: undefined } : c), replaced }
 }
 
 /** What the cuts take out of a range: only what was filmed counts, and overlapping cuts count once */

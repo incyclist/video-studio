@@ -1,17 +1,17 @@
-import { useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { locate } from '../../core/job'
 import { GOOD_MATCH, outsideRide } from '../../core/sync'
-import { gradientAt } from '../../core/track'
-import type { Candidate, Interval } from '../../core/types'
-import { CandidateEditor, ExportButton, ExportResult } from './CandidateEditor'
-import { ExportSettingsForm } from './ExportSettings'
+import { removedByCuts } from '../../core/suggest'
+import type { Candidate } from '../../core/types'
+import { CandidateEditor } from './CandidateEditor'
 import { chooseGpx, chooseVideoFolder, chooseVideos, Foot } from './Frame'
 import { clock, duration, km, num, t } from './i18n'
 import { Icon } from './Icon'
+import { openMenu } from './Menu'
 import {
-    addCandidate, chainAll, currentSample, ffmpegMissing, fullRange, openCandidate, openFfmpegSetup, openTab, removeItem, removeRecording, removeReference, seek, shiftVideos, showRange, suggestAgain, synchronise, updateCandidate, useCertainMatch, useStudio
+    chooseCandidate, currentSample, deleteCandidate, editVideo, ffmpegMissing, fullRange, openCandidate, openFfmpegSetup, openTab, removeRecording, removeReference, seek, shiftVideos, showOverview, showRange, suggestAgain, synchronise, useCertainMatch, useStudio
 } from './store'
-import { Info, TimeInput, usePlan, useThumbnail } from './widgets'
+import { Info, usePlan, useThumbnail } from './widgets'
 
 const sum = (list: number[]) => list.reduce((s, v) => s + v, 0)
 
@@ -47,7 +47,7 @@ export const FilesPanel = () => {
         {!ready && <p className="muted gap">{t('Dateien und Ordner können auch in das Fenster gezogen werden.', 'You can also drop files and folders onto the window.')}</p>}
         {ready && certain && <Info kind="good"><strong>{t('Über das GPS der Kamera abgeglichen', 'Matched by the camera GPS')}</strong><br />{t('Ein Referenzpunkt ist nicht nötig.', 'No reference point is needed.')}</Info>}
         {ready && <Foot>{certain
-            ? <button className="primary" onClick={() => openTab('candidates')}>{t('Weiter: Videos', 'Next: videos')} →</button>
+            ? <button className="primary" onClick={() => showOverview()}>{t('Weiter: Videos festlegen', 'Next: choose videos')} →</button>
             : <button className="primary" onClick={() => openTab('sync')}>{t('Weiter: Referenzpunkt', 'Next: reference point')} →</button>}</Foot>}
         {analysing > 0 && !noFfmpeg && <p className="muted gap">{t('Die Vorschau wird im Hintergrund erstellt, du kannst schon weitermachen.', 'The preview is created in the background, you can go on already.')}</p>}
     </>
@@ -105,89 +105,49 @@ export const SyncPanel = () => {
                 <div className="row">{[-1, -0.1, 0.1, 1].map(d => <button key={d} onClick={() => shiftVideos(d, rec.id)}>{d > 0 ? '+' : '−'}{num(Math.abs(d), Math.abs(d) < 1 ? 1 : 0)}</button>)}<button onClick={() => seek(t0, true)}>{t('Zum Anfang', 'Go to start')}</button></div></div>)}
         </details>
         <button disabled={analysing > 0} onClick={synchronise}>{sync.references.length ? t('Referenzpunkte verwerfen, automatisch abgleichen', 'Discard reference points, match automatically') : t('Automatisch abgleichen', 'Match automatically')}</button>
-        <Foot><button className="primary" onClick={() => openTab('candidates')}>{t('Weiter: Videos', 'Next: videos')} →</button></Foot>
+        <Foot><button className="primary" onClick={() => showOverview()}>{t('Weiter: Videos festlegen', 'Next: choose videos')} →</button></Foot>
     </>
 }
 
 const HALF_HOUR = 1800
 
-type Basis = 'time' | 'recording' | 'stops'
-
-/** a new candidate from start and end time, from a recording, or from one stop to another */
-const NewCandidate = () => {
-    const { track, placements, selection, time, project: { cuts } } = useStudio()
-    const [basis, setBasis] = useState<Basis>('recording')
-    const [manual, setManual] = useState<Partial<Interval>>({})
-    const [rec, setRec] = useState(''), [from, setFrom] = useState(''), [to, setTo] = useState('')
-    const full = fullRange()
-    const stops = cuts.filter(c => c.source === 'stop')
-    const range = ((): Interval | undefined => {
-        if (basis === 'time') return selection ?? { t0: manual.t0 ?? full.t0, t1: manual.t1 ?? full.t1 }
-        if (basis === 'recording') { const p = placements.find(p => p.rec.id === rec) ?? placements[0]; return p && { t0: Math.max(p.t0, full.t0), t1: Math.min(p.t1, full.t1) } }
-        return { t0: stops.find(c => c.id === from)?.t1 ?? full.t0, t1: stops.find(c => c.id === to)?.t0 ?? full.t1 }
-    })()
-    const set = (change: Partial<Interval>) => {
-        const next = { t0: range!.t0, t1: range!.t1, ...change }
-        useStudio.setState({ selection: undefined }); setManual(next)
-    }
-    const valid = range && range.t1 - range.t0 >= 10
-    const stopLabel = (c: Interval) => `${km(currentSample(track, c.t0)!.dist)} · ${duration(c.t0 - full.t0)} (${duration(c.t1 - c.t0)})`
-    return <div className="card form">
-        <strong>{t('Neues Video aus …', 'New video from …')}</strong>
-        <div className="choice">{([['recording', t('Aufnahme', 'Recording')], ['time', t('Start + Ende', 'Start + end')], ['stops', t('Stopps', 'Stops')]] as const).map(([id, label]) =>
-            <button key={id} className={basis === id ? 'active' : ''} onClick={() => setBasis(id)}>{label}</button>)}</div>
-        {basis === 'recording' && <select aria-label={t('Aufnahme', 'Recording')} value={rec || placements[0]?.rec.id} onChange={e => setRec(e.target.value)}>{placements.map((p, i) => <option key={p.rec.id} value={p.rec.id}>#{i + 1} {p.rec.name} · {duration(p.rec.duration)}</option>)}</select>}
-        {basis === 'time' && range && <>
-            <label className="field">{t('Start', 'Start')}<span className="row"><TimeInput label={t('Start', 'Start')} value={range.t0} onChange={t0 => set({ t0 })} /><button onClick={() => set({ t0: time })}>{t('Aktuelles Bild', 'Current picture')}</button></span></label>
-            <label className="field">{t('Ende', 'End')}<span className="row"><TimeInput label={t('Ende', 'End')} value={range.t1} onChange={t1 => set({ t1 })} /><button onClick={() => set({ t1: time })}>{t('Aktuelles Bild', 'Current picture')}</button></span></label>
-            <small>{t('Oder unten in der Zeitleiste einen Bereich aufziehen.', 'Or drag a range in the timeline below.')}</small>
-        </>}
-        {basis === 'stops' && <>
-            <label className="field">{t('Von', 'From')}<select value={from} onChange={e => setFrom(e.target.value)}><option value="">{t('Anfang der Fahrt', 'Start of the ride')}</option>{stops.map(c => <option key={c.id} value={c.id}>{stopLabel(c)}</option>)}</select></label>
-            <label className="field">{t('Bis', 'To')}<select value={to} onChange={e => setTo(e.target.value)}><option value="">{t('Ende der Fahrt', 'End of the ride')}</option>{stops.map(c => <option key={c.id} value={c.id}>{stopLabel(c)}</option>)}</select></label>
-        </>}
-        <div className="row"><button disabled={!valid} onClick={() => addCandidate(range!)}>{t('Video anlegen', 'Create video')}</button>
-            {range && valid && <small>{duration(range.t1 - range.t0)} · {km((currentSample(track, range.t1)?.dist ?? 0) - (currentSample(track, range.t0)?.dist ?? 0))}</small>}</div>
-    </div>
-}
-
 const CandidateCard = ({ candidate: c }: { candidate: Candidate }) => {
-    const { track, exported, project: { candidates } } = useStudio()
-    const plan = usePlan(c), { picture, lost } = useThumbnail(c)
-    const next = candidates.find(o => o.id === c.next)
-    const steepest = track && plan?.route ? Math.max(...plan.route.points.map(p => gradientAt(track, currentSample(track, p.t)!.dist))) : 0
-    return <div className={`card candidate ${c.enabled ? '' : 'disabled'}`}>
-        <input type="checkbox" checked={c.enabled} aria-label={t('Exportieren', 'Export')} title={t('Beim Export dabei', 'Included in the export')} onChange={e => updateCandidate(c.id, { enabled: e.target.checked })} />
-        <button className="open" onClick={() => openCandidate(c.id)}>
+    const { exported, chosenId, track, project: { cuts } } = useStudio(), chosen = c.id === chosenId, start = fullRange().t0
+    const plan = usePlan(c), { picture, lost } = useThumbnail(c), card = useRef<HTMLDivElement>(null)
+    const removed = removedByCuts(c, useStudio(s => s.placements), cuts).count
+    useEffect(() => { if (chosen) card.current!.scrollIntoView({ block: 'nearest' }) }, [chosen])
+    return <div ref={card} className={`card candidate ${chosen ? 'selected' : ''}`} onDoubleClick={() => openCandidate(c.id)}>
+        <button className="open" aria-pressed={chosen} onClick={() => chooseCandidate(c.id)}>
             {picture ? <img src={picture} alt="" /> : <span className="noimage" />}
             <span><strong>{c.name}</strong>
-                {plan?.route ? <small>{km(plan.route.distance)} · {duration(plan.route.duration)} · {num(plan.route.ascent)} {t('hm', 'm up')} · max {num(steepest)}{'\u00a0'}%</small> : <small className="warn">{t('Nichts gefilmt', 'Nothing filmed')}</small>}
-                <small>{plan && plan.issues.length > 0 && (plan.open.length ? <b className="warn">{plan.open.length} {plan.open.length === 1 ? t('Aufgabe offen', 'open task') : t('Aufgaben offen', 'open tasks')} </b> : <b className="ok"><Icon name="check" size={12} /> {t('Aufgaben erledigt', 'tasks done')} </b>)}{exported[c.id] && <b className="ok"><Icon name="check" size={12} /> {t('exportiert', 'exported')} </b>}{next && `→ ${next.name}`}</small>
+                <small>{duration(c.t0 - start)} – {duration(c.t1 - start)}</small>
+                {plan?.route ? <small>{km(plan.route.distance)} · {num(plan.route.ascent)} {t('hm', 'm up')}</small> : track && <small className="warn">{t('Nichts gefilmt', 'Nothing filmed')}</small>}
+                {exported[c.id] ? <small><b className="ok"><Icon name="check" size={12} /> {t('exportiert', 'exported')}</b></small> : <small>{removed ? `${removed} ${removed === 1 ? t('Schnitt', 'cut') : t('Schnitte', 'cuts')}` : t('ohne Schnitt', 'no cuts')}</small>}
                 {lost && <small className="warn">{t('Vorschaubild fehlt', 'Preview image is missing')}</small>}</span>
         </button>
-        <button className="close static" title={t('Löschen', 'Delete')} onClick={() => removeItem(c.id)}><Icon name="x" /></button>
+        <button className="close" title={t('Löschen', 'Delete')} onClick={() => deleteCandidate(c.id)}><Icon name="x" /></button>
+        <button className="edit" onClick={() => openCandidate(c.id)}>{t('Bearbeiten', 'Edit')}</button>
     </div>
 }
 
+/** Only start and end of the videos: everything else is done in the open video */
 export const CandidatesPanel = () => {
     const { track, placements, activeId, started, time, project: { candidates } } = useStudio()
     if (!track || !placements.length) return <Info>{t('Zuerst Fahrt und Aufnahmen einlesen.', 'Load the ride and the recordings first.')}</Info>
     const active = candidates.find(c => c.id === activeId)
     if (active) return <CandidateEditor key={active.id} candidate={active} />
+    const perRecording = { label: t('Ein Video pro Aufnahme', 'One video per recording'), run: () => void suggestAgain() }, halfHour = { label: t('Videos von etwa 30 min', 'Videos of about 30 min'), run: () => void suggestAgain(HALF_HOUR) }
     return <>
-        <h2>{t('Videos', 'Videos')}</h2>
-        <p className="muted">{t('Jedes Video ist ein Stück der Fahrt und wird einzeln exportiert. Anklicken zum Bearbeiten: Start/Ende, Stopps, Aufgaben, Strecke, Angaben, Export. Neu anlegen: in der Aufnahme zum Anfang gehen, „Video hier starten“, dann zum Ende und „Video hier beenden“. Das geht auch mit Rechtsklick in Bild, Karte und Zeitleiste.', 'Every video is a part of the ride and is exported on its own. Click it to edit: start/end, stops, tasks, track, details, export. To create one, go to its start in the recording and press “Start video here”, then go to its end and press “End video here”. A right-click in the picture, map and timeline does the same.')}</p>
+        <h2>{t('Welche Videos sollen entstehen?', 'Which videos do you want?')}</h2>
+        <p className="muted">{t('Hier legst du nur Start und Ende fest. Schnitte, Angaben und Export kommen danach unter „Bearbeiten“.', 'Here you only set start and end. Cuts, details and export come next, in “Edit”.')}</p>
         {candidates.map(c => <CandidateCard key={c.id} candidate={c} />)}
         {started !== undefined && <div className="card started"><strong>{t('Neues Video', 'New video')}</strong>
-            <small>{t('Start bei', 'Starts at')} {km(currentSample(track, started)!.dist)} · {duration(started - track.t0)}{time > started && ` · ${t('bisher', 'so far')} ${km(currentSample(track, time)!.dist - currentSample(track, started)!.dist)}`}</small>
+            <small>{t('Start bei', 'Starts at')} {duration(started - fullRange().t0)}{time > started && ` · ${t('bisher', 'so far')} ${km(currentSample(track, time)!.dist - currentSample(track, started)!.dist)}`}</small>
             <div className="row"><button onClick={() => useStudio.setState({ started: undefined })}>{t('Verwerfen', 'Discard')}</button><button onClick={() => seek(started, true)}>{t('Zum Start', 'Go to the start')}</button></div></div>}
-        <NewCandidate />
-        <h3>{candidates.length ? t('Neu vorschlagen (ersetzt alle)', 'Suggest again (replaces all)') : t('Automatisch vorschlagen', 'Suggest automatically')}</h3>
-        <div className="row wrap">
-            <button onClick={() => suggestAgain()}>{t('Ein Video pro Aufnahme', 'One video per recording')}</button>
-            <button title={t('Geteilt wird möglichst an einem Stopp', 'Split at a stop if possible')} onClick={() => suggestAgain(HALF_HOUR)}>{t('Videos von etwa 30 min', 'Videos of about 30 min')}</button>
-        </div>
-        {candidates.length > 1 && <button onClick={chainAll}>{t('Alle als Next-Video verketten', 'Chain all as Next-Video')}</button>}
-        {candidates.length > 0 && <><h2>Export</h2><ExportSettingsForm /><ExportResult /><Foot><ExportButton /></Foot></>}
+        {!candidates.length && <><p>{t('Noch kein Video.', 'No video yet.')}</p><div className="row wrap">{[perRecording, halfHour].map(o => <button key={o.label} onClick={o.run}>{o.label}</button>)}</div></>}
+        <h3 className="with-icon"><Icon name="plus" />{candidates.length ? t('Noch ein Video', 'Another video') : t('Selbst festlegen', 'Choose it yourself')}</h3>
+        <p className="muted">{t('In der Aufnahme zum Anfang gehen und „Video hier starten“ drücken, dann am Ende „Video hier beenden“.', 'Go to its beginning in the recording and press “Start video here”, then “End video here” at its end.')}</p>
+        {candidates.length > 0 && <button onClick={e => { const r = e.currentTarget.getBoundingClientRect(); openMenu({ clientX: r.left, clientY: r.top < window.innerHeight / 2 ? r.bottom : r.top }, t('Ersetzt alle Videos', 'Replaces all videos'), [perRecording, halfHour]) }}>{t('Neu aufteilen', 'Split again')}<Icon name="chevron-down" /></button>}
+        {candidates.length > 0 && <Foot><button className={started === undefined ? 'primary' : ''} onClick={editVideo}>{t('Weiter: Bearbeiten', 'Next: edit')} →</button></Foot>}
     </>
 }

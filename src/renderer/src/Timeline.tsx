@@ -6,9 +6,10 @@ import { COLORS as C, gradientColor } from './gradient'
 import { drawIcon, Icon } from './Icon'
 import { clock, duration, km, num, t } from './i18n'
 import {
-    addCandidate, addCut, closeCandidate, currentSample, endGroup, fullRange, matchTime, openCandidate, seek, setEdge, setStep, setView, showIssue, sinceZero, timeZero, toggleCut, updateCut, useStudio, viewRange
+    addCandidate, addCut, cancelCut, chooseCandidate, currentSample, cutHere, endGroup, fullRange, matchTime, openCandidate, seek, setEdge, setStep, setView, showIssue, sinceZero, timeZero, toggleCut, updateCut, useStudio, viewRange
 } from './store'
-import { openCutMenu, openMenu, openPlaceMenu } from './Menu'
+import { cutNote } from './MapView'
+import { openCandidateMenu, openCutMenu, openMenu, openPlaceMenu, openRecordingMenu } from './Menu'
 import { issueMenu, issueText, stateText } from './Tasks'
 import { usePlan } from './widgets'
 
@@ -42,8 +43,9 @@ export const drawPosition = (g: CanvasRenderingContext2D, x: number, height: num
 
 export const Timeline = () => {
     const state = useStudio()
-    const { track, points, placements, project, time, view, selection, selectedId, tool, tab, step: editing, activeId, issueId, started } = state
+    const { track, points, placements, project, time, view, selection, selectedId, tool, tab, step: editing, activeId, chosenId, issueId, started, cutEdge } = state
     const active = tab === 'candidates' ? project.candidates.find(c => c.id === activeId) : undefined
+    const overview = tab === 'candidates' && !active
     // an open candidate is all there is
     const shown = <T extends Interval>(list: T[]) => active ? list.filter(i => i.t0 < active.t1 && i.t1 > active.t0) : list
     const cuts = shown(project.cuts)
@@ -52,7 +54,7 @@ export const Timeline = () => {
     const drag = useRef<Drag>(undefined)
     const downX = useRef(0)
     const [size, setSize] = useState({ w: 800, h: 220 })
-    const [hover, setHover] = useState<{ x: number, t: number, issue?: Issue }>()
+    const [hover, setHover] = useState<{ x: number, t: number, issue?: Issue, cut?: Cut }>()
 
     const x = (time: number) => (time - view.t0) / (view.t1 - view.t0) * size.w
     const timeAt = (px: number) => view.t0 + px / size.w * (view.t1 - view.t0)
@@ -149,13 +151,14 @@ export const Timeline = () => {
             g.fillStyle = C.line; g.fillRect(px, 4, 1, size.h)
             g.fillStyle = C.muted; g.fillText(sinceZero(zero + s), px + 4, RULER / 2)
         }
-        // those that are not used first: they must not cover the others
-        for (const c of active ? [active] : [...project.candidates].sort((a, b) => Number(a.enabled) - Number(b.enabled))) {
-            const used = c.enabled || c.id === active?.id, b = bar(c, RULER, CANDIDATES, used ? C.video : C.selected)
+        // the marked one last: on top of those that overlap
+        const marked = active?.id ?? (overview ? chosenId : undefined)
+        for (const c of active ? [active] : [...project.candidates].sort((a, b) => Number(a.id === marked) - Number(b.id === marked))) {
+            const b = bar(c, RULER, CANDIDATES, C.video)
             if (!b) continue
-            label(c.name, b.a, b.w, RULER + CANDIDATES / 2, used ? C.position : C.muted)
+            label(c.name, b.a, b.w, RULER + CANDIDATES / 2)
             for (const p of c.parts) box(p, RULER + CANDIDATES - 4, 3, C.position)
-            if (c.id === active?.id) { g.beginPath(); g.roundRect(b.a + 1, RULER + 1, Math.max(1, b.w - 2), CANDIDATES - 2, 4); g.strokeStyle = C.focus; g.lineWidth = 2; g.stroke() }
+            if (c.id === marked) { g.beginPath(); g.roundRect(b.a + 1, RULER + 1, Math.max(1, b.w - 2), CANDIDATES - 2, 4); g.strokeStyle = C.focus; g.lineWidth = 2; g.stroke() }
         }
         if (started !== undefined && !active) {
             // the video that has no end yet
@@ -201,19 +204,27 @@ export const Timeline = () => {
                 g.fillStyle = C.position; g.fillRect(px - 0.5, eleY, 1, eleH)
                 g.beginPath(); g.moveTo(px, eleY + 2); g.lineTo(px + 9 * dir, eleY + 7); g.lineTo(px, eleY + 12); g.fill()
             }
+            if (!overview) {
             g.beginPath()
             const every = Math.max(1, Math.floor(points.length * (view.t1 - view.t0) / (range.t1 - range.t0) / size.w / 2))
             points.forEach((p, i) => { if (i % every === 0 && p.ele !== undefined && p.t >= view.t0 && p.t <= view.t1) g.lineTo(x(p.t), y(p.ele)) })
             g.strokeStyle = C.muted; g.lineWidth = 1; g.setLineDash([3, 3]); g.stroke(); g.setLineDash([])
+            }
             // the cleaned profile on top, with a dark edge: white alone cannot be seen on light grey and yellow
             chart(track.ele, 1, low - pad, high + pad, eleY, eleH, C.app, 4.5)
             chart(track.ele, 1, low - pad, high + pad, eleY, eleH, C.position, 1.75)
         }
         for (const c of cuts) {
-            if (c.enabled) hatch(c, TOP, size.h - TOP)
+            if (active && c.enabled) hatch(c, TOP, size.h - TOP)
             const { a, b } = chip(c)
             if (b < 0 || a > size.w) continue
             g.beginPath(); g.roundRect(a + 1, STOP_Y + 1, b - a - 2, STOPS - 2, 4)
+            if (!active) {
+                // nothing to decide here, it only helps to find start and end
+                g.strokeStyle = C.recording; g.lineWidth = 1; g.stroke()
+                drawIcon(g, c.source === 'manual' ? 'scissors' : 'pause', (a + b) / 2, STOP_Y + STOPS / 2, 12, C.muted)
+                continue
+            }
             if (c.enabled) { g.fillStyle = C.cut; g.fill() }
             else { g.fillStyle = C.panel; g.fill(); g.strokeStyle = C.cut; g.lineWidth = 1.5; g.stroke() }
             if (c.id === selectedId) { g.strokeStyle = C.focus; g.lineWidth = 2; g.stroke() }
@@ -224,6 +235,16 @@ export const Timeline = () => {
             box({ t0: view.t0 - 1, t1: active.t0 }, CLIP_Y, size.h - CLIP_Y, C.app); box({ t0: active.t1, t1: view.t1 + 1 }, CLIP_Y, size.h - CLIP_Y, C.app)
             g.globalAlpha = 1
         }
+        if (cutEdge && active) {
+            const other = hover?.t ?? time, i = { t0: Math.min(cutEdge.time, other), t1: Math.max(cutEdge.time, other) }
+            g.globalAlpha = 0.5; hatch(i, TOP, size.h - TOP); g.globalAlpha = 1
+            const b = box(i, STOP_Y, STOPS, C.panel)
+            if (b) {
+                g.strokeStyle = C.focus; g.lineWidth = 2; g.setLineDash([4, 3]); g.strokeRect(b.a + 1, STOP_Y + 1, Math.max(1, b.w - 2), STOPS - 2); g.setLineDash([])
+                if (b.w > 90) label(t('Neuer Schnitt', 'New cut'), b.a, b.w, STOP_Y + STOPS / 2)
+            }
+            g.fillStyle = C.focus; g.fillRect(x(cutEdge.time) - 1, STOP_Y, 2, size.h - STOP_Y)
+        }
         if (selection) {
             g.globalAlpha = 0.15; box(selection, RULER, size.h - RULER, C.focus); g.globalAlpha = 1
             g.fillStyle = C.focus
@@ -233,19 +254,21 @@ export const Timeline = () => {
         // the selected one last: on top
         for (const i of [...issues].sort((a, b) => Number(a.id === issueId) - Number(b.id === issueId))) {
             const px = issueX(i), py = STOP_Y + STOPS / 2, color = { open: C.accent, solved: C.good, kept: C.cut }[i.state], a = x(i.t0), w = Math.max(3, x(i.t1) - a)
-            if (i.id === issueId) { g.globalAlpha = 0.12; box(i, TOP, size.h - TOP, color); g.globalAlpha = 1 }
+            // not over the slope colours
+            if (i.id === issueId) { g.globalAlpha = 0.12; box(i, TOP, eleY - TOP, color); g.globalAlpha = 1 }
             if (i.state === 'open' || i.id === issueId) { g.strokeStyle = color; g.lineWidth = 1; g.setLineDash([4, 3]); g.strokeRect(a, TOP + 0.5, w, size.h - TOP - 1); g.setLineDash([]) }
             if (px < -ISSUE_R || px > size.w + ISSUE_R) continue
             drawMark(g, i.state, px, py, i.id === issueId)
         }
-    }, [track, points, placements, project, time, view, selection, selectedId, size, limits, active, plan, issueId, started])
+    }, [track, points, placements, project, time, view, selection, selectedId, size, limits, active, plan, issueId, started, overview, chosenId, cutEdge, cutEdge && hover?.t])
 
     const edgeOf = (px: number, i: Interval) => Math.abs(px - x(i.t0)) <= EDGE ? 't0' as const : Math.abs(px - x(i.t1)) <= EDGE ? 't1' as const : undefined
     const hit = (px: number, py: number): { id: string, type: 'cut' | 'candidate', chip?: boolean, edge?: 't0' | 't1' } | undefined => {
         if (tool === 'match') return undefined
         if (py >= RULER && py < RULER + CANDIDATES) {
             if (active) return editing === 'range' && edgeOf(px, active) ? { id: active.id, type: 'candidate', edge: edgeOf(px, active) } : undefined
-            const list = [...project.candidates].sort((a, b) => Number(b.enabled) - Number(a.enabled))
+            if (!overview) return undefined
+            const list = [...project.candidates].sort((a, b) => Number(b.id === chosenId) - Number(a.id === chosenId))
             const c = list.find(c => edgeOf(px, c)) ?? list.find(c => px > x(c.t0) && px < x(c.t1))
             return c && { id: c.id, type: 'candidate', edge: edgeOf(px, c) }
         }
@@ -253,9 +276,9 @@ export const Timeline = () => {
             // zoomed out on a long ride they overlap: the closest one is meant
             const distance = (c: Cut) => Math.abs(px - (chip(c).a + chip(c).b) / 2)
             const c = cuts.filter(c => px >= chip(c).a && px <= chip(c).b).sort((a, b) => distance(a) - distance(b))[0]
-            return c && { id: c.id, type: 'cut', chip: true, edge: x(c.t1) - x(c.t0) > 4 * EDGE ? edgeOf(px, c) : undefined }
+            return c && { id: c.id, type: 'cut', chip: true, edge: active && x(c.t1) - x(c.t0) > 4 * EDGE ? edgeOf(px, c) : undefined }
         }
-        const c = py >= TOP ? cuts.find(c => c.id === selectedId && edgeOf(px, c)) : undefined
+        const c = active && py >= TOP ? cuts.find(c => c.id === selectedId && edgeOf(px, c)) : undefined
         return c && { id: c.id, type: 'cut', edge: edgeOf(px, c) }
     }
 
@@ -278,12 +301,13 @@ export const Timeline = () => {
         if (e.button === 1 || e.altKey) drag.current = { kind: 'pan', x: px, view }
         else if (target?.edge) drag.current = { kind: 'edge', id: target.id, type: target.type, edge: target.edge }
         else drag.current = { kind: 'select', from: timeAt(px) }
-        useStudio.setState({ selectedId: target?.type === 'cut' ? target.id : undefined, playing: false })
+        useStudio.setState({ selectedId: active && target?.type === 'cut' ? target.id : undefined, playing: false })
     }
     const move = (e: PointerEvent) => {
         const { px, py } = position(e), at = timeAt(px), d = drag.current
         const issue = issueAt(px, py)
-        setHover({ x: px, t: at, issue })
+        const over = active || d ? undefined : hit(px, py)
+        setHover({ x: px, t: at, issue, cut: over?.type === 'cut' ? cuts.find(c => c.id === over.id) : undefined })
         if (!d) { const target = issue ?? hit(px, py); canvas.current!.style.cursor = tool === 'match' ? 'crosshair' : target && 'edge' in target && target.edge ? 'ew-resize' : target ? 'pointer' : 'default'; return }
         if (d.kind === 'pan') {
             const shift = (d.x - px) / size.w * (d.view.t1 - d.view.t0)
@@ -299,7 +323,8 @@ export const Timeline = () => {
             updateCut(d.id, { [d.edge]: value }, group)
             seek(value)
         }
-        else if (Math.abs(px - downX.current) > 4) useStudio.setState({ selection: { t0: Math.min(d.from, at), t1: Math.max(d.from, at) } })
+        // a range is for a new video, or for the open one
+        else if (tab === 'candidates' && Math.abs(px - downX.current) > 4) useStudio.setState({ cutEdge: undefined, selection: { t0: Math.min(d.from, at), t1: Math.max(d.from, at) } })
     }
     const up = (e: PointerEvent) => {
         const { px, py } = position(e), d = drag.current
@@ -310,8 +335,9 @@ export const Timeline = () => {
         if (tool === 'match') { matchTime(timeAt(px)); return }
         const target = hit(px, py), issue = issueAt(px, py)
         if (issue) { showIssue(issue, false); return }
-        if (target?.chip) { toggleCut(target.id); return }
-        if (target?.type === 'candidate' && target.id !== active?.id) { openCandidate(target.id); return }
+        if (target?.chip && active) { toggleCut(target.id); return }
+        // it only marks the video: maybe the user just wants to go to that place
+        if (target?.type === 'candidate' && !active) { useStudio.setState({ selection: undefined }); chooseCandidate(target.id, timeAt(px)); return }
         seek(timeAt(px)); useStudio.setState({ selection: undefined })
     }
 
@@ -321,8 +347,17 @@ export const Timeline = () => {
         const { px, py } = position(e), issue = issueAt(px, py), target = hit(px, py)
         if (issue) { showIssue(issue, false); openMenu(e, issueText(issue), issueMenu(issue)); return }
         const cut = target?.type === 'cut' ? cuts.find(c => c.id === target.id) : undefined
-        if (cut) openCutMenu(e, cut, plan?.joins.find(j => j.key === cut.id))
-        else if (track) openPlaceMenu(e, timeAt(px))
+        if (cut) { openCutMenu(e, cut, timeAt(px), plan?.joins.find(j => j.key === cut.id)); return }
+        if (!track) return
+        const video = !active && target?.type === 'candidate' ? project.candidates.find(c => c.id === target.id) : undefined
+        if (video) { openCandidateMenu(e, video, timeAt(px)); return }
+        const filmed = !active && py >= CLIP_Y && py < CLIP_Y + CLIPS ? placements.find(p => timeAt(px) >= p.t0 && timeAt(px) < p.t1) : undefined
+        if (filmed) openRecordingMenu(e, { t0: Math.max(filmed.t0, track.t0), t1: Math.min(filmed.t1, track.t1) }, timeAt(px))
+        else openPlaceMenu(e, timeAt(px))
+    }
+    const open = (e: MouseEvent) => {
+        const { px, py } = position(e), target = hit(px, py)
+        if (target?.type === 'candidate') openCandidate(target.id)
     }
 
     const h = hover && currentSample(track, hover.t)
@@ -330,36 +365,44 @@ export const Timeline = () => {
 
     return <section className="timeline">
         <div className="bar">
-            {selection
+            {cutEdge && active
+                ? <>
+                    <strong>{cutEdge.edge === 't0' ? t('Neuer Schnitt ab', 'New cut from') : t('Neuer Schnitt bis', 'New cut to')} {sinceZero(cutEdge.time)}</strong>
+                    <small>{cutEdge.edge === 't0' ? t('Jetzt das Ende wählen.', 'Now choose its end.') : t('Jetzt den Anfang wählen.', 'Now choose its start.')}</small>
+                    <button className="right" onClick={() => cutHere(cutEdge.edge === 't0' ? 't1' : 't0')}>{cutEdge.edge === 't0' ? t('Beim aktuellen Bild beenden', 'End at the current picture') : t('Beim aktuellen Bild beginnen', 'Start at the current picture')}</button>
+                    <button onClick={cancelCut}>{t('Abbrechen', 'Cancel')}</button>
+                </>
+                : selection
                 ? <>
                     <strong>{duration(selection.t1 - selection.t0)}{sel && ` · ${km(sel.b.dist - sel.a.dist)}`}</strong>
-                    <button onClick={() => addCut(selection)}>{t('Herausschneiden', 'Cut out')} <kbd>X</kbd></button>
-                    {!active && <button onClick={() => { addCandidate(selection); useStudio.setState({ selection: undefined }) }}>{t('Als neues Video', 'As new video')} <kbd>S</kbd></button>}
+                    {active && <button onClick={() => addCut(selection)}>{t('Herausschneiden', 'Cut out')} <kbd>X</kbd></button>}
+                    {overview && <button className="primary" onClick={() => addCandidate(selection)}>{t('Als neues Video', 'As new video')} <kbd>S</kbd></button>}
                     {active && <button onClick={() => setStep('track')}>{t('Höhe/Geschwindigkeit korrigieren', 'Correct elevation/speed')}</button>}
                     <button className="right" onClick={() => setView(selection)}>{t('Auswahl zeigen', 'Show selection')}</button>
                 </>
                 : <>
                     <h2>{active ? active.name : t('Ganze Fahrt', 'Whole ride')}</h2>
                     <button className="right" onClick={() => setView(viewRange())}><Icon name="maximize" />{active ? t('Ganzes Video zeigen', 'Show whole video') : t('Alles zeigen', 'Show all')}</button>
-                    {active && <button onClick={closeCandidate}>{t('Zur ganzen Fahrt', 'Back to the whole ride')}</button>}
                 </>}
         </div>
         <div className="tracks" data-hint={!track ? t('Hier erscheinen Geschwindigkeit und Höhenprofil', 'Speed and elevation will appear here')
             : tool === 'match' ? t('Die Stelle anklicken, an der das Bild aufgenommen wurde', 'Click the place where the picture was taken')
-                : `${issues.length ? t('Rechtsklick auf eine Marke: Lösung wählen', 'Right-click a mark: choose a solution') : t('Rechtsklick: Video starten oder beenden', 'Right-click: start or end a video')} · ${t('Klick auf die Schere: Stopp entfernen oder behalten · Ziehen: Bereich wählen · Mausrad: Zoom · Umschalt+Mausrad: verschieben', 'Click the scissors: remove or keep a stop · Drag: select a range · Wheel: zoom · Shift+wheel: move')}`}>
+                : `${overview ? t('Rechtsklick: Video starten oder beenden · Ränder ziehen: Start und Ende ändern', 'Right-click: start or end a video · Drag the edges: change start and end')
+                    : active ? `${issues.length ? t('Rechtsklick auf eine Marke: Lösung wählen', 'Right-click a mark: choose a solution') : t('Rechtsklick: Schnitt beginnen oder beenden', 'Right-click: start or end a cut')} · ${t('Klick auf die Schere: Stopp entfernen oder behalten', 'Click the scissors: remove or keep a stop')}` : t('Klick: dorthin springen', 'Click: go there')}${tab === 'candidates' ? t(' · Ziehen: Bereich wählen', ' · Drag: select a range') : ''}${t(' · Mausrad: Zoom · Umschalt+Mausrad: verschieben', ' · Wheel: zoom · Shift+wheel: move')}`}>
         <div className="names">
             <span style={{ top: RULER, height: CANDIDATES }}>{t('Videos', 'Videos')}</span>
             <span style={{ top: CLIP_Y, height: CLIPS }}>{t('Aufnahmen', 'Recordings')}</span>
-            <span style={{ top: STOP_Y, height: STOPS }}>{active ? t('Stopps, Aufg.', 'Stops, tasks') : t('Stopps', 'Stops')}</span>
+            <span style={{ top: STOP_Y, height: STOPS }}>{active ? t('Schnitte, Aufg.', 'Cuts, tasks') : t('Stopps', 'Stops')}</span>
             {limits && <>
                 <span style={{ top: speedY }}>{t('Tempo', 'Speed')}<br />0–{num(limits.max)} km/h</span>
                 <span style={{ top: eleY }}>{t('Höhe', 'Elevation')}<br />{num(limits.low)}–{num(limits.high)} m</span>
             </>}
         </div>
         <div className="canvas">
-            <canvas ref={canvas} style={{ width: size.w, height: size.h }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={() => setHover(undefined)} onContextMenu={contextMenu} />
+            <canvas ref={canvas} style={{ width: size.w, height: size.h }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={() => setHover(undefined)} onContextMenu={contextMenu} onDoubleClick={open} />
             {hover?.issue && <span className="tip" style={{ left: Math.max(0, Math.min(size.w - 380, hover.x + 12)) }}>{issueText(hover.issue)} · {stateText(hover.issue)}</span>}
-            {hover && !hover.issue && h && <span className="tip" style={{ left: Math.min(size.w - 280, hover.x + 12) }}>{clock(hover.t)} · {km(h.dist)} · {num(h.speed * 3.6)} km/h · {num(h.ele)} m · {num(gradientAt(track!, h.dist), 1)} %</span>}
+            {hover?.cut && <span className="tip" style={{ left: Math.max(0, Math.min(size.w - 380, hover.x + 12)) }}>{cutNote(hover.cut)}</span>}
+            {hover && !hover.issue && !hover.cut && h && <span className="tip" style={{ left: Math.min(size.w - 280, hover.x + 12) }}>{clock(hover.t)} · {km(h.dist)} · {num(h.speed * 3.6)} km/h · {num(h.ele)} m · {num(gradientAt(track!, h.dist), 1)} %</span>}
         </div>
         </div>
     </section>

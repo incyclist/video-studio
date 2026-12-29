@@ -1,37 +1,100 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useRef } from 'react'
 import type { Join } from '../../core/suggest'
-import type { Cut } from '../../core/types'
+import type { Candidate, Cut } from '../../core/types'
 import { duration, t } from './i18n'
-import { activeCandidate, endHere, type MenuItem, removeItem, seek, setMarker, showRange, sinceZero, splitCandidate, startHere, toggleCut, useStudio } from './store'
+import {
+    activeCandidate, addCandidate, cancelCut, cutHere, deleteCandidate, endHere, isEditing, type MenuItem, moveCut, openCandidate, removeItem, seek, setEdge, setMarker, showRange, sinceZero, splitCandidate, startHere, toggleCut, useStudio
+} from './store'
+
+type Place = { clientX: number, clientY: number }
+
+/** seconds: an edge of a cut that is not further away can be moved to a place */
+const NEAR = 30
+
+const nameOf = (cut: Cut) => cut.source === 'stop' ? t('Stopp', 'Stop') : t('Schnitt', 'Cut')
+const first = (items: MenuItem[]) => items.map((item, i) => i ? item : { ...item, separate: true })
+const splitItem = (c: Candidate, time: number): MenuItem => ({ label: t('Hier teilen', 'Split here'), disabled: time < c.t0 + 10 || time > c.t1 - 10, run: () => { seek(time); splitCandidate(c.id) } })
+
+/** a new cut, or a longer one: only in the open video */
+const cutItems = (time: number): MenuItem[] => {
+    const { cutEdge, selectedId, project: { cuts } } = useStudio.getState(), c = activeCandidate()!
+    const begin = { label: t('Schnitt hier beginnen', 'Start cut here'), run: () => cutHere('t0', time) }, end = { label: t('Schnitt hier beenden', 'End cut here'), run: () => cutHere('t1', time) }
+    if (cutEdge) {
+        const hint = duration(Math.abs(time - cutEdge.time))
+        return [...cutEdge.edge === 't0' ? [{ ...end, hint }, begin] : [{ ...begin, hint }, end], { label: t('Neuen Schnitt abbrechen', 'Cancel the new cut'), hint: 'Esc', run: cancelCut }]
+    }
+    const away = (x: Cut) => Math.max(x.t0 - time, time - x.t1), inside = cuts.filter(x => x.t0 < c.t1 && x.t1 > c.t0 && away(x) > 0)
+    const near = inside.find(x => x.id === selectedId) ?? inside.filter(x => away(x) <= NEAR).sort((a, b) => away(a) - away(b))[0]
+    if (!near) return [begin, end]
+    const name = `${nameOf(near)} ${sinceZero(near.t0)}`
+    return [begin, end, time < near.t0
+        ? { label: t(`Beginn von ${name} hierher`, `Move start of ${name} here`), run: () => moveCut(near.id, 't0', time) }
+        : { label: t(`Ende von ${name} hierher`, `Move end of ${name} here`), run: () => moveCut(near.id, 't1', time) }]
+}
 
 /** For a place of the ride. `current`: it is the picture that is visible already */
 const placeItems = (time: number, current: boolean): MenuItem[] => {
-    const { tab, started } = useStudio.getState(), c = activeCandidate()
+    const { tab, started, step } = useStudio.getState(), c = activeCandidate()
     const show = current ? [] : [{ label: t('Bild an dieser Stelle zeigen', 'Show the picture of this place'), run: () => seek(time, true) }]
     if (tab !== 'candidates') return show
-    return [
-        { label: t('Video hier starten', 'Start video here'), run: () => startHere(time) },
-        { label: t('Video hier beenden', 'End video here'), disabled: !c && started === undefined, hint: !c && started === undefined ? t('zuerst starten', 'start it first') : undefined, run: () => endHere(time) },
-        ...c ? [{ label: t('Hier teilen', 'Split here'), disabled: time < c.t0 + 10 || time > c.t1 - 10, run: () => { seek(time); splitCandidate(c.id) } }] : [],
-        ...show
+    if (!c) return [
+        { label: started === undefined ? t('Video hier starten', 'Start video here') : t('Neu beginnen', 'Start again'), run: () => startHere(time) },
+        { label: t('Video hier beenden', 'End video here'), disabled: started === undefined, hint: started === undefined ? t('zuerst starten', 'start it first') : undefined, run: () => endHere(time) },
+        ...first(show)
     ]
+    if (step === 'test') return []
+    const edges = step === 'range' ? [
+        { label: t('Start des Videos hierher', 'Move start of the video here'), run: () => startHere(time) },
+        { label: t('Ende des Videos hierher', 'Move end of the video here'), run: () => endHere(time) },
+        splitItem(c, time)
+    ] : []
+    return [...cutItems(time), ...first(edges), ...first(show)]
 }
 
-const open = (e: { clientX: number, clientY: number }, title: string, items: MenuItem[]) => {
+const open = (e: Place, title: string, items: MenuItem[]) => {
     // a click in these modes means something else
     if (useStudio.getState().tool !== 'select' || !items.length) return
     useStudio.setState({ menu: { x: e.clientX, y: e.clientY, title, items }, playing: false })
 }
 export const openMenu = open
-export const openPlaceMenu = (e: { clientX: number, clientY: number }, time: number, current = false) => open(e, sinceZero(time), placeItems(time, current))
+export const openPlaceMenu = (e: Place, time: number, current = false) => open(e, sinceZero(time), placeItems(time, current))
 
-export const openCutMenu = (e: { clientX: number, clientY: number }, cut: Cut, join?: Join) => {
+/** a video in the overview, `time`: the place that was clicked */
+export const openCandidateMenu = (e: Place, c: Candidate, time: number) => {
+    useStudio.setState({ chosenId: c.id })
+    open(e, `${c.name} · ${sinceZero(time)}`, [
+        { label: t('Bearbeiten', 'Edit'), run: () => openCandidate(c.id) },
+        { label: t('Start hierher', 'Move start here'), run: () => setEdge(c.id, 't0', time) },
+        { label: t('Ende hierher', 'Move end here'), run: () => setEdge(c.id, 't1', time) },
+        splitItem(c, time),
+        { label: t('Löschen', 'Delete'), separate: true, run: () => deleteCandidate(c.id) }
+    ])
+}
+
+/** in the overview */
+export const openRecordingMenu = (e: Place, range: { t0: number, t1: number }, time: number) =>
+    open(e, sinceZero(time), [...placeItems(time, false), ...useStudio.getState().tab === 'candidates' ? [{ label: t('Video aus dieser Aufnahme', 'Video of this recording'), run: () => addCandidate(range) }] : []])
+
+/** In the open video a cut can be changed. Everywhere else it only helps to find start and end of a video. */
+export const openCutMenu = (e: Place, cut: Cut, time: number, join?: Join) => {
     if (useStudio.getState().tool !== 'select') return
+    const title = `${nameOf(cut)} · ${duration(cut.t1 - cut.t0)}`, show = { label: t('Bild zeigen', 'Show the picture'), run: () => { seek(cut.t0 - 2); showRange(cut, 60) } }
+    if (!isEditing()) {
+        const { tab, started } = useStudio.getState()
+        open(e, title, [...tab === 'candidates' ? [
+            { label: cut.source === 'stop' ? t('Video hinter diesem Stopp starten', 'Start video after this stop') : t('Video hinter diesem Schnitt starten', 'Start video after this cut'), run: () => { seek(cut.t1, true); startHere(cut.t1) } },
+            { label: cut.source === 'stop' ? t('Video vor diesem Stopp beenden', 'End video before this stop') : t('Video vor diesem Schnitt beenden', 'End video before this cut'), disabled: started === undefined, hint: started === undefined ? t('zuerst starten', 'start it first') : undefined, run: () => { seek(cut.t0, true); endHere(cut.t0) } }
+        ] : [], show])
+        return
+    }
+    if (useStudio.getState().step === 'test') return
     useStudio.setState({ selectedId: cut.id })
-    open(e, `${cut.source === 'stop' ? t('Stopp', 'Stop') : t('Schnitt', 'Cut')} · ${duration(cut.t1 - cut.t0)}`, [
-        { label: cut.enabled ? t('Behalten', 'Keep') : t('Entfernen', 'Remove'), run: () => toggleCut(cut.id) },
+    open(e, title, [
+        { label: t('Beginn hierher', 'Move start here'), run: () => moveCut(cut.id, 't0', time) },
+        { label: t('Ende hierher', 'Move end here'), run: () => moveCut(cut.id, 't1', time) },
+        { label: cut.enabled ? t('Behalten', 'Keep') : t('Entfernen', 'Remove'), separate: true, run: () => toggleCut(cut.id) },
         ...join ? [join.marker ? { label: t('Ohne Cut-Marker', 'Without cut marker'), run: () => setMarker(cut.id, false) } : { label: t('Mit Cut-Marker', 'With cut marker'), run: () => setMarker(cut.id, true) }] : [],
-        { label: t('Bild zeigen', 'Show the picture'), run: () => { seek(cut.t0 - 2); showRange(cut, 60) } },
+        show,
         ...cut.source === 'manual' ? [{ label: t('Schnitt löschen', 'Delete the cut'), run: () => removeItem(cut.id) }] : []
     ])
 }

@@ -18,7 +18,9 @@ export const Player = () => {
     const source = location && media[location.chapter.path]
     const here = project.cuts.filter(c => time >= c.t0 && time < c.t1), cut = here.find(c => c.enabled) ?? here[0]
     const testing = tab === 'candidates' && step === 'test' ? activeCandidate() : undefined
-    const skip = skipCuts || !!testing
+    const editing = tab === 'candidates' && !!activeCandidate(), overview = tab === 'candidates' && !editing
+    // start and end are chosen in the ride as it was filmed
+    const skip = (editing && skipCuts) || !!testing
     const kept = useMemo(() => keptIntervals(testing ?? fullRange(), placements, skip ? project.cuts : []), [placements, project.cuts, skip, track, testing?.t0, testing?.t1])
     const rate = testing ? speed : 1
 
@@ -71,7 +73,7 @@ export const Player = () => {
             <video ref={video} muted playsInline preload="auto" style={{ visibility: location && source?.url ? 'visible' : 'hidden' }} />
             {!location && <p className="overlay">{placements.length ? t('Kamera war hier aus', 'Camera was off here') : t('Noch keine Aufnahme geladen', 'No recording loaded yet')}</p>}
             {location && !source?.url && <p className="overlay">{source?.error ?? (noFfmpeg ? t('Die Vorschau braucht ffmpeg', 'The preview needs ffmpeg') : `${t('Vorschau wird erstellt', 'Creating the preview')} … ${num((source?.progress ?? 0) * 100)} %`)}</p>}
-            {cut && <button className={`badge cut ${cut.enabled ? 'on' : ''}`} onClick={() => toggleCut(cut.id)}><Icon name="scissors" />{cut.enabled ? `${t('wird entfernt', 'will be removed')} · ${t('behalten', 'keep')}` : `${t('Stopp', 'Stop')} · ${t('entfernen', 'remove')}`}</button>}
+            {cut && editing && <button className={`badge cut ${cut.enabled ? 'on' : ''}`} onClick={() => toggleCut(cut.id)}><Icon name="scissors" />{cut.enabled ? `${t('wird entfernt', 'will be removed')} · ${t('behalten', 'keep')}` : `${t('Stopp', 'Stop')} · ${t('entfernen', 'remove')}`}</button>}
             {s && <span className="badge values">{num(s.speed * 3.6, 1)} km/h · {num(s.ele)} m · {num(slope, 1)} %</span>}
         </div>
         <div className="controls">
@@ -82,10 +84,10 @@ export const Player = () => {
                 {[1, 10].map(d => <button key={d} className="ghost" onClick={() => seek(time + d, true)}>{d} s<Icon name="chevron-right" /></button>)}
                 <button className="ghost" title={t('Einzelbild (Alt+Pfeil)', 'Single frame (Alt+arrow)')} onClick={() => seek(time + 1 / 30, true)}><Icon name="step-forward" />{t('Bild', 'Frame')}</button>
             </div>
-            {!testing && <label><input type="checkbox" checked={skipCuts} onChange={e => useStudio.setState({ skipCuts: e.target.checked })} />{t('Schnitte überspringen', 'Skip cuts')}</label>}
-            {tab === 'candidates' && !testing && track && <div className="edges">
-                <button onClick={() => startHere()}><Icon name="log-in" />{t('Video hier starten', 'Start video here')}</button>
-                <button className={started !== undefined && !activeId ? 'primary' : ''} disabled={!activeId && started === undefined} title={!activeId && started === undefined ? t('Zuerst ein Video starten', 'Start a video first') : undefined} onClick={() => endHere()}><Icon name="log-out" />{t('Video hier beenden', 'End video here')}</button>
+            {editing && !testing && <label><input type="checkbox" checked={skipCuts} onChange={e => useStudio.setState({ skipCuts: e.target.checked })} />{t('Schnitte überspringen', 'Skip cuts')}</label>}
+            {overview && track && <div className="edges">
+                <button onClick={() => startHere()}><Icon name="log-in" />{started === undefined ? t('Video hier starten', 'Start video here') : t('Neu beginnen', 'Start again')} <kbd>I</kbd></button>
+                <button className={started !== undefined ? 'primary' : ''} disabled={started === undefined} title={started === undefined ? t('Zuerst ein Video starten', 'Start a video first') : undefined} onClick={() => endHere()}><Icon name="log-out" />{t('Video hier beenden', 'End video here')} <kbd>O</kbd></button>
             </div>}
         </div>
     </section>

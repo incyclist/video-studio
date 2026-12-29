@@ -46,26 +46,47 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
     await page.locator('.candidate img').nth(1).waitFor({ timeout: 15_000 })
     check(await page.locator('.candidate').count() === 2, 'two candidates suggested')
     await shot('6-candidates')
-    await button('Video anlegen').click()
-    check(await page.getByRole('tab', { name: 'Start/Ende' }).count() === 1, 'candidate from a recording')
+    check(await button('Schnitte überspringen').count() === 0 && await page.getByText('Schnitte überspringen').count() === 0 && await page.locator('.map-tools').count() === 0, 'the overview is only about start and end')
+    // a video of a recording replaces the suggestion for it
+    const bars = await canvas()
+    await page.mouse.click(bars.x + bars.width * 0.1, bars.y + 55, { button: 'right' })
+    await page.getByRole('menuitem', { name: 'Video aus dieser Aufnahme' }).click()
+    await page.locator('.messages').getByText('Ersetzt den Vorschlag').waitFor()
+    check(await page.locator('.candidate').count() === 2 && await page.locator('.candidate.selected').count() === 1, 'video of a recording, the suggestion for the same part is gone, the overview stays open')
+    await page.locator('.messages').getByRole('button', { name: 'Bearbeiten' }).click()
+    check(await page.getByText('Schon entfernt').count() === 1, 'a video opens with its cuts')
+    await step('Start/Ende')
     const edge = page.getByLabel('Start', { exact: true })
     await edge.fill('0:01:00')
     await edge.press('Enter')
     check(await edge.inputValue() === '1:00' || await edge.inputValue() === '0:01:00', `start typed in: ${await edge.inputValue()}`)
     await shot('7-range')
-    await button('Alle Videos').click()
-    check(await page.locator('.candidate').count() === 3, 'three candidates')
-    check(await button('2 Videos exportieren').count() === 1, 'the suggestion with the same part is not exported any more')
-    await page.locator('.candidate').filter({ hasNotText: '→' }).getByTitle('Löschen').first().waitFor()
+    await tab('Videos festlegen')
+    check(await page.locator('.candidate').count() === 2, 'back in the overview')
     await button('Rückgängig').click()
     await button('Rückgängig').click()
-    check(await page.locator('.candidate').count() === 2, 'undo')
+    check(await page.locator('.candidate').count() === 2 && (await project()).candidates.every(c => c.suggested), 'undo brings the suggestion back')
 
-    await page.locator('.candidate .open').first().click()
+    // a stop can be used, but not changed here
+    const chip = await canvas(), cutsBefore = (await project()).cuts
+    let stopAt
+    for (let x = 4; x < chip.width && !stopAt; x += 6) { await page.mouse.move(chip.x + x, chip.y + 76); if (/automatisch entfernt/.test(await page.locator('.tip').innerText().catch(() => ''))) stopAt = x }
+    await page.mouse.click(chip.x + stopAt + 2, chip.y + 76)
+    check(JSON.stringify((await project()).cuts) === JSON.stringify(cutsBefore), 'a click on a stop changes nothing')
+    await page.mouse.click(chip.x + stopAt + 2, chip.y + 76, { button: 'right' })
+    await page.getByRole('menuitem', { name: 'Video hinter diesem Stopp starten' }).click()
+    check(await page.locator('.started').count() === 1, 'a video starts after the stop')
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('x')
+    check(await page.getByText('Schneiden geht unter „Bearbeiten“').count() === 1, 'the key for cutting explains where to cut')
+    await page.locator('.messages .close').last().click()
+
+    await page.locator('.candidate .edit').first().click()
+    await step('Start/Ende')
     await page.getByRole('button', { name: 'Zeigen', exact: true }).first().click()
     check((await page.locator('.controls output').innerText()).startsWith('0:00'), 'the clock starts with the open candidate')
     await button('Ganzes Video zeigen').click()
-    await step('Stopps')
+    await step('Schnitte')
     const removed = () => page.locator('.toggle.on').count()
     const stops = await removed()
     check(stops >= 1, `${stops} stops of the candidate are removed`)
@@ -102,6 +123,26 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
     await page.getByRole('menuitem', { name: 'Behalten' }).click()
     check(await removed() === stops - 1, 'right click keeps the stop')
     await button('Rückgängig').click()
+
+    // a cut with two right-clicks, the second one is before the first
+    const cutCount = async () => (await project()).cuts.length, cutsNow = await cutCount(), free = c.t0 + (c.t1 - c.t0) * 0.8
+    const rightClick = async (t, name) => { await page.mouse.click(px(t), box.y + 150, { button: 'right' }); await page.getByRole('menuitem', { name, exact: false }).first().click() }
+    await rightClick(free, 'Schnitt hier beenden')
+    await page.getByText('Jetzt den Anfang wählen.').waitFor()
+    check(await cutCount() === cutsNow, 'nothing is cut after the first click')
+    await page.mouse.move(px(free - 15), box.y + 150)
+    await shot('8c-new-cut')
+    await rightClick(free - 20, 'Schnitt hier beginnen')
+    const mine = (await project()).cuts.find(x => x.source === 'manual')
+    check(await cutCount() === cutsNow + 1 && Math.abs(mine.t1 - mine.t0 - 20) < 1, `cut of ${(mine.t1 - mine.t0).toFixed(1)} s with two right-clicks`)
+    await rightClick(free + 10, 'Ende von Schnitt')
+    const longer = (await project()).cuts.find(x => x.id === mine.id)
+    check(Math.abs(longer.t1 - mine.t1 - 10) < 1 && longer.t0 === mine.t0, 'the end of the cut moved with a right-click next to it')
+    check(await page.getByText('1 eigener Schnitt').count() === 1, 'the list says what has been removed')
+    await rightClick(c.t0 + 20, 'Schnitt hier beginnen'); await page.keyboard.press('Escape')
+    check(await page.getByText('Jetzt das Ende wählen.').count() === 0 && await cutCount() === cutsNow + 1, 'escape cancels a new cut')
+    await button('Rückgängig').click(); await button('Rückgängig').click()
+    check(await cutCount() === cutsNow, 'the new cut is one step of undo')
 
     // playing jumps over the cut
     const seconds = async () => { const [m, s] = (await page.locator('.controls output').innerText()).split(/\s/)[0].split(':').map(Number); return m * 60 + s }
@@ -211,7 +252,8 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
     await page.mouse.click(profile.x + profile.width * 0.8, profile.y + 60)
     check(await distance() !== far, `click in the profile: ${far} -> ${await distance()}`)
 
-    await button('Alle Videos').click()
+    check(await button('Dieses Video exportieren').count() === 1, 'exports the open video')
+    await page.locator('.choice').getByRole('button', { name: 'Alle 2 Videos' }).click()
     await page.getByLabel('Vorlage', { exact: true }).selectOption('small')
     await page.locator('summary', { hasText: 'Einstellungen anpassen' }).click()
     check(await page.getByLabel('Auflösung').inputValue() === '720', 'preset sets the resolution')
@@ -252,12 +294,12 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
     const kept = JSON.parse(await page.evaluate(() => window.studio.loadPresets()))
     check(kept.presets[0].settings.bitrate === 3 && kept.defaultId === kept.presets[0].id, 'preset is still there after a restart')
     await button('Fortsetzen').click()
-    await tab('Videos')
+    await tab('Videos festlegen')
     await page.locator('.candidate').nth(1).waitFor()
     check(await page.getByText('Lahn & Ohm').count() > 0, 'unfinished project restored')
 
     await page.getByText('Vorschaubild fehlt').waitFor()
-    await page.locator('.candidate .open').first().click()
+    await page.locator('.candidate .edit').first().click()
     await step('Angaben')
     await page.getByText('Das gewählte Bild wurde nicht gefunden').waitFor()
     await button('Wieder aus dem Film').click()
@@ -269,9 +311,9 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
     await menu('en')
     const german = []
     const look = async where => { const text = await page.locator('body').innerText(); const m = text.match(/.*([äöüß]|\b(und|der|die|das|nicht|Schnitt|Stopp|Strecke|Aufnahme|Aufnahmen|Bild)\b).*/); if (m) german.push(`${where}: ${m[0]}`) }
-    for (const name of ['Load', 'Reference point', 'Videos']) { await tab(name); await look(name) }
-    await page.locator('.candidate .open').first().click()
-    for (const name of ['Start/end', 'Stops', 'Tasks', 'Track', 'Details', 'Export']) { await step(name); await page.evaluate(() => document.querySelectorAll('details').forEach(d => { d.open = true })); await look(name) }
+    for (const name of ['Load', 'Reference point', 'Choose videos']) { await tab(name); await look(name) }
+    await page.locator('.candidate .edit').first().click()
+    for (const name of ['Start/end', 'Cuts', 'Tasks', 'Track', 'Details', 'Export']) { await step(name); await page.evaluate(() => document.querySelectorAll('details').forEach(d => { d.open = true })); await look(name) }
     await shot('14-english')
     check(!german.length, `English complete ${german.join(' | ')}`)
 })
@@ -334,7 +376,7 @@ await withApp(async ({ app, page, temp, shot, check, answer, tab, button, menu }
     await shot('f8-ready')
     await dialog.getByRole('button', { name: 'Weiter' }).click()
     await page.getByText('wird im Hintergrund erstellt').waitFor({ state: 'hidden', timeout: 90_000 })
-    await tab('Videos')
+    await tab('Videos festlegen')
     await page.locator('.candidate img').nth(1).waitFor({ timeout: 30_000 })
     check(await page.getByText('ffmpeg fehlt noch').count() === 0, 'the waiting work has run: matching, videos, preview images')
     await tab('Referenzpunkt')

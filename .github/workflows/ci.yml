@@ -1,45 +1,42 @@
-# Checks every pull request and main. Nothing is published here.
+# Checks pull requests that change the app, on Linux only: the runners for Windows and above all for Mac are slow to get.
+# Windows and Mac are built and tested by the release. Nothing is published here.
 name: CI
 on:
   pull_request:
-  push:
-    branches: [main]
+    paths:
+      - 'src/**'
+      - 'test/**'
+      - 'scripts/**'
+      - 'build/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - 'electron.vite.config.ts'
+      - 'electron-builder.yml'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 jobs:
   test:
-    name: Test (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: Linux, os: ubuntu-latest, targets: linux-x64, args: --linux --x64 }
-          - { name: Windows, os: windows-latest, targets: win-x64, args: --win --x64 }
-          - { name: Mac, os: macos-latest, targets: mac-arm64 mac-x64, args: --mac --arm64 --x64 }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
       - run: npm ci
+      - run: npm run typecheck
       - run: npm run testdata
       - run: npm test
-      - run: npm run build
-      # shows that the installers can be built; they are not uploaded, as they contain ffmpeg
-      - run: node scripts/fetch-ffmpeg.mjs ${{ matrix.targets }}
-      - run: npx electron-builder --publish never ${{ matrix.args }}
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
   ui:
     name: User interface
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -48,7 +45,7 @@ jobs:
       # Ubuntu does not allow the sandbox of an Electron that is not installed by the system
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: npm run testdata
-      - run: npm run build
+      - run: npx electron-vite build
       - run: xvfb-run -a --server-args="-screen 0 1600x1000x24" node test/ui.mjs shots/ui
       - run: xvfb-run -a --server-args="-screen 0 1600x1000x24" node test/ui-videos.mjs shots/ui-videos
         if: ${{ !cancelled() }}

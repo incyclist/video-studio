@@ -61,7 +61,7 @@ npm run testdata   # simulated ride with known truth: videos + bad GPX, in testd
 npm run dev
 npm test           # includes a complete export that is loaded with the parser of incyclist-services
 npm run build && node test/ui.mjs && node test/ui-videos.mjs && node test/ui-gps.mjs   # drive the real app
-npm run dist       # installer for this computer; .github/workflows/ci.yml checks that all of them can be built
+npm run dist       # installer for this computer
 ```
 
 `src/core` has the calculations without any dependency on Electron or the DOM, `src/main` files, ffmpeg and export, `src/renderer` the React user interface.

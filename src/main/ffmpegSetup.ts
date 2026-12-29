@@ -23,7 +23,11 @@ const isFile = (file: string) => stat(file).then(s => s.isFile(), () => false)
 
 /** undefined: could not be started or did not end */
 const run = (file: string, args: string[], timeout = TIMEOUT) => new Promise<{ code: number | null, signal: NodeJS.Signals | null, out: string } | NodeJS.ErrnoException>(resolve => {
-    const p = spawn(file, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout, killSignal: 'SIGKILL' })
+    const start = () => spawn(file, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout, killSignal: 'SIGKILL' })
+    let p: ReturnType<typeof start>
+    // Windows: a file that is not a program is not reported with the event `error`
+    try { p = start() }
+    catch (err) { resolve(err as NodeJS.ErrnoException); return }
     let out = ''
     p.stdout.setEncoding('utf8').on('data', (text: string) => { if (out.length < 1e6) out += text })
     p.on('error', resolve)

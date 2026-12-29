@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import os from 'node:os'
 
-let binary = 'ffmpeg'
+let binary: string | undefined
 export const setFfmpegPath = (path: string) => { binary = path }
 
 export class CancelledError extends Error { constructor() { super('cancelled') } }
@@ -19,6 +19,7 @@ interface RunOptions {
 export const runFfmpeg = (args: string[], { signal, onProgress, onData, stallTimeout }: RunOptions = {}): Promise<void> =>
     new Promise((resolve, reject) => {
         if (signal?.aborted) return reject(new CancelledError())
+        if (!binary) return reject(new Error('ffmpeg is missing'))
         const p = spawn(binary, ['-hide_banner', '-nostdin', '-v', 'error', '-stats_period', '0.5', '-progress', 'pipe:2', ...args],
             { stdio: ['ignore', onData ? 'pipe' : 'ignore', 'pipe'], windowsHide: true })
         // the computer should stay usable while a video is processed

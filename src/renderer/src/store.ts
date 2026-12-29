@@ -1,5 +1,6 @@
 import { iso1A2Code } from '@rapideditor/country-coder'
 import { create } from 'zustand'
+import { lacksH265 } from '../../core/ffmpegGuide'
 import { parseGpx } from '../../core/gpx'
 import { createExportJob } from '../../core/job'
 import { type Issue, reopen, solve } from '../../core/issues'
@@ -11,6 +12,7 @@ import { buildTrack, markClimb, type RideTrack, sampleTrack, type TerrainSample 
 import { type Candidate, type Correction, type Cut, defaultProject, type ExportSettings, type Interval, type NewCorrection, type Project, readProject, type Recording, type Solution, type TrackPoint } from '../../core/types'
 import type { Backup, Origin } from '../../main/autosave'
 import type { ExportedRoute, ExportJob, ExportProgress } from '../../main/exporter'
+import type { FfmpegState } from '../../main/ffmpegSetup'
 import { mediaUrl, type StudioApi } from '../../preload/api'
 import { duration, fileSize, num, sizeRange, t } from './i18n'
 
@@ -70,12 +72,15 @@ interface State {
     defaultPreset?: string
     undoStack: Project[]
     redoStack: Project[]
+    /** undefined: not looked for yet */
+    ffmpeg?: FfmpegState
+    ffmpegDialog: boolean
 }
 
 const initial = (): State => ({
     project: defaultProject(), recordings: [], points: [], rideName: '', media: {}, placements: [], time: 0, playing: false, skipCuts: true,
     view: { t0: 0, t1: 1 }, tab: 'files', step: 'range', activeId: undefined, tool: 'select', speed: 1, analysing: 0, messages: [], undoStack: [], redoStack: [], file: undefined, terrain: undefined, track: undefined,
-    syncInfo: undefined, selection: undefined, selectedId: undefined, busy: undefined, exportProgress: undefined, exported: {}, issueId: undefined, presets: [], defaultPreset: undefined, menu: undefined, started: undefined, unfinished: undefined, backups: []
+    syncInfo: undefined, selection: undefined, selectedId: undefined, busy: undefined, exportProgress: undefined, exported: {}, issueId: undefined, presets: [], defaultPreset: undefined, menu: undefined, started: undefined, unfinished: undefined, backups: [], ffmpeg: undefined, ffmpegDialog: false
 })
 
 export const useStudio = create<State>(initial)
@@ -94,6 +99,31 @@ const guarded = async <T>(busy: string | undefined, fn: () => Promise<T>): Promi
     try { return await fn() }
     catch (err) { notify(cleanError(err)); return undefined }
     finally { if (busy) set({ busy: undefined }) }
+}
+
+// ---- ffmpeg, which the user has to get --------------------------------------------------------------------
+
+/** the setup is opened by itself only once */
+let ffmpegAsked = false
+export const loadFfmpeg = async () => {
+    if (!get().ffmpeg) {
+        const ffmpeg = await window.studio.ffmpeg()
+        // the setup may have been faster
+        if (!get().ffmpeg) set({ ffmpeg })
+    }
+    return get().ffmpeg!
+}
+export const ffmpegMissing = (s: State) => !!s.ffmpeg && s.ffmpeg.state !== 'ok'
+export const openFfmpegSetup = () => {
+    ffmpegAsked = true
+    // the dialog shows what has been found
+    void loadFfmpeg().then(() => set({ ffmpegDialog: true }))
+}
+export const closeFfmpegSetup = () => set({ ffmpegDialog: false })
+/** after a new choice or search: everything that was waiting starts now */
+export const setFfmpeg = (ffmpeg: FfmpegState) => {
+    set({ ffmpeg })
+    if (ffmpeg.state === 'ok' && get().recordings.length) void prepareMedia()
 }
 
 // ---- derived data -------------------------------------------------------------------------------------------
@@ -220,16 +250,23 @@ const prepareMedia = () => {
 const prepareAll = async () => {
     const mine = session
     for (;;) {
+        const available = (await loadFfmpeg()).state === 'ok'
+        if (mine !== session) return
         const { recordings, media } = get()
         const isReady = (path: string) => media[path]?.progress === 1
         const withMotion = !usesCameraGps()
         set({ analysing: withMotion ? recordings.filter(r => !r.motion).length : 0 })
+        if (!available) {
+            // what can be played without it. `analysing` stays: the synchronisation is not complete yet
+            recordings.flatMap(r => r.chapters).filter(c => !isReady(c.path)).forEach(c => void prepareChapter(c, false))
+            break
+        }
         const rec = recordings.find(r => r.chapters.some(c => !isReady(c.path)) || (withMotion && !r.motion))
         if (!rec) break
 
         const chapter = rec.chapters.find(c => !isReady(c.path))
         if (chapter) {
-            await prepareChapter(chapter)
+            await prepareChapter(chapter, true)
             if (mine !== session) return
         }
         else {
@@ -241,12 +278,13 @@ const prepareAll = async () => {
     }
     firstRun()
 }
-const prepareChapter = async (c: Recording['chapters'][number]) => {
+const prepareChapter = async (c: Recording['chapters'][number], ffmpeg: boolean) => {
     const mine = session
     const update = (m: Partial<State['media'][string]>) => mine === session && set(s => ({ media: { ...s.media, [c.path]: { ...s.media[c.path], progress: 0, ...m } } }))
     if (c.lrv) { update({ file: c.lrv, url: mediaUrl(c.lrv), progress: 1 }); return }
     // H.264 can be played directly until the faster file is ready
     update({ url: c.codec === 'avc1' ? mediaUrl(c.path) : undefined })
+    if (!ffmpeg) return
     try {
         const file = await window.studio.proxy(c.path, c.duration)
         update({ file, url: mediaUrl(file), progress: 1 })
@@ -285,6 +323,7 @@ const loadVideos = async (files: string[]) => {
         project: { ...s.project, videoFiles: recordings.flatMap(r => r.chapters.map(c => c.path)) }
     }))
     refresh(get().project)
+    if (recordings.length) void loadFfmpeg().then(f => { if (f.state !== 'ok' && !ffmpegAsked) openFfmpegSetup() })
 }
 
 const loadGpx = async (file: string) => {
@@ -600,8 +639,8 @@ const startProject = async (project: Project, origin: Origin | undefined, file?:
     lastGroup = undefined
     needsSync = false
     autosaveOrigin = origin
-    const { busy, presets, defaultPreset } = get()
-    set({ ...initial(), project, file, busy, presets, defaultPreset })
+    const { busy, presets, defaultPreset, ffmpeg, ffmpegDialog } = get()
+    set({ ...initial(), project, file, busy, presets, defaultPreset, ffmpeg, ffmpegDialog })
 }
 /** for the start screen */
 export const loadUnfinished = async () => {
@@ -667,6 +706,9 @@ const confirmExport = (job: ExportJob, free: number | undefined) => {
 export const runExport = (only?: string) => guarded(undefined, async () => {
     const { project, placements, track } = get()
     if (!track) return
+    const ffmpeg = await loadFfmpeg()
+    if (ffmpeg.state !== 'ok') { openFfmpegSetup(); return }
+    if (project.exportSettings.codec === 'h265' && lacksH265(ffmpeg)) throw new Error(t('Dieses ffmpeg kann kein H.265 schreiben. Bitte H.264 in den Exporteinstellungen wählen.', 'This ffmpeg cannot write H.265. Please choose H.264 in the export settings.'))
     const wrong = project.candidates.find(c => (only ? c.id === only : c.enabled) && !/^([A-Z]{2})?$/.test(c.country))
     if (wrong) throw new Error(`"${wrong.name}": ${t('Das Land muss aus zwei Buchstaben bestehen, z.B. DE', 'The country must have two letters, e.g. DE')}`)
     const dir = await window.studio.chooseFolder()

@@ -1,6 +1,7 @@
 // Drives the built app with the test ride, from the files to the exported videos: TESTDATA=<folder> node test/ui.mjs [folder for screenshots]
 import { execFileSync } from 'node:child_process'
-import { readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { chmodSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import ffmpeg from 'ffmpeg-static'
 import { data, withApp } from './app.mjs'
@@ -272,3 +273,80 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
     await shot('14-english')
     check(!german.length, `English complete ${german.join(' | ')}`)
 })
+
+// Without ffmpeg: nothing of this computer is used, the user chooses one
+const none = path.join(os.tmpdir(), 'no-ffmpeg-here')
+await withApp(async ({ app, page, temp, shot, check, answer, tab, button }) => {
+    const dialog = page.locator('dialog'), title = () => dialog.locator('h2').innerText(), heading = name => dialog.getByRole('heading', { name }).waitFor()
+    const script = (name, text, mode = 0o755) => { const file = path.join(temp, name); writeFileSync(file, text); chmodSync(file, mode); return file }
+    await app.evaluate(({ shell }) => { globalThis.opened = []; shell.openExternal = async url => { globalThis.opened.push(url) } })
+    await page.getByText('ffmpeg fehlt noch').waitFor()
+    check(await dialog.count() === 0, 'without ffmpeg: a notice on the start view, no dialog yet')
+    await shot('f1-notice')
+    await answer([data])
+    await button('Ordner wählen').click()
+    await heading('ffmpeg einrichten')
+    check(await dialog.locator('li').count() === 3 && await dialog.locator('code').count() === 1, 'the dialog opens with the first recordings, one file for this system')
+    check(await dialog.getByRole('button', { name: 'Erneut suchen' }).count() === 1 && await dialog.getByRole('button', { name: 'Programm wählen' }).count() === 1, 'second way for an installed ffmpeg')
+    await shot('f2-guide')
+    await dialog.getByRole('button', { name: 'Erneut suchen' }).click()
+    await dialog.getByText('Es wurde kein ffmpeg gefunden.').waitFor()
+    await dialog.getByRole('button', { name: 'Download-Seite öffnen' }).click()
+    const opened = () => app.evaluate(() => globalThis.opened)
+    await page.waitForTimeout(300)
+    check((await opened()).length === 1 && (await opened())[0].startsWith('https://'), `download page: ${await opened()}`)
+    await dialog.getByRole('button', { name: 'Später' }).click()
+    check(await dialog.count() === 0, '“later” closes it')
+    await tab('Referenzpunkt')
+    check(await page.getByText('wartet auf ffmpeg').count() === 1, 'the automatic matching waits')
+    await shot('f3-waiting')
+    await tab('Einlesen')
+    await answer([data])
+    await button('Ordner wählen').click()
+    await page.waitForTimeout(1000)
+    check(await dialog.count() === 0, 'not opened by itself again')
+
+    await button('Einrichten').click()
+    // the files that do not work
+    const choose = async (file, expected, name) => {
+        await answer([file])
+        await dialog.getByRole('button', { name: /Datei wählen/ }).click()
+        await heading(expected)
+        check(true, `${path.basename(file)}: ${await title()}`)
+        await shot(name)
+    }
+    if (process.platform !== 'win32') {
+        await choose(script('ffmpeg-source.txt', 'no program'), 'Das passt nicht', 'f4-wrong')
+        await choose(script('old', '#!/bin/sh\necho "ffmpeg version 4.2 Copyright"\n'), 'Dieses ffmpeg ist zu alt', 'f5-old')
+        await choose(script('part', '#!/bin/sh\necho "ffmpeg version 9.1 Copyright"\n'), 'Diesem ffmpeg fehlt ein Teil', 'f6-encoder')
+        await choose(script('locked', '', 0o644), process.platform === 'darwin' ? 'macOS hat ffmpeg blockiert' : 'ffmpeg ist blockiert', 'f7-blocked')
+    }
+
+    // the right one, as an archive that is dropped on the dialog
+    const binary = path.basename(ffmpeg), archive = path.join(temp, 'ffmpeg.tar.gz')
+    execFileSync('tar', ['-czf', 'ffmpeg.tar.gz', '-C', path.dirname(ffmpeg), binary], { cwd: temp })
+    const box = await dialog.boundingBox(), cdp = await page.context().newCDPSession(page)
+    for (const type of ['dragEnter', 'dragOver', 'drop']) await cdp.send('Input.dispatchDragEvent', { type, x: box.x + box.width / 2, y: box.y + box.height / 2, data: { items: [], files: [archive], dragOperationsMask: 1 } })
+    await heading('ffmpeg ist bereit')
+    check(await dialog.getByText('eigene Kopie').count() === 1, 'dropped archive is unpacked')
+    await shot('f8-ready')
+    await dialog.getByRole('button', { name: 'Weiter' }).click()
+    await page.getByText('wird im Hintergrund erstellt').waitFor({ state: 'hidden', timeout: 90_000 })
+    await tab('Videos')
+    await page.locator('.candidate img').nth(1).waitFor({ timeout: 30_000 })
+    check(await page.getByText('ffmpeg fehlt noch').count() === 0, 'the waiting work has run: matching, videos, preview images')
+    await tab('Referenzpunkt')
+    check(await page.getByText('Automatisch über Stopps und Bewegung abgeglichen').count() === 1, 'matched by the motion')
+    await shot('f9-done')
+
+    // change the choice later: an installed program is used where it is
+    await button('ffmpeg …').click()
+    await heading('ffmpeg ist bereit')
+    check(await dialog.getByText('eigene Kopie').count() === 1, 'the entry shows what is in use')
+    await dialog.getByRole('button', { name: 'Anderes ffmpeg verwenden' }).click()
+    await answer([ffmpeg])
+    await dialog.getByRole('button', { name: 'Programm wählen' }).click()
+    await heading('ffmpeg ist bereit')
+    check(await dialog.locator('code', { hasText: ffmpeg }).count() === 1 && await dialog.getByText('eigene Kopie').count() === 0, 'installed program is used in place')
+    await shot('f10-installed')
+}, { FFMPEG_PATH: none })

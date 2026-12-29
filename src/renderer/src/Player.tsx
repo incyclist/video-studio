@@ -4,12 +4,13 @@ import { keptIntervals } from '../../core/suggest'
 import { gradientAt } from '../../core/track'
 import { clock, num, t } from './i18n'
 import { openPlaceMenu } from './Menu'
-import { activeCandidate, currentSample, endHere, fullRange, seek, sinceZero, startHere, toggleCut, useStudio } from './store'
+import { activeCandidate, currentSample, endHere, ffmpegMissing, fullRange, seek, sinceZero, startHere, toggleCut, useStudio } from './store'
 
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d={d} fill="currentColor" /></svg>
 
 export const Player = () => {
     const { time, playing, skipCuts, placements, project, media, track, tab, step, activeId, speed, started } = useStudio()
+    const noFfmpeg = useStudio(ffmpegMissing)
     const video = useRef<HTMLVideoElement>(null)
     /** the time the player has set itself: no seek needed */
     const reported = useRef(0)
@@ -70,7 +71,7 @@ export const Player = () => {
         <div className="screen" onContextMenu={e => { e.preventDefault(); if (track && tab === 'candidates' && !testing) openPlaceMenu(e, time, true) }}>
             <video ref={video} muted playsInline preload="auto" style={{ visibility: location && source?.url ? 'visible' : 'hidden' }} />
             {!location && <p className="overlay">{placements.length ? t('Kamera war hier aus', 'Camera was off here') : t('Noch keine Aufnahme geladen', 'No recording loaded yet')}</p>}
-            {location && !source?.url && <p className="overlay">{source?.error ?? `${t('Vorschau wird erstellt', 'Creating the preview')} … ${num((source?.progress ?? 0) * 100)} %`}</p>}
+            {location && !source?.url && <p className="overlay">{source?.error ?? (noFfmpeg ? t('Die Vorschau braucht ffmpeg', 'The preview needs ffmpeg') : `${t('Vorschau wird erstellt', 'Creating the preview')} … ${num((source?.progress ?? 0) * 100)} %`)}</p>}
             {cut && <button className={`badge cut ${cut.enabled ? 'on' : ''}`} onClick={() => toggleCut(cut.id)}>{cut.enabled ? `✂ ${t('wird entfernt', 'will be removed')} · ${t('behalten', 'keep')}` : `${t('Stopp', 'Stop')} · ✂ ${t('entfernen', 'remove')}`}</button>}
             {s && <span className="badge values">{num(s.speed * 3.6, 1)} km/h · {num(s.ele)} m · {num(slope, 1)} %</span>}
         </div>

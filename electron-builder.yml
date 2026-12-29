@@ -3,8 +3,6 @@ productName: Incyclist Video Studio
 artifactName: Incyclist-Video-Studio-${version}-${os}-${arch}.${ext}
 directories: { output: dist, buildResources: build }
 files: [out/**, package.json]
-extraResources:
-  - { from: 'vendor/ffmpeg/${os}-${arch}', to: ffmpeg }
 electronLanguages: [de, en, en-US, en-GB]
 npmRebuild: false
 mac:

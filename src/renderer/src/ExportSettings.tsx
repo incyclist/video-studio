@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { lacksH265 } from '../../core/ffmpegGuide'
 import { BITRATE_RANGE, BUILT_IN, CRF_RANGE, FRAME_RATES, HEIGHTS, sameSettings } from '../../core/presets'
 import type { ExportSettings } from '../../core/types'
 import { num, t } from './i18n'
@@ -14,6 +15,7 @@ const builtIn = (): [keyof typeof BUILT_IN, string][] => [
 export const ExportSettingsForm = ({ seconds }: { seconds?: number }) => {
     const { project: { exportSettings: s }, placements, exportProgress, presets, defaultPreset } = useStudio()
     const [name, setName] = useState<string>()
+    const noH265 = useStudio(s => lacksH265(s.ffmpeg)), unusable = (p: ExportSettings) => noH265 && p.codec === 'h265'
     const set = (change: Partial<ExportSettings>, group?: string) => edit({ exportSettings: { ...s, ...change } }, group)
     const source = placements[0]?.rec.chapters[0]
     const wide = source && Math.abs(source.width / source.height - 16 / 9) > 0.02
@@ -23,13 +25,14 @@ export const ExportSettingsForm = ({ seconds }: { seconds?: number }) => {
     return <fieldset disabled={!!exportProgress}>
         <label className="field">{t('Vorlage', 'Preset')}<select aria-label={t('Vorlage', 'Preset')} value={mine?.id ?? standard?.[0] ?? ''} onChange={e => choose(e.target.value)}>
             {!mine && !standard && <option value="">{t('Eigene Einstellungen', 'Your own settings')}</option>}
-            {presets.length > 0 && <optgroup label={t('Eigene Vorlagen', 'Your presets')}>{presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>}
-            <optgroup label={t('Mitgeliefert', 'Built in')}>{builtIn().map(([id, label]) => <option key={id} value={id}>{label}</option>)}</optgroup></select></label>
+            {presets.length > 0 && <optgroup label={t('Eigene Vorlagen', 'Your presets')}>{presets.map(p => <option key={p.id} value={p.id} disabled={unusable(p.settings)}>{p.name}</option>)}</optgroup>}
+            <optgroup label={t('Mitgeliefert', 'Built in')}>{builtIn().map(([id, label]) => <option key={id} value={id} disabled={unusable(BUILT_IN[id])}>{label}</option>)}</optgroup></select></label>
+        {noH265 && <p className={s.codec === 'h265' ? 'warn' : 'muted'}>{t('Dieses ffmpeg kann kein H.265 schreiben.', 'This ffmpeg cannot write H.265.')}</p>}
         {mine && <div className="row"><label className="radio"><input type="checkbox" checked={mine.id === defaultPreset} onChange={e => setDefaultPreset(e.target.checked ? mine.id : undefined)} />{t('Für neue Projekte', 'For new projects')}</label>
             <button className="right" onClick={() => deletePreset(mine.id)}>{t('Vorlage löschen', 'Delete preset')}</button></div>}
         <details><summary>{t('Einstellungen anpassen', 'Adjust the settings')}</summary>
             <label className="field">{t('Format', 'Format')}<select value={s.codec} onChange={e => set({ codec: e.target.value as ExportSettings['codec'], crf: Math.min(CRF_RANGE[1], Math.max(CRF_RANGE[0], s.crf + (e.target.value === 'h265' ? 3 : -3))) })}>
-                <option value="h264">{t('H.264 (läuft überall)', 'H.264 (plays everywhere)')}</option><option value="h265">H.265 / HEVC</option></select></label>
+                <option value="h264">{t('H.264 (läuft überall)', 'H.264 (plays everywhere)')}</option><option value="h265" disabled={noH265}>H.265 / HEVC</option></select></label>
             {s.codec === 'h265' && <p className="muted">{t('Kleinere Datei, aber nicht jedes Gerät kann H.265 abspielen. Bitte erst mit einem kurzen Video in Incyclist testen.', 'Smaller file, but not every device can play H.265. Please test it in Incyclist with a short video first.')}</p>}
             <label className="field">{t('Auflösung', 'Resolution')}<select value={s.height} onChange={e => set({ height: Number(e.target.value) as ExportSettings['height'] })}>
                 {HEIGHTS.map(h => <option key={h} value={h}>{h === 0 ? t('Wie aufgenommen', 'As recorded') : h === 2160 ? '4K (2160p)' : `${h}p`}</option>)}</select></label>

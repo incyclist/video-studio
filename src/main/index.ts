@@ -4,17 +4,14 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from 'electron'
 import { Autosave, type Origin } from './autosave'
+import { MAC_PRIVACY_SETTINGS } from '../core/ffmpegGuide'
 import { CancelledError, setFfmpegPath } from './ffmpeg'
+import { FfmpegSetup, programFolder, usualPlaces } from './ffmpegSetup'
 import { exportCandidates, exportedFiles, type ExportJob } from './exporter'
 import { createProxy, expandFolders, measureMotion, scanVideos } from './media'
 import { previewPicture } from './picture'
 import { terrainElevations } from './terrain'
 import type { Question } from '../preload/api'
-
-const binary = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
-setFfmpegPath(app.isPackaged
-    ? path.join(process.resourcesPath, 'ffmpeg', binary)
-    : path.join(app.getAppPath(), 'node_modules', 'ffmpeg-static', binary))
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'media', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } }])
 
@@ -24,6 +21,12 @@ let exporting: AbortController | undefined
 const playable = new Set<string>()
 const userFile = (...parts: string[]) => path.join(app.getPath('userData'), ...parts)
 let autosaved: Autosave | undefined
+let setup: FfmpegSetup | undefined
+/** ffmpeg is not part of the app. During development there is one for the tests. */
+const ffmpegSetup = () => (setup ??= new FfmpegSetup(app.getPath('userData'), setFfmpegPath,
+    [...usualPlaces(), ...app.isPackaged ? [] : [path.join(app.getAppPath(), 'node_modules', 'ffmpeg-static', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')]], process.env.FFMPEG_PATH))
+/** the user interface may ask for a video before ffmpeg has been found */
+const withFfmpeg = <A extends unknown[], R>(fn: (...args: A) => R) => async (...args: A) => { await ffmpegSetup().state(); return fn(...args) }
 const autosave = () => (autosaved ??= new Autosave(userFile()))
 const exists = (file: string) => access(file).then(() => true, () => false)
 
@@ -93,13 +96,21 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
         if (!/\.gpx$/i.test(file)) throw new Error('Not a GPX file')
         return readFile(file, 'utf8')
     },
-    proxy: async (file: string, duration: number) => {
+    ffmpeg: (again?: boolean) => ffmpegSetup().state(again),
+    chooseFfmpeg: async (installed?: boolean) => {
+        const [file] = await choose(installed
+            ? { properties: ['openFile'], defaultPath: programFolder(), filters: process.platform === 'win32' ? [{ name: 'ffmpeg.exe', extensions: ['exe'] }] : [] }
+            : { properties: ['openFile'], defaultPath: app.getPath('downloads') })
+        return file ? ffmpegSetup().select(file) : undefined
+    },
+    selectFfmpeg: (file: string) => ffmpegSetup().select(file),
+    proxy: withFfmpeg(async (file: string, duration: number) => {
         const proxy = await createProxy(file, duration, userFile('proxies'), p => window?.webContents.send('proxy-progress', file, p))
         playable.add(proxy)
         return proxy
-    },
-    motion: (files: string[]) => measureMotion(files),
-    thumbnail,
+    }),
+    motion: withFfmpeg((files: string[]) => measureMotion(files)),
+    thumbnail: withFfmpeg(thumbnail),
     terrain: (points: { t: number, lat: number, lng: number }[]) => terrainElevations(points, userFile('terrain')),
     saveProject: async (json: string, file?: string) => {
         const target = file ?? (await dialog.showSaveDialog(window!, { filters: [PROJECT_FILTER], defaultPath: 'ride.ivsproj' })).filePath
@@ -119,7 +130,7 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     loadPresets: () => readFile(userFile('presets.json'), 'utf8').catch(() => undefined),
     freeSpace: async (dir: string) => { const { bavail, bsize } = await statfs(dir); return bavail * bsize },
     ask: async (q: Question) => (await dialog.showMessageBox(window!, { type: q.warning ? 'warning' : 'question', message: q.message, detail: q.detail, buttons: [q.yes, q.no], defaultId: q.warning ? 1 : 0, cancelId: 1 })).response === 0,
-    export: startExport,
+    export: withFfmpeg(startExport),
     cancelExport: () => exporting?.abort(),
     reveal: (file: string) => shell.showItemInFolder(file)
 }
@@ -131,7 +142,7 @@ const createWindow = async () => {
     })
     window.removeMenu()
     window.webContents.setWindowOpenHandler(({ url }) => {
-        if (url.startsWith('https://')) void shell.openExternal(url)
+        if (url.startsWith('https://') || url === MAC_PRIVACY_SETTINGS) void shell.openExternal(url)
         return { action: 'deny' }
     })
     window.webContents.on('will-navigate', e => e.preventDefault())

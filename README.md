@@ -3,6 +3,13 @@
 Creates video routes for [Incyclist](https://incyclist.com) from GoPro footage and the GPX recording of a bike computer.
 For every video you get **XML (`<gpx-import>`) + MP4 + GPX + preview image**. The user interface is available in German and English.
 
+## ffmpeg
+
+Video Studio needs [ffmpeg](https://ffmpeg.org), a free program that reads and writes videos. The installers do not contain it.
+An installed ffmpeg (5 or newer, with H.264 encoder) is found automatically. Otherwise the app asks for it when you add the first recording:
+open the download page, load the file that is named there, and choose it or drop it on the dialog. This is needed only once.
+The dialog can also search again or use an installed program that you choose, and the button *ffmpeg …* changes the choice later.
+
 ## Using it
 
 1. **Load** – choose the folder of the camera (`*.MP4`, `*.LRV`, `*.THM`; subfolders are searched as well) and the GPX file (activity exported
@@ -67,4 +74,4 @@ npm run dist       # installer for this computer
 `src/core` has the calculations without any dependency on Electron or the DOM, `src/main` files, ffmpeg and export, `src/renderer` the React user interface.
 Optional: put the samples of [gpmf-parser](https://github.com/gopro/gpmf-parser/tree/main/samples) into `testdata/gopro` to test with real GoPro files.
 
-License: MIT. The installers contain [ffmpeg](https://ffmpeg.org), which is a separate program under the GPL.
+License: MIT. [ffmpeg](https://ffmpeg.org) is a separate program with its own license. It is not part of the installers.

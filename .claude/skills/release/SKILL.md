@@ -40,6 +40,9 @@ APP=$PWD/dist/<file>.AppImage node test/ui.mjs <dir for screenshots>
 command with `systemd-run --user --wait --pipe --working-directory=$PWD` and pass `PATH`, `DISPLAY`, `XAUTHORITY`,
 `WAYLAND_DISPLAY` and `APP` with `--setenv`.
 
+Then build on Windows and Mac without a release: `gh workflow run release.yml --repo incyclist/video-studio --ref <branch>`.
+Do this when something changed that depends on the system: programs that are started, paths, packaging, the workflow.
+
 ## 4. Tag (maintainer)
 
 After the merge, hand over: `git switch main && git pull && git tag v<version> && git push origin v<version>`

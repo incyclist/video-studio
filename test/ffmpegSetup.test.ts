@@ -3,14 +3,16 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSyn
 import os from 'node:os'
 import path from 'node:path'
 import ffmpeg from 'ffmpeg-static'
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { checkFfmpeg, FfmpegSetup, parseVersion, programFolder, usualPlaces } from '../src/main/ffmpegSetup'
 
 const NAME = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
 const real = ffmpeg as unknown as string
+// ffmpeg is large, and Windows scans every new copy before it starts
+vi.setConfig({ testTimeout: 60_000 })
 let dir: string, used: string[]
 beforeEach(() => { dir = mkdtempSync(path.join(os.tmpdir(), 'incyclist-setup-')); used = [] })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }))
 
 const setup = (places: string[] = []) => new FfmpegSetup(path.join(dir, 'data'), f => used.push(f), places)
 
@@ -104,7 +106,7 @@ describe.each(process.platform === 'linux' ? ['ffmpeg.tar.xz', 'ffmpeg 100%.tar.
         rmSync(archive)
         expect(await setup().state()).toMatchObject({ state: 'ok', path: own, copied: true })
         expect(readdirSync(path.join(dir, 'data')).sort()).toEqual(['bin', 'ffmpeg.json'])
-    }, 60_000)
+    })
 
     test('without ffmpeg changes nothing', async () => {
         const s = setup([real])

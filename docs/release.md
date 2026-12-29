@@ -5,6 +5,7 @@ Versions follow semantic versioning. A version with a suffix, such as `0.4.0-bet
 ## Steps
 
 1. In a pull request, set the version: `npm version <version> --no-git-tag-version`. Merge it.
+   To try the build on all systems first, start the **Release** workflow by hand on `main` or on the branch. It creates no release.
 2. Tag the merge commit on `main` and push the tag: `git tag v<version> && git push origin v<version>`.
    The **Release** workflow checks the tag, builds and tests on all platforms, and creates a **draft** release.
 3. Stable release only: the maintainer runs the release script on the signing host. It starts **Windows x64 Build**,

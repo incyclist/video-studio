@@ -1,11 +1,13 @@
 # A version tag builds the installers and puts them into a draft release. The maintainer reviews and publishes it.
 #   v1.2.3-beta.1  pre-release, with an unsigned Windows installer
 #   v1.2.3         stable release: the Mac app must be signed, the Windows installer is added by win-build.yml
+# Started by hand on a branch it is a trial: the same unsigned build on all systems, without a release.
 # See docs/release.md
 name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -19,6 +21,7 @@ jobs:
       - name: Check the tag
         id: version
         run: |
+          if [ "$GITHUB_REF_TYPE" != tag ]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           version=$(node -p "require('./package.json').version")
           [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::Tag $GITHUB_REF_NAME, but package.json has version $version"; exit 1; }
           git merge-base --is-ancestor HEAD origin/main || { echo "::error::The tag is not on main"; exit 1; }
@@ -29,6 +32,7 @@ jobs:
     needs: check
     name: Build (${{ matrix.name }})
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { name: Linux, os: ubuntu-latest, args: --linux --x64 }
@@ -36,7 +40,7 @@ jobs:
           - { name: Mac, os: macos-latest, args: --mac --arm64 --x64 }
     runs-on: ${{ matrix.os }}
     # only the Mac build gets the signing secrets
-    environment: ${{ matrix.name == 'Mac' && 'mac-signing' || '' }}
+    environment: ${{ matrix.name == 'Mac' && github.ref_type == 'tag' && 'mac-signing' || '' }}
     timeout-minutes: 60
     env:
       SKIP: ${{ matrix.name == 'Windows' && needs.check.outputs.prerelease == 'false' }}
@@ -97,6 +101,7 @@ jobs:
 
   release:
     needs: [check, build]
+    if: ${{ github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

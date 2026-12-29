@@ -55,7 +55,7 @@ Recordings and videos never leave the computer. The map loads tiles from OpenStr
 - Incyclist calculates distances and speeds from the exported GPX file, so that file contains the cleaned positions, one point per second of the video,
   and its time is the time within the video. Keep it next to the XML.
 - At a cut marker (`<cut time="…"/>`) Incyclist closes the gap in the distance. Without a marker it would show a very high speed there.
-- Colours: amber needs a decision, grey marks are stops that are cut out, violet is uphill and teal downhill.
+- Colours: orange needs a decision, blue is a video, grey is a recording or a stop, violet is uphill and teal downhill.
 - Stops, cuts and corrections belong to the time of the ride. After a new reference point the automatic stops are searched again, your own changes stay.
 - For HEVC recordings (GoPro Hero 6 and later, depending on the resolution) a small preview copy is created first. If the `.LRV` files of the camera are next
   to the recordings, they are used instead.

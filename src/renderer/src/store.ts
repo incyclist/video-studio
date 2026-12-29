@@ -23,7 +23,7 @@ export type Tab = 'files' | 'sync' | 'candidates'
 /** what is done with the open candidate */
 export type Step = 'range' | 'stops' | 'tasks' | 'track' | 'meta' | 'test'
 
-export interface MenuItem { label: string, hint?: string, disabled?: boolean, run: () => void }
+export interface MenuItem { label: string, hint?: string, disabled?: boolean, separate?: boolean, run: () => void }
 export interface Message { id: string, text: string, good?: boolean, action?: { label: string, run: () => void } }
 
 interface State {

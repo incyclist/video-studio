@@ -2,13 +2,14 @@ import { type PointerEvent, useEffect, useMemo, useRef, useState } from 'react'
 import type { RoutePoint } from '../../core/route'
 import { gradientAt } from '../../core/track'
 import type { Candidate } from '../../core/types'
-import { GRADIENTS, gradientColor } from './gradient'
+import { COLORS as C, GRADIENTS, gradientColor } from './gradient'
 import { duration, km, num, t } from './i18n'
+import { drawIcon } from './Icon'
 import { currentSample, seek, useStudio } from './store'
+import { drawPosition } from './Timeline'
 import { usePlan } from './widgets'
 
-const LEFT = 52, RIGHT = 12, TOP = 20, BOTTOM = 18, SPACE = 14
-const INK = '#93a1af', GRID = '#2a323b', SPEED = '#5dade2'
+const LEFT = 62, RIGHT = 12, TOP = 20, BOTTOM = 18, SPACE = 14
 
 interface Sample extends RoutePoint { kmh: number, gradient: number }
 
@@ -51,7 +52,7 @@ export const ProfileView = ({ candidate }: { candidate: Candidate }) => {
         el.width = size.w * dpr; el.height = size.h * dpr
         const g = el.getContext('2d')!
         g.scale(dpr, dpr)
-        g.font = '11px system-ui, sans-serif'
+        g.font = '12px system-ui, sans-serif'
         g.textBaseline = 'middle'
         if (samples.length < 2) return
         const x = (d: number) => LEFT + d / total * width
@@ -63,12 +64,12 @@ export const ProfileView = ({ candidate }: { candidate: Candidate }) => {
 
         g.textAlign = 'right'
         for (const [y, text] of [[eleY(high), `${num(high)} m`], [eleY(low), `${num(low)} m`], [kmhY(top), `${num(top)} km/h`], [kmhY(0), '0']] as const) {
-            g.fillStyle = GRID; g.fillRect(LEFT, y, width, 1)
-            g.fillStyle = INK; g.fillText(text, LEFT - 6, y)
+            g.fillStyle = C.line; g.fillRect(LEFT, y, width, 1)
+            g.fillStyle = C.muted; g.fillText(text, LEFT - 6, y)
         }
         g.textAlign = 'center'
         const step = [100, 200, 500, 1000, 2000, 5000, 10000, 20000].find(s => s / total * width > 70) ?? 50000
-        for (let d = 0; d < total; d += step) { g.fillStyle = INK; g.fillText(`${num(d / 1000, step < 1000 ? 1 : 0)} km`, Math.max(LEFT + 12, x(d)), size.h - BOTTOM / 2) }
+        for (let d = 0; d < total; d += step) { g.fillStyle = C.muted; g.fillText(`${num(d / 1000, step < 1000 ? 1 : 0)} km`, Math.max(LEFT + 12, x(d)), size.h - BOTTOM / 2) }
 
         for (let i = 1; i < samples.length; i++) {
             const a = samples[i - 1], b = samples[i]
@@ -76,17 +77,16 @@ export const ProfileView = ({ candidate }: { candidate: Candidate }) => {
             g.beginPath(); g.moveTo(x(a.distance), TOP + eleH); g.lineTo(x(a.distance), eleY(a.ele)); g.lineTo(x(b.distance) + 0.6, eleY(b.ele)); g.lineTo(x(b.distance) + 0.6, TOP + eleH); g.fill()
         }
         g.lineWidth = 2; g.lineJoin = 'round'
-        for (const [color, y] of [['#e6ebf0', (s: Sample) => eleY(s.ele)], [SPEED, (s: Sample) => kmhY(s.kmh)]] as const) {
+        for (const [color, y] of [[C.position, (s: Sample) => eleY(s.ele)], [C.speed, (s: Sample) => kmhY(s.kmh)]] as const) {
             g.strokeStyle = color; g.beginPath(); samples.forEach(s => g.lineTo(x(s.distance), y(s))); g.stroke()
         }
         g.textAlign = 'left'
         for (const s of samples.filter(s => s.cut)) {
-            g.strokeStyle = '#8a96a3'; g.lineWidth = 1; g.setLineDash([4, 3])
+            g.strokeStyle = C.muted; g.lineWidth = 1; g.setLineDash([4, 3])
             g.beginPath(); g.moveTo(x(s.distance), TOP - 6); g.lineTo(x(s.distance), size.h - BOTTOM); g.stroke(); g.setLineDash([])
-            g.fillStyle = INK; g.fillText('✂', x(s.distance) - 4, TOP - 11)
+            drawIcon(g, 'scissors', x(s.distance), TOP - 11, 13, C.text)
         }
-        g.fillStyle = '#fff'
-        if (current) g.fillRect(x(current.distance) - 1, TOP - 4, 2, size.h - BOTTOM - TOP + 4)
+        if (current) drawPosition(g, x(current.distance), size.h - BOTTOM)
         if (hover !== undefined) { g.globalAlpha = 0.5; g.fillRect(x(at(hover).distance), TOP, 1, size.h - BOTTOM - TOP); g.globalAlpha = 1 }
     }, [samples, size, current, hover])
 

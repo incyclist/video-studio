@@ -115,6 +115,7 @@ export class FfmpegSetup {
     async select(file: string): Promise<FfmpegState> {
         const res = ARCHIVE.test(file) ? await this.fromArchive(file) : await checkFfmpeg(file)
         if (res.state !== 'ok') return res
+        if (res.path === this.own) res.copied = true
         await mkdir(this.dir, { recursive: true })
         await writeFile(this.settings, JSON.stringify({ path: res.path }))
         return this.use(res)
@@ -129,7 +130,7 @@ export class FfmpegSetup {
     private async locate(): Promise<FfmpegState> {
         const saved = this.fixed ?? await readFile(this.settings, 'utf8').then(text => JSON.parse(text).path, () => undefined)
         let problem: FfmpegState | undefined
-        for (const file of [...(typeof saved === 'string' ? [saved] : []), ...(this.fixed ? [] : this.places)]) {
+        for (const file of [...(typeof saved === 'string' ? [saved] : []), ...(this.fixed ? [] : [this.own, ...this.places])]) {
             if (!await isFile(file)) continue
             const res = await checkFfmpeg(file)
             if (res.state === 'ok') { this.onFound(file); return file === this.own ? { ...res, copied: true } : res }
@@ -147,15 +148,16 @@ export class FfmpegSetup {
             if (!found) return { state: 'no-ffmpeg-in-archive', path: archive }
             await chmod(found, 0o755)
             const res = await checkFfmpeg(found)
-            if (res.state !== 'ok') return res.state === 'missing' ? res : { ...res, path: archive }
             const target = this.own
+            // A blocked one is kept as well: the user allows exactly this file, and it is checked again there
+            if (res.state !== 'ok' && (res.state !== 'blocked' || await isFile(target))) return res.state === 'missing' ? res : { ...res, path: archive }
             await mkdir(path.dirname(target), { recursive: true })
             // replaced in one step, the old one may be in use
             const next = `${target}.new`
             await copyFile(found, next)
             await chmod(next, 0o755)
             await rename(next, target)
-            return { ...res, path: target, copied: true }
+            return res.state === 'ok' ? { ...res, path: target, copied: true } : { ...res, path: target }
         }
         finally { await rm(temp, { recursive: true, force: true }) }
     }

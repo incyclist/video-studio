@@ -146,6 +146,20 @@ describe.skipIf(process.platform === 'win32')('builds that cannot be used', () =
     test('too old', async () => { expect(await checkFfmpeg(script('echo "ffmpeg version 4.2.7 Copyright"'))).toMatchObject({ state: 'too-old', version: '4.2.7' }) })
     test('without H.264', async () => { expect(await checkFfmpeg(script('echo "ffmpeg version 9.1 Copyright"; echo " V....D libx264rgb  x"'))).toMatchObject({ state: 'no-encoder' }) })
     test('without H.265', async () => { expect(await checkFfmpeg(script('echo "ffmpeg version 9.1 Copyright"; echo " V....D libx264  x"'))).toMatchObject({ state: 'ok', h265: false }) })
+    test('blocked archive: the unpacked file stays where it is until it is allowed', async () => {
+        // the system refuses the interpreter of the script: the same error as for a blocked program
+        const shell = path.join(dir, 'shell'), folder = path.join(dir, 'blocked'), archive = path.join(dir, 'blocked.tar'), own = path.join(dir, 'data', 'bin', NAME)
+        copyFileSync('/bin/sh', shell); chmodSync(shell, 0o644)
+        mkdirSync(folder); writeFileSync(path.join(folder, NAME), `#!${shell}\necho "ffmpeg version 9.1 Copyright"; echo " V....D libx264  x"\n`)
+        execFileSync('tar', ['-cf', archive, '-C', folder, NAME])
+        const s = setup()
+        expect(await s.select(archive)).toEqual({ state: 'blocked', path: own })
+        expect(used).toEqual([])
+        chmodSync(shell, 0o755)
+        // also after a restart
+        expect(await setup().state()).toMatchObject({ state: 'ok', path: own, copied: true })
+        expect(await s.select(own)).toMatchObject({ state: 'ok', path: own, copied: true })
+    })
     test('may not be started', async () => { expect(await checkFfmpeg(script('exit 0', 0o644))).toMatchObject({ state: 'blocked' }) })
     test('ends with an error', async () => { expect(await checkFfmpeg(script('exit 1'))).toMatchObject({ state: 'not-ffmpeg' }) })
 })

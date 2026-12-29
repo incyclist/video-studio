@@ -1,7 +1,7 @@
 import { app, Menu, type MenuItemConstructorOptions } from 'electron'
 
 /** Entries that the user interface carries out */
-export type MenuAction = 'new' | 'open' | 'save' | 'undo' | 'redo' | 'ffmpeg' | 'de' | 'en'
+export type MenuAction = 'new' | 'open' | 'import' | 'save' | 'undo' | 'redo' | 'ffmpeg' | 'de' | 'en'
 /** The user interface knows the language and what is possible at the moment */
 export interface MenuState { lang: 'de' | 'en', disabled: MenuAction[] }
 
@@ -15,7 +15,7 @@ export const setMenu = ({ lang, disabled }: MenuState, run: (action: MenuAction)
     Menu.setApplicationMenu(Menu.buildFromTemplate([
         ...mac ? [{ role: 'appMenu' as const }] : [],
         { label: t('Datei', 'File'), submenu: [
-            item('new', t('Neues Projekt', 'New project')), item('open', t('Projekt öffnen …', 'Open project …')), item('save', t('Speichern', 'Save'), 'CmdOrCtrl+S'),
+            item('new', t('Neues Projekt', 'New project')), item('open', t('Projekt öffnen …', 'Open project …')), item('import', t('Incyclist-Route öffnen …', 'Open Incyclist route …')), item('save', t('Speichern', 'Save'), 'CmdOrCtrl+S'),
             ...mac ? [] : [line, { role: 'quit' as const, label: t('Beenden', 'Quit') }]
         ] },
         { label: t('Bearbeiten', 'Edit'), submenu: [

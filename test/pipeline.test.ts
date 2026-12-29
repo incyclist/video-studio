@@ -3,7 +3,7 @@
  * and, if available, the public GoPro samples (github.com/gopro/gpmf-parser/samples) in testdata/gopro.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
@@ -12,12 +12,14 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { distanceBetween } from '../src/core/geo'
 import { parseGpx } from '../src/core/gpx'
 import { createExportJob } from '../src/core/job'
+import { projectOfRoute } from '../src/core/routeImport'
 import { suggestCandidates, suggestCuts } from '../src/core/suggest'
 import { autoSync, placeRecordings } from '../src/core/sync'
 import { buildTrack } from '../src/core/track'
 import { defaultProject } from '../src/core/types'
 import { exportCandidates, type ExportedRoute } from '../src/main/exporter'
 import { setFfmpegPath } from '../src/main/ffmpeg'
+import { readRouteFiles } from '../src/main/routeFiles'
 import { createProxy, expandFolders, measureMotion, readVideoInfo, scanVideos } from '../src/main/media'
 // @ts-expect-error plain JavaScript, shared with the generator script
 import { BLOCKS, decodeTime, simulate } from '../scripts/ride-model.mjs'
@@ -153,6 +155,35 @@ describe.skipIf(!existsSync(path.join(data, 'truth.json')))('simulated ride', ()
         // Incyclist makes line breaks of the two characters
         expect(second[1].localizedText).toEqual({ de: String.raw`Links: das Schloss\naus dem 13. Jahrhundert`, en: 'On the left: the castle' })
     })
+
+    test('a finished route can be opened again and updated, its video stays the same', async () => {
+        const dir = path.join(out, 'again'), old = routes.find(r => r.title === 'Alles')!
+        mkdirSync(dir)
+        for (const f of [old.xml, old.xml.replace(/xml$/, 'gpx'), old.video, old.preview]) copyFileSync(f, path.join(dir, path.basename(f)))
+        const files = await readRouteFiles(path.join(dir, path.basename(old.xml)))
+        const { recordings: [rec] } = await scanVideos([files.video!])
+        const res = projectOfRoute(defaultProject(), files, rec, old.size, 'de'), [c] = res.project.candidates
+        expect(c).toMatchObject({ id: 'all', name: 'Alles', country: 'DE', previewImage: path.join(dir, path.basename(old.preview)) })
+        expect(res.project.infoTexts).toHaveLength(2)
+        const changed = { ...res.project, candidates: [{ ...c, name: 'Neuer Titel' }] }
+        const track = buildTrack(changed.imported!.points, changed.track)
+        const [updated] = await exportCandidates(createExportJob(changed, placeRecordings(res.recordings, changed.sync), track, undefined, undefined, [c.id]), () => {})
+        expect(readdirSync(dir)).toHaveLength(4)
+        expect(readFileSync(updated.video).equals(readFileSync(old.video))).toBe(true)
+
+        const [before, after] = [await importRoute(old.xml), await importRoute(updated.xml)]
+        expect(after.data).toMatchObject({ id: 'all', title: 'Neuer Titel', country: 'DE' })
+        expect(Math.abs(after.data.distance / before.data.distance - 1)).toBeLessThan(0.01)
+        expect(updated.duration).toBeCloseTo(old.duration, 1)
+        const cuts = (file: string) => readFileSync(file, 'utf8').match(/<cut .*>/g)
+        const times = (r: any) => r.details.points.flatMap((p: any, i: number) => p.isCut ? [r.details.video.mappings[i].time] : [])
+        expect(cuts(updated.xml)).toHaveLength(cuts(old.xml)!.length)
+        times(after).forEach((t: number, i: number) => expect(Math.abs(t - times(before)[i])).toBeLessThan(0.05))
+        expect(Math.abs(after.details.infoTexts[1].distance - before.details.infoTexts[1].distance)).toBeLessThan(15)
+        // the same picture at the same place
+        const at = (r: any, time: number) => r.details.points[r.details.video.mappings.findIndex((m: any) => m.time >= time)]
+        for (let time = 5; time < old.duration - 5; time += 5) expect(distanceBetween(at(before, time), at(after, time)), `${time} s`).toBeLessThan(12)
+    }, 60_000)
 
     test('position in the route fits to the picture for the whole video', async () => {
         const { VideoSyncHelper } = require(path.join(lib, 'video/VideoSyncHelper'))

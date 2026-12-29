@@ -7,6 +7,7 @@ import { type Issue, reopen, solve } from '../../core/issues'
 import { type Preset, readPresets, sameSettings, STANDARD } from '../../core/presets'
 import { estimateSize, neededSpace, sumSizes } from '../../core/size'
 import { type ExportState, exportState, recordedVideo, videoKey } from '../../core/reuse'
+import { importedRecordings, projectOfRoute } from '../../core/routeImport'
 import { chain, mergeCuts, newCandidate, newId, replaceSuggestions, suggestCandidates, suggestCuts } from '../../core/suggest'
 import { isEmpty } from '../../core/texts'
 import { autoSync, isCertain, type Placement, placeRecordings, type SyncMethod, withReference } from '../../core/sync'
@@ -352,17 +353,24 @@ const loadGpx = async (file: string) => {
     refresh()
 }
 
-const afterLoad = async () => {
+const afterLoad = async (ready?: () => void) => {
     const withMotion = !usesCameraGps()
     set(s => ({ analysing: withMotion ? s.recordings.filter(r => !r.motion).length : 0 }))
     firstRun()
     set({ view: fullRange(), time: get().placements[0]?.t0 ?? fullRange().t0 })
+    ready?.()
     await prepareMedia()
 }
 
 /** videos, a GPX or TCX file, or folders with them */
 export const addFiles = async (paths: string[]) => {
     if (!paths.length) return
+    const route = paths.find(p => /\.xml$/i.test(p))
+    if (route) { await openRoute(route); return }
+    if (get().project.imported) {
+        notify(t('Dieses Projekt ist eine fertige Route. Für Aufnahmen bitte ein neues Projekt beginnen.', 'This project is a finished route. Please begin a new project for recordings.'), false, { label: t('Neues Projekt', 'New project'), run: newProject })
+        return
+    }
     const ok = await guarded(t('Dateien werden gelesen …', 'Reading files …'), async () => {
         const files = await window.studio.expand(paths)
         const tracks = files.filter(f => /\.(gpx|tcx)$/i.test(f)), videos = files.filter(f => /\.(mp4|mov)$/i.test(f))
@@ -391,8 +399,16 @@ export const removeRecording = (id: string) => {
 const setSync = (sync: Project['sync'], group?: string) => {
     const { recordings, placements, time, track, project } = get()
     const before = placements.find(p => time >= p.t0 && time < p.t1), first = placements[0]
-    const cuts = track ? mergeCuts(project.cuts, project.cuts.length ? suggestCuts(track, placeRecordings(recordings, sync), project.stops) : []) : project.cuts
-    edit({ sync, cuts }, group)
+    if (project.imported) {
+        // a finished video: it stays the same, only its place in the ride changes
+        const now = new Map(placeRecordings(recordings, sync).map(p => [p.rec.id, p.t0]))
+        const shift = (x: number) => { const p = placements.findLast(p => x >= p.t0) ?? placements[0]; return x + now.get(p.rec.id)! - p.t0 }
+        edit({
+            sync, cuts: project.cuts.map(c => ({ ...c, t0: shift(c.t0), t1: shift(c.t1) })),
+            candidates: project.candidates.map(c => ({ ...c, t0: shift(c.t0), t1: shift(c.t1), previewT: shift(c.previewT) }))
+        }, group)
+    }
+    else edit({ sync, cuts: track ? mergeCuts(project.cuts, project.cuts.length ? suggestCuts(track, placeRecordings(recordings, sync), project.stops) : []) : project.cuts }, group)
     const after = get().placements
     const now = before && after.find(p => p.rec.id === before.rec.id)
     if (now) seek(now.t0 + time - before.t0, true)
@@ -402,6 +418,11 @@ const setSync = (sync: Project['sync'], group?: string) => {
 export const synchronise = () => {
     const { recordings, track } = get()
     if (!track || !recordings.length) return
+    if (get().project.imported) {
+        const moved = setSync(defaultProject().sync)
+        set({ syncInfo: { method: 'gps', confidence: 1, moved } })
+        return
+    }
     const { sync, method, confidence } = autoSync(recordings, track, timeZone)
     automaticSync = sync
     const moved = setSync(sync)
@@ -563,7 +584,7 @@ export const splitCandidate = (id: string) => {
     const c = project.candidates.find(c => c.id === id)
     if (!c || time < c.t0 + 10 || time > c.t1 - 10) return
     const inside = (t0: number, t1: number) => c.parts.filter(p => p.t0 >= t0 && p.t1 <= t1)
-    const second: Candidate = { ...c, suggested: undefined, id: newId(), name: `${c.name} b`, t0: time, previewT: Math.max(c.previewT, time + 5), parts: inside(time, c.t1) }
+    const second: Candidate = { ...c, suggested: undefined, id: newId(), name: `${c.name} b`, base: undefined, localized: undefined, t0: time, previewT: Math.max(c.previewT, time + 5), parts: inside(time, c.t1) }
     const first: Candidate = { ...c, suggested: undefined, t1: time, previewT: Math.min(c.previewT, time - 5), next: second.id, parts: inside(c.t0, time) }
     edit({ candidates: project.candidates.flatMap(x => x.id === id ? [first, second] : [x]) })
 }
@@ -804,10 +825,50 @@ const loadProject = async (json: string, origin: Origin | undefined, file?: stri
     const project = readProject(json)
     if (!project) throw new Error(t('Keine gültige Projektdatei', 'Not a valid project file'))
     await startProject(project, origin, file)
+    if (project.imported) { await loadImported(); return }
     needsSync = !project.candidates.length
     if (project.gpxFile) await loadGpx(project.gpxFile)
     if (project.track.eleSource !== 'recorded' && get().track && await loadTerrain()) refresh()
     if (project.videoFiles.length) await loadVideos(project.videoFiles)
+}
+/** the points are in the project, only the video is read */
+const loadImported = async () => {
+    const { imported, videoFiles, sync, track } = get().project
+    const { recordings: [file], errors } = await window.studio.scan(videoFiles.slice(0, 1))
+    if (!file) notify(`${imported!.name}: ${errors[0]?.message ?? t('nicht gefunden', 'not found')}`)
+    set({
+        points: imported!.points, rideName: get().project.candidates[0]?.name ?? imported!.name, recordings: file ? importedRecordings(imported!, file) : [],
+        syncInfo: sync.references.length || sync.nudge ? undefined : { method: 'gps', confidence: 1 }
+    })
+    refresh()
+    if (track.eleSource !== 'recorded' && await loadTerrain()) refresh()
+}
+/** a video route of Incyclist, as a new project */
+export const openRoute = async (file?: string) => {
+    if (await guarded(t('Route wird gelesen …', 'Reading the route …'), async () => {
+        const files = await window.studio.openRoute(file)
+        if (!files) return
+        let { video } = files
+        if (!video) {
+            if (!await window.studio.ask({
+                message: t('Das Video der Route wurde nicht gefunden.', 'The video of the route was not found.'), detail: files.route.video, yes: t('Video wählen …', 'Choose the video …'), no: t('Abbrechen', 'Cancel')
+            })) return
+            [video] = await window.studio.chooseVideos()
+            if (!video) return
+        }
+        const { recordings: [rec], errors } = await window.studio.scan([video])
+        if (!rec) throw new Error(`${video.split(/[\\/]/).at(-1)}: ${errors[0]?.message}`)
+        const { presets, defaultPreset } = get(), exportSettings = presets.find(p => p.id === defaultPreset)?.settings ?? STANDARD
+        const { project } = projectOfRoute({ ...defaultProject(), exportSettings }, files, rec, (await window.studio.fileSize(video))!, getLang())
+        await startProject(project, {})
+        await loadImported()
+        const [c] = project.candidates
+        if (!c.country) set({ project: { ...project, candidates: [{ ...c, country: countryAt(c.t0) }] } })
+        return true
+    })) {
+        await afterLoad(() => openCandidate(get().project.candidates[0].id))
+        saveSoon()
+    }
 }
 export const openProject = async () => {
     const res = await guarded(undefined, () => window.studio.openProject())
@@ -879,12 +940,21 @@ export const runExport = (only?: string, save = false) => guarded(undefined, asy
     const dir = save ? undefined : await window.studio.chooseFolder()
     if (!dir && !save) return
     const job = createExportJob(project, placements, track, dir, only, ready)
+    const foreign = save ? job.items.filter(i => project.exports![i.id].imported) : []
+    if (foreign.length && !await window.studio.ask({
+        warning: true, message: t('Die Dateien der ursprünglichen Route ersetzen?', 'Replace the files of the original route?'),
+        detail: [...foreign.flatMap(i => [`${i.base}.xml`, `${i.base}.gpx`, `${i.base}_preview.jpg`]), '', t('Das Video bleibt unverändert. Mit „In anderen Ordner …“ bleibt die ursprüngliche Route erhalten.', 'The video stays as it is. With “To another folder …” the original route is kept.')].join('\n'),
+        yes: t('Ersetzen', 'Replace'), no: t('Abbrechen', 'Cancel')
+    })) return
     if (dir && !await confirmExport(job, await window.studio.freeSpace(dir).catch(() => undefined))) return
     set({ exportProgress: { item: 0, step: 'video', progress: 0, overall: 0, bytes: 0, total: job.items.length, since: Date.now() }, playing: false })
     try {
         const done = await window.studio.export(job)
         if (done?.length) {
-            const exports = Object.fromEntries(done.map(({ id, dir, base, key, frames, size }) => [id, { dir, base, key: key!, frames, size }]))
+            const exports = Object.fromEntries(done.map(({ id, video, dir, base, key, frames, size }) => {
+                const record = { dir, base, key: key!, frames, size }
+                return [id, recordedVideo(record) === video ? record : { ...record, video }]
+            }))
             set(s => ({ exported: { ...s.exported, ...Object.fromEntries(done.map(e => [e.id, e])) }, project: { ...s.project, exports: { ...s.project.exports, ...exports } } }))
             saveSoon()
             notify(save ? t('Route aktualisiert, das Video ist unverändert.', 'Route updated, the video is the same.') : done.length === 1 ? t('1 Video exportiert.', '1 video exported.') : t(`${done.length} Videos exportiert.`, `${done.length} videos exported.`), true, { label: t('Im Ordner zeigen', 'Show in folder'), run: () => window.studio.reveal(done[0].xml) })

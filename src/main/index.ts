@@ -12,6 +12,7 @@ import { exportCandidates, exportedFiles, type ExportJob } from './exporter'
 import { type MenuState, setMenu } from './menu'
 import { createProxy, expandFolders, measureMotion, scanVideos } from './media'
 import { previewPicture } from './picture'
+import { readRouteFiles } from './routeFiles'
 import { terrainElevations } from './terrain'
 import type { Question } from '../preload/api'
 
@@ -123,6 +124,10 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
         if (!target) return undefined
         await writeFile(target, json)
         return target
+    },
+    openRoute: async (file?: string) => {
+        file ??= (await choose({ properties: ['openFile'], filters: [{ name: 'XML', extensions: ['xml', 'XML'] }] }))[0]
+        return file && readRouteFiles(file)
     },
     openProject: async () => {
         const [file] = await choose({ properties: ['openFile'], filters: [PROJECT_FILTER] })

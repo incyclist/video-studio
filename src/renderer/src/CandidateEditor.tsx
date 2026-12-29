@@ -148,11 +148,14 @@ const TrackStep = ({ candidate: c }: Props) => {
     </>
 }
 
+/** the next video is not in this project, only its id is known */
+const outsideName = (c: Candidate) => c.nextOutside === c.id ? t('diese Route noch einmal', 'this route again') : t('wie in der ursprünglichen Route', 'as in the original route')
+
 const MetaStep = ({ candidate: c }: Props) => {
     const { project: { candidates }, time, placements, selection } = useStudio()
     const { picture, lost } = useThumbnail(c), update = (change: Partial<Candidate>, group?: string) => updateCandidate(c.id, change, group && `${group}-${c.id}`)
     const inside = time >= c.t0 && time <= c.t1 && !!locate(placements, time)
-    const detected = countryAt(c.t0)
+    const detected = countryAt(c.t0), language = [...new Set([c.localized?.title?.lang, c.localized?.description?.lang].filter(Boolean))].join(', ')
     const part = (id: string, change: Partial<RoutePart>, group?: string) => update({ parts: c.parts.map(p => p.id === id ? { ...p, ...change } : p) }, group)
     const image = async () => {
         if ((await loadFfmpeg()).state !== 'ok') { openFfmpegSetup(); return }
@@ -163,10 +166,11 @@ const MetaStep = ({ candidate: c }: Props) => {
     }
     return <>
         <label className="field">{t('Titel', 'Title')}<input value={c.name} onChange={e => update({ name: e.target.value }, 'name')} onBlur={endGroup} /></label>
+        {(c.localized?.title || c.localized?.description) && <p className="muted">{t(`Hier änderst du nur die Sprache „${language}“. Die anderen Sprachen der Route bleiben, wie sie sind.`, `Here you only change the language “${language}”. The other languages of the route stay as they are.`)}</p>}
         <label className="field">{t('Land', 'Country')}<span className="row"><input className="country" value={c.country} maxLength={2} placeholder="DE" onChange={e => update({ country: e.target.value.toUpperCase() }, 'country')} onBlur={endGroup} />
             {c.country === detected ? <small>{t('automatisch erkannt', 'detected automatically')}</small> : detected && <button onClick={() => update({ country: detected })}>{t('Erkannt', 'Detected')}: {detected}</button>}</span></label>
         <label className="field column">{t('Beschreibung', 'Description')}<textarea rows={2} value={c.description} onChange={e => update({ description: e.target.value }, 'description')} onBlur={endGroup} /></label>
-        <label className="field">Next-Video<select value={c.next ?? ''} onChange={e => update({ next: e.target.value || undefined })}><option value="">{t('– keins –', '– none –')}</option>{candidates.filter(o => o.id !== c.id).map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
+        <label className="field">Next-Video<select value={c.next ?? c.nextOutside ?? ''} onChange={e => update(e.target.value === c.nextOutside ? { next: undefined } : e.target.value ? { next: e.target.value } : { next: undefined, nextOutside: undefined })}><option value="">{t('– keins –', '– none –')}</option>{c.nextOutside && <option value={c.nextOutside}>{outsideName(c)}</option>}{candidates.filter(o => o.id !== c.id).map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
         {candidates.length > 1 && <button title={t('Nach jedem Video folgt das nächste der Fahrt', 'Every video is followed by the next one of the ride')} onClick={chainAll}>{t('Alle Videos verketten', 'Chain all videos')}</button>}
 
         <h3>{t('Vorschaubild', 'Preview image')} (384×216)</h3>
@@ -237,7 +241,7 @@ const TestStep = ({ candidate: c, plan }: Props) => {
             {[1, 2, 4, 8].map(v => <button key={v} className={speed === v ? 'active' : ''} onClick={() => useStudio.setState({ speed: v })}>{v}×</button>)}</div>
         {route ? <table className="gap"><tbody>
             <tr><td>{t('Distanz', 'Distance')}</td><td>{km(route.distance)}</td></tr><tr><td>{t('Dauer', 'Duration')}</td><td>{duration(route.duration)}</td></tr><tr><td>{t('Anstieg', 'Ascent')}</td><td>{num(route.ascent)} m</td></tr>
-            <tr><td>Cut-Marker</td><td>{route.points.filter(p => p.cut).length}</td></tr><tr><td>Next-Video</td><td>{candidates.find(o => o.id === c.next)?.name ?? '–'}</td></tr>
+            <tr><td>Cut-Marker</td><td>{route.points.filter(p => p.cut).length}</td></tr><tr><td>Next-Video</td><td>{candidates.find(o => o.id === c.next)?.name ?? (c.nextOutside ? outsideName(c) : '–')}</td></tr>
         </tbody></table> : <Info kind="warn">{t('In diesem Bereich wurde zu wenig gefilmt.', 'Not enough was filmed in this range.')}</Info>}
         {open.length > 0 && <Info kind="warn">{open.length} {open.length === 1 ? t('Aufgabe ist noch offen', 'task is still open') : t('Aufgaben sind noch offen', 'tasks are still open')} <button className="link inline" onClick={() => setStep('tasks')}>{t('ansehen', 'show')}</button></Info>}
         {texts > 0 && <Info kind="warn">{texts} {texts === 1 ? t('Infotext braucht noch etwas', 'info text still needs something') : t('Infotexte brauchen noch etwas', 'info texts still need something')} <button className="link inline" onClick={() => setStep('texts')}>{t('ansehen', 'show')}</button></Info>}

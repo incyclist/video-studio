@@ -9,7 +9,7 @@ import { ContextMenu } from './Menu'
 import { CandidatesPanel, FilesPanel, SyncPanel } from './Panels'
 import { Player } from './Player'
 import { ProfileView } from './ProfileView'
-import { addCandidate, addCut, addFiles, addTextHere, cancelCut, closeFfmpegSetup, deleteSelected, dismiss, endHere, explainCutting, isEditing, listenToMain, loadFfmpeg, loadPresets, loadUnfinished, newProject, openFfmpegSetup, openProject, redo, saveProject, seek, setFfmpeg, startHere, type Tab, undo, useStudio } from './store'
+import { addCandidate, addCut, addFiles, addTextHere, cancelCut, closeFfmpegSetup, deleteSelected, dismiss, endHere, explainCutting, isEditing, listenToMain, loadFfmpeg, loadPresets, loadUnfinished, newProject, openFfmpegSetup, openProject, openRoute, redo, saveProject, seek, setFfmpeg, startHere, type Tab, undo, useStudio } from './store'
 import { Timeline } from './Timeline'
 
 const PANELS: Record<Tab, () => React.ReactNode> = { files: FilesPanel, sync: SyncPanel, candidates: CandidatesPanel }
@@ -54,7 +54,7 @@ export const App = () => {
     useEffect(() => {
         const off = listenToMain()
         const actions: Record<MenuAction, () => unknown> = {
-            new: newProject, open: openProject, save: saveProject, undo: inText('undo', undo), redo: inText('redo', redo), ffmpeg: openFfmpegSetup,
+            new: newProject, open: openProject, import: () => openRoute(), save: saveProject, undo: inText('undo', undo), redo: inText('redo', redo), ffmpeg: openFfmpegSetup,
             de: () => { setLang('de'); showLang('de') }, en: () => { setLang('en'); showLang('en') }
         }
         const offMenu = window.studio.onMenu(action => void actions[action]())
@@ -66,7 +66,7 @@ export const App = () => {
     }, [])
 
     const disabled: MenuAction[] = [
-        ...empty || blocked ? ['new' as const] : [], ...blocked ? ['open' as const] : [], ...save ? [] : ['save' as const], ...ffmpegDialog ? ['ffmpeg' as const] : [],
+        ...empty || blocked ? ['new' as const] : [], ...blocked ? ['open' as const, 'import' as const] : [], ...save ? [] : ['save' as const], ...ffmpegDialog ? ['ffmpeg' as const] : [],
         // on macOS also used for text fields
         ...undoStack.length || window.studio.system.platform === 'darwin' ? [] : ['undo' as const], ...redoStack.length || window.studio.system.platform === 'darwin' ? [] : ['redo' as const]
     ]

@@ -5,7 +5,7 @@ import { GOOD_MATCH } from '../../core/sync'
 import { getLang, num, t } from './i18n'
 import { Icon, type IconName } from './Icon'
 import logo from './logo.svg'
-import { addFiles, ffmpegMissing, openFfmpegSetup, openProject, openTab, editVideo, redo, restoreUnfinished, saveProject, showOverview, undo, useCertainMatch, useStudio } from './store'
+import { addFiles, ffmpegMissing, openFfmpegSetup, openProject, openRoute, openTab, editVideo, redo, restoreUnfinished, saveProject, showOverview, undo, useCertainMatch, useStudio } from './store'
 
 export const chooseGpx = async () => { const f = await window.studio.chooseGpx(); if (f) await addFiles([f]) }
 export const chooseVideos = async () => addFiles(await window.studio.chooseVideos())
@@ -94,6 +94,7 @@ export const StartView = () => {
                     {others.map(b => <div className="item" key={b.name}><Icon name="film" /><span><strong>{b.folder || t('Ohne Ordner', 'No folder')}</strong><small>{new Date(b.changed).toLocaleString(getLang(), { dateStyle: 'medium', timeStyle: 'short' })} · {count(b.videos)}</small></span><button onClick={() => restoreUnfinished(b.name)}>{t('Öffnen', 'Open')}</button></div>)}
                 </div></>}
             <button onClick={openProject}><Icon name="folder-open" />{t('Projekt öffnen …', 'Open project …')}</button>
+            <button onClick={() => openRoute()} title={t('Eine Videoroute von Incyclist, um sie zu verbessern', 'A video route of Incyclist, to improve it')}><Icon name="route" />{t('Incyclist-Route öffnen (XML) …', 'Open Incyclist route (XML) …')}</button>
             {noFfmpeg && <div className="info warn"><Icon name="triangle-alert" /><div><strong>{t('ffmpeg fehlt noch', 'ffmpeg is still missing')}</strong>
                 <p className="muted">{t('Das kostenlose Programm wird für Vorschau und Export gebraucht. Einmal einrichten genügt.', 'This free program is needed for preview and export. You set it up only once.')}</p>
                 <button onClick={openFfmpegSetup}>{t('Einrichten …', 'Set up …')}</button></div></div>}

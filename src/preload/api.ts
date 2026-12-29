@@ -3,6 +3,7 @@ import type { MotionSignal, Recording } from '../core/types'
 import type { Backup, Origin } from '../main/autosave'
 import type { MenuAction, MenuState } from '../main/menu'
 import type { FfmpegState } from '../main/ffmpegSetup'
+import type { RouteFiles } from '../main/routeFiles'
 import type { ExportedRoute, ExportJob, ExportProgress } from '../main/exporter'
 
 export interface ScanReply { recordings: Recording[], errors: { file: string, message: string }[] }
@@ -41,6 +42,8 @@ export interface StudioApi {
     /** returns the path, or undefined if the user cancelled */
     saveProject(json: string, file?: string): Promise<string | undefined>
     openProject(): Promise<{ file: string, json: string } | undefined>
+    /** the XML file of a video route, by default the user chooses it. undefined: cancelled */
+    openRoute(file?: string): Promise<RouteFiles | undefined>
     /** `origin`: another project than the one that was autosaved last */
     autosave(json: string, origin?: Origin): Promise<void>
     loadAutosave(): Promise<string | undefined>

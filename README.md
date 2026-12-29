@@ -42,6 +42,11 @@ The dialog can also search again or use an installed program that you choose, an
      Later you can change title, texts, cut markers, preview image or profile and press *Update the exported route*: the exported video stays as it is.
      It is encoded again only if start, end, cuts, reference point or video format have changed.
 
+**Improve an existing route:** *Open Incyclist route (XML)* on the start screen or in the *File* menu, or drop the XML file onto the window. Texts, details, preview image,
+elevation profile and the match of picture and place can be changed without encoding the video again. New cuts, another start or end, or another video format need a new export
+into another folder. The id of the route stays the same, so Incyclist knows that it is the same route. Before the original files are replaced the app asks. Only routes in the
+`<gpx-import>` format with a GPX file can be opened, not the older `<kwt>` format.
+
 Every change is saved automatically. If you begin something else, the last five unfinished projects are offered on the start screen.
 
 Import the exported folder in Incyclist.

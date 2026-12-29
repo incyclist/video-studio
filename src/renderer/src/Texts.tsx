@@ -1,13 +1,19 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { pointAtRideTime } from '../../core/route'
-import { behindPrevious, checkText, inLanguage, isEmpty, LANGUAGES, needsUser, type PlacedText, placeTexts, wrap } from '../../core/texts'
+import { behindPrevious, checkText, inLanguage, isEmpty, needsUser, type PlacedText, placeTexts, wrap } from '../../core/texts'
 import type { Candidate, InfoText, Interval, Translations } from '../../core/types'
 import { getLang, km, t } from './i18n'
 import { Icon } from './Icon'
-import { addLanguage, addTextHere, deleteText, endGroup, inVideo, keepLicence, LICENCE, moveText, openText, removeLanguage, setLicence, sinceZero, useStudio, writeText } from './store'
+import { addLanguage, addTextHere, deleteText, endGroup, inVideo, keepLicence, LICENCE, moveText, openText, removeLanguage, setLicence, sinceZero, textLanguages, useStudio, writeText } from './store'
 import { type Plan, usePlan } from './widgets'
 
 const nameOf = (lang: string) => new Intl.DisplayNames([getLang()], { type: 'language' }).of(lang) ?? lang
+/** all with a code of two letters, without outdated ones */
+const allLanguages = () => {
+    const names = new Intl.DisplayNames([getLang()], { type: 'language', fallback: 'none' }), letters = [...'abcdefghijklmnopqrstuvwxyz']
+    return letters.flatMap(a => letters.map(b => a + b)).filter(c => Intl.getCanonicalLocales(c)[0] === c)
+        .flatMap(code => { const name = names.of(code); return name ? [{ code, name }] : [] }).sort((a, b) => a.name.localeCompare(b.name, getLang()))
+}
 const written = (text: Translations) => Object.keys(text).filter(l => text[l].trim())
 /** what the user recognises it by */
 export const firstLine = (text: Translations | undefined) => { const all = text ?? {}; return (inLanguage(all, getLang()) ?? Object.values(all).find(v => v.trim()) ?? '').trim().split('\n')[0] }
@@ -37,6 +43,26 @@ export const TextPreview = ({ candidate, playing }: { candidate: Candidate, play
     return <div className={`info-text ${lines.length === 1 ? 'single' : ''}`}>{lines.map((l, i) => <p key={i}>{l || ' '}</p>)}</div>
 }
 
+/** The name of a language, or the code of any other one: Electron only knows the names of about 130 */
+const AddLanguage = ({ used }: { used: string[] }) => {
+    const [text, setText] = useState(''), [unknown, setUnknown] = useState(false), lang = getLang()
+    const all = useMemo(allLanguages, [lang])
+    const add = (value: string) => {
+        const v = value.trim().toLowerCase()
+        if (!v) return
+        const code = all.find(l => l.name.toLowerCase() === v)?.code ?? (/^[a-z]{2,3}$/.test(v) ? v : undefined)
+        if (!code) { setUnknown(true); return }
+        setText('')
+        if (used.includes(code)) useStudio.setState({ textLang: code })
+        else addLanguage(code)
+    }
+    return <div className="language"><input list="languages" value={text} aria-label={t('Sprache hinzufügen', 'Add a language')} placeholder={t('+ Sprache', '+ Language')}
+        onChange={e => { setText(e.target.value); setUnknown(false); if ((e.nativeEvent as InputEvent).inputType === 'insertReplacementText') add(e.target.value) }}
+        onKeyDown={e => { if (e.key === 'Enter') add(text) }} onBlur={() => add(text)} />
+        <datalist id="languages">{all.filter(l => !used.includes(l.code)).map(l => <option key={l.code} value={l.name} />)}</datalist>
+        {unknown && <small className="warn">{t('Unbekannt. Auch der Code geht, z. B. „gsw“.', 'Unknown. The code works too, e.g. “gsw”.')}</small>}</div>
+}
+
 const Checks = ({ id, placed, plan, text }: { id: string, placed: PlacedText[], plan: Plan, text: Translations }) => {
     const { textId } = useStudio(), key = id === LICENCE ? undefined : id, c = checkText(placed, key), open = textId === id
     const behind = c.tooClose && key && plan.route ? behindPrevious(plan.route, placed, key) : undefined
@@ -52,20 +78,17 @@ const Checks = ({ id, placed, plan, text }: { id: string, placed: PlacedText[], 
 const firstFull = (text: Translations) => inLanguage(text, getLang()) ?? Object.values(text).find(v => v.trim()) ?? ''
 
 const Fields = ({ id, text, focus, example }: { id: string, text: Translations, focus: boolean, example: string }) => {
-    const { project: { infoTexts, licence, textLanguages }, textLang } = useStudio()
+    const { project: { infoTexts, licence }, textLang } = useStudio(), chosen = textLanguages()
     const all = [...infoTexts.map(x => x.text), licence?.text ?? {}]
     // also those of a project or a licence that somebody else has written
-    const langs = [...new Set([getLang(), 'en', ...textLanguages, ...all.flatMap(written)])]
-    const unused = (lang: string) => lang !== getLang() && lang !== 'en' && !all.some(x => x[lang]?.trim())
+    const langs = [...new Set([...chosen.filter(l => l === getLang()), 'en', ...chosen, ...all.flatMap(written)])]
+    const unused = (lang: string) => lang !== 'en' && !all.some(x => x[lang]?.trim())
     return <>
         {langs.map((lang, i) => <label className="field column text" key={lang}><span className="row">{nameOf(lang)}
             {unused(lang) && <button className="close static right" title={t('Sprache entfernen', 'Remove the language')} onClick={() => removeLanguage(lang)}><Icon name="x" size={12} /></button>}</span>
             <textarea rows={2} lang={lang} value={text[lang] ?? ''} placeholder={i ? '' : example} autoFocus={lang === textLang || (focus && !i)}
                 onFocus={() => useStudio.setState({ textLang: lang })} onChange={e => writeText(id, lang, e.target.value)} onBlur={() => { endGroup(); if (id === LICENCE) keepLicence() }} /></label>)}
-        <select className="language" value="" aria-label={t('Sprache hinzufügen', 'Add a language')} onChange={e => addLanguage(e.target.value)}>
-            <option value="" hidden>+ {t('Sprache', 'Language')}</option>
-            {LANGUAGES.filter(l => !langs.includes(l)).map(l => [l, nameOf(l)]).sort((a, b) => a[1].localeCompare(b[1])).map(([l, name]) => <option key={l} value={l}>{name}</option>)}
-        </select>
+        <AddLanguage used={langs} />
     </>
 }
 

@@ -33,7 +33,7 @@ The dialog can also search again or use an installed program that you choose, an
      enough, the task stays open and says so.
    - **Track** – mark the start and end of a climb where you see it in the video, and the profile is moved to fit. Select a range in the timeline to smooth it,
      limit the gradient or even out the speed.
-   - **Texts** – what riders read at a place for 5 seconds, for example which castle is on the left: press `T` or right-click the place. In as many languages as you like;
+   - **Texts** – what riders read at a place for 5 seconds, for example which castle is on the left: press `T` or right-click the place. In any language, as many as you like;
      riders with another language see the English text. Drag the mark in the timeline to move it. The *licence text* appears at the beginning of all videos and is kept for new projects.
    - **Details** – title, country (detected), description, segments, preview image (384×216, from the film or an imported JPG, PNG or WebP) and *Next-Video*.
    - **Export** – plays the result without the cuts, with elevation profile, gradient and speed, and exports it, or all videos together. There are presets for the video format

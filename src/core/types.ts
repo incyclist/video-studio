@@ -170,7 +170,7 @@ export interface Decision extends Interval {
     created: string[]
 }
 
-/** by language, two letters */
+/** by language, codes of two or three letters. Any language, not only those of this app */
 export type Translations = Record<string, string>
 /** Shown in Incyclist for some seconds at a place of the ride */
 export interface InfoText { id: string, t: number, text: Translations }
@@ -192,8 +192,8 @@ export interface Project {
     candidates: Candidate[]
     infoTexts: InfoText[]
     licence?: Licence
-    /** languages that the user has added for the texts */
-    textLanguages: string[]
+    /** languages of the texts besides English. Undefined: not chosen yet */
+    textLanguages?: string[]
     exportSettings: ExportSettings
 }
 
@@ -209,7 +209,6 @@ export const defaultProject = (): Project => ({
     decisions: [],
     candidates: [],
     infoTexts: [],
-    textLanguages: [],
     exportSettings: STANDARD
 })
 

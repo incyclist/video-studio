@@ -15,7 +15,7 @@ import type { Backup, Origin } from '../../main/autosave'
 import type { ExportedRoute, ExportJob, ExportProgress } from '../../main/exporter'
 import type { FfmpegState } from '../../main/ffmpegSetup'
 import { mediaUrl, type StudioApi } from '../../preload/api'
-import { duration, fileSize, num, sizeRange, t } from './i18n'
+import { duration, fileSize, getLang, num, sizeRange, t } from './i18n'
 
 declare global { interface Window { studio: StudioApi } }
 
@@ -657,8 +657,10 @@ export const deleteText = (id: string) => {
     edit({ infoTexts: before.filter(x => x.id !== id) })
     notify(t('Infotext gelöscht.', 'Info text deleted.'), true, { label: t('Rückgängig', 'Undo'), run: () => { const { infoTexts } = get().project; if (!infoTexts.some(x => x.id === id)) edit({ infoTexts: [...infoTexts, text] }) } })
 }
-export const addLanguage = (lang: string) => { edit({ textLanguages: [...get().project.textLanguages, lang] }); set({ textLang: lang }) }
-export const removeLanguage = (lang: string) => edit({ textLanguages: get().project.textLanguages.filter(l => l !== lang) })
+/** besides English. The language of the app is only the first suggestion */
+export const textLanguages = () => get().project.textLanguages ?? [getLang()].filter(l => l !== 'en')
+export const addLanguage = (lang: string) => { edit({ textLanguages: [...textLanguages(), lang] }); set({ textLang: lang }) }
+export const removeLanguage = (lang: string) => edit({ textLanguages: textLanguages().filter(l => l !== lang) })
 export const setLicence = (enabled: boolean) => {
     const { licence } = get().project
     edit({ licence: { enabled, text: licence?.text ?? {} } })

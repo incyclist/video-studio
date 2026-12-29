@@ -7,8 +7,6 @@ export const TEXT_SECONDS = 5
 const LINE = 55
 /** more is hard to read while riding */
 const MAX_LENGTH = 120, MAX_LINES = 4
-/** languages that can be added, two letters as in Incyclist */
-export const LANGUAGES = ['de', 'en', 'cs', 'da', 'es', 'fi', 'fr', 'hu', 'it', 'nl', 'no', 'pl', 'pt', 'sv']
 
 export const isEmpty = (text: Translations | undefined): boolean => !Object.values(text ?? {}).some(v => v.trim())
 /** as Incyclist does it: the language of the rider, then English, otherwise nothing is shown */

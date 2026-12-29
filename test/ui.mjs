@@ -245,10 +245,18 @@ await withApp(async ({ app, page, temp, out, shot, check, canvas, answer, decide
     await button('Dahinter schieben').click()
     const texts = (await project()).infoTexts
     check(await page.getByText('Zu nah am vorigen Text').count() === 0 && texts[1].t - castle >= 5 && texts[1].text.en === 'Elisabethkirche', `moved behind it (${(texts[1].t - castle).toFixed(1)} s)`)
-    await page.getByLabel('Sprache hinzufügen').selectOption('fr')
-    check(await field('fr').count() === 1, 'French added')
+    const language = page.getByLabel('Sprache hinzufügen')
+    check(await page.locator('#languages option').count() > 120, 'all languages with a name are offered')
+    await language.fill('Quatsch'); await language.press('Enter')
+    check(await page.getByText('Auch der Code geht').count() === 1, 'an unknown language is reported')
+    await language.fill('isländisch'); await language.press('Enter')
+    await language.fill('gsw'); await language.press('Enter')
+    check(await field('is').count() === 1 && await page.locator('.card.text.selected').locator('textarea[lang=gsw]').count() === 1, 'languages added by name and by code')
+    await field('is').fill('Kirkja')
+    await shot('9h-languages')
     await page.getByTitle('Sprache entfernen').click()
-    check(await field('fr').count() === 0, 'and removed again')
+    check(await field('gsw').count() === 0 && await field('is').count() === 1, 'an empty one can be removed')
+    check((await project()).infoTexts.find(x => x.text.is)?.text.is === 'Kirkja', 'saved')
     // the mark in the timeline
     const strip = await canvas(), mark = strip.x + (texts[0].t - target.candidates[0].t0) / (target.candidates[0].t1 - target.candidates[0].t0) * strip.width + 8
     await page.mouse.move(mark, strip.y + 31); await page.mouse.down(); await page.mouse.move(mark - 60, strip.y + 31, { steps: 5 }); await page.mouse.up()

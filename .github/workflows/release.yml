@@ -1,0 +1,128 @@
+# A version tag builds the installers and puts them into a draft release. The maintainer reviews and publishes it.
+#   v1.2.3-beta.1  pre-release, with an unsigned Windows installer
+#   v1.2.3         stable release: the Mac app must be signed, the Windows installer is added by win-build.yml
+# See docs/release.md
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - name: Check the tag
+        id: version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::Tag $GITHUB_REF_NAME, but package.json has version $version"; exit 1; }
+          git merge-base --is-ancestor HEAD origin/main || { echo "::error::The tag is not on main"; exit 1; }
+          case "$version" in *-*) pre=true;; *) pre=false;; esac
+          echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    name: Build (${{ matrix.name }})
+    strategy:
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest, args: --linux --x64 }
+          - { name: Windows, os: windows-latest, args: --win --x64 }
+          - { name: Mac, os: macos-latest, args: --mac --arm64 --x64 }
+    runs-on: ${{ matrix.os }}
+    # only the Mac build gets the signing secrets
+    environment: ${{ matrix.name == 'Mac' && 'mac-signing' || '' }}
+    timeout-minutes: 60
+    env:
+      SKIP: ${{ matrix.name == 'Windows' && needs.check.outputs.prerelease == 'false' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run testdata
+      - run: npm test
+      - run: npm run build
+      - name: Build the installer
+        if: ${{ matrix.name != 'Mac' && env.SKIP != 'true' }}
+        run: npx electron-builder --publish never ${{ matrix.args }}
+      - name: Build the Mac app
+        if: ${{ matrix.name == 'Mac' }}
+        env:
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+          CSC_LINK: ${{ secrets.CERT_MAC }}
+          CSC_KEY_PASSWORD: ${{ secrets.CERTIFICATE_PASSWORD_MAC }}
+          APPLE_DEVELOPER: ${{ secrets.APPLE_DEVELOPER }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+        run: |
+          if [ -n "$CSC_LINK" ]; then
+            npx electron-builder --publish never ${{ matrix.args }} \
+              -c.mac.identity="$APPLE_DEVELOPER ($APPLE_TEAM_ID)" -c.mac.hardenedRuntime=true -c.mac.notarize=true
+            for app in dist/mac*/*.app; do
+              codesign --verify --deep --strict "$app"
+              xcrun stapler validate "$app"
+              spctl --assess --type execute --verbose "$app"
+            done
+          elif [ "$PRERELEASE" = true ]; then
+            echo "::warning::No signing secrets: this pre-release contains an unsigned Mac app"
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+            CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --publish never ${{ matrix.args }}
+          else
+            echo "::error::A stable release needs the signing secrets of the environment mac-signing"; exit 1
+          fi
+      # ffmpeg is a separate program with its own license, which the user downloads
+      - name: Check that the app does not contain ffmpeg
+        if: ${{ env.SKIP != 'true' }}
+        shell: bash
+        run: |
+          found=$(find dist -type f \( -iname 'ffmpeg' -o -iname 'ffmpeg.exe' -o -ipath '*ffmpeg-static*' \))
+          if [ -n "$found" ]; then echo "$found"; exit 1; fi
+      - uses: actions/upload-artifact@v7
+        if: ${{ env.SKIP != 'true' }}
+        with:
+          name: installer-${{ matrix.name }}
+          path: |
+            dist/*.dmg
+            dist/*.exe
+            dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with: { pattern: installer-*, merge-multiple: true, path: files }
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+        run: |
+          cat > notes.md <<'EOF'
+          ## Which file do I need?
+
+          | Computer | File |
+          |---|---|
+          | Windows | `...-win-x64-setup.exe` |
+          | Mac with Apple Silicon (M1 or later) | `...-mac-arm64.dmg` |
+          | Mac with Intel processor | `...-mac-x64.dmg` |
+          | Linux | `...-linux-x86_64.AppImage` |
+
+          Video Studio needs ffmpeg, a separate free program. The app helps you to set it up.
+          EOF
+          flags=(--draft --verify-tag --title "Incyclist Video Studio ${GITHUB_REF_NAME#v}" --notes-file notes.md --generate-notes)
+          [ "$PRERELEASE" = true ] && flags+=(--prerelease)
+          # the draft may exist already, with the Windows installer
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" "${flags[@]}"
+          gh release upload "$GITHUB_REF_NAME" files/* --clobber

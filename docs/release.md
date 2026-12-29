@@ -1,0 +1,31 @@
+# Release
+
+Versions follow semantic versioning. A version with a suffix, such as `0.4.0-beta.1`, is a pre-release for testers.
+
+## Steps
+
+1. In a pull request, set the version: `npm version <version> --no-git-tag-version`. Merge it.
+2. Tag the merge commit on `main` and push the tag: `git tag v<version> && git push origin v<version>`.
+   The **Release** workflow checks the tag, builds and tests on all platforms, and creates a **draft** release.
+3. Stable release only: the maintainer runs the release script on the signing host. It starts **Windows x64 Build**,
+   signs the app, the uninstaller and the installer, and attaches the installer to the draft.
+4. Install the files of the draft on each platform, set up ffmpeg, and export a short video.
+5. Edit the release notes for users, then publish the draft. GitHub shows the SHA-256 checksum of every file.
+
+| | Pre-release | Stable |
+|---|---|---|
+| Mac | signed if the secrets are available | must be signed and notarized |
+| Windows | unsigned | signed, added by the release script |
+| Linux | AppImage | AppImage |
+
+No installer may contain ffmpeg. The workflow stops if it finds one.
+
+## Repository settings
+
+Signing secrets are only stored in environments, so that pull requests can never read them.
+
+- Environment `mac-signing`, limited to tags `v*`: `CERT_MAC` (Developer ID Application certificate, p12 as base64),
+  `CERTIFICATE_PASSWORD_MAC`, `APPLE_DEVELOPER`, `APPLE_TEAM_ID`, `APPLE_ID`, `APPLE_PASSWORD` (app-specific password)
+- Environment `windows-signing`, limited to the branch `main`: `SIGNER_HOST` (set by the release script), `SIGNER_PORT`,
+  `SIGNER_USER`, `SIGNER_SSH_KEY`, `SIGNER_KNOWN_HOSTS`
+- Only the maintainer may create tags `v*` (tag ruleset)

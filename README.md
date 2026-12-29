@@ -67,4 +67,4 @@ npm run dist       # installer for this computer; .github/workflows/build.yml bu
 `src/core` has the calculations without any dependency on Electron or the DOM, `src/main` files, ffmpeg and export, `src/renderer` the React user interface.
 Optional: put the samples of [gpmf-parser](https://github.com/gopro/gpmf-parser/tree/main/samples) into `testdata/gopro` to test with real GoPro files.
 
-License: GPL-3.0-or-later. The installers contain [ffmpeg](https://ffmpeg.org) (GPL).
+License: MIT. The installers contain [ffmpeg](https://ffmpeg.org), which is a separate program under the GPL.

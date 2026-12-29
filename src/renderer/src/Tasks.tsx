@@ -45,7 +45,7 @@ const Task = ({ issue: i, onDecide }: { issue: Issue, onDecide: (s?: Solution) =
         <div className="row wrap">
             {open && <button className="primary" onClick={() => onDecide()}>{i.recommended === 'keep' ? t('So lassen', 'Leave as it is') : t('Übernehmen', 'Accept')}</button>}
             {open && i.recommended !== 'keep' && <button onClick={() => onDecide('keep')}>{t('Ablehnen', 'Dismiss')}</button>}
-            {others.length > 0 && <select aria-label={t('Andere Lösung', 'Other solution')} value="" onChange={e => onDecide(e.target.value as Solution)}><option value="">{t('Andere Lösung …', 'Other solution …')}</option>{others.map(s => <option key={s} value={s}>{solutionText(s)}</option>)}</select>}
+            {others.length > 0 && <select aria-label={t('Andere Lösung', 'Other solution')} value="" onChange={e => onDecide(e.target.value as Solution)}><option value="">{t('Andere Lösung', 'Other solution')}</option>{others.map(s => <option key={s} value={s}>{solutionText(s)}</option>)}</select>}
             {!open && <button onClick={() => reopenIssue(i)}>{t('Wieder öffnen', 'Open again')}</button>}
         </div>
     </div>

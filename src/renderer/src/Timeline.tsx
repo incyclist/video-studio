@@ -60,7 +60,12 @@ export const Timeline = () => {
         return { a: a - missing, b: b + missing }
     }
     /** next to a stop, not on it: both must stay visible and clickable */
-    const issueX = (i: Issue) => cuts.map(chip).sort((a, b) => a.a - b.a).reduce((px, c) => px > c.a - ISSUE_R && px < c.b + ISSUE_R ? c.b + ISSUE_R + 1 : px, x((i.t0 + i.t1) / 2))
+    const issueX = (i: Issue) => {
+        const middle = x((i.t0 + i.t1) / 2)
+        const px = cuts.map(chip).sort((a, b) => a.a - b.a).reduce((px, c) => px > c.a - ISSUE_R && px < c.b + ISSUE_R ? c.b + ISSUE_R + 1 : px, middle)
+        // the stop may fill the view
+        return middle >= 0 && middle <= size.w ? Math.min(px, size.w - ISSUE_R) : px
+    }
     const speedY = TOP, speedH = size.h < 200 ? 40 : 58, eleY = speedY + speedH + 6, eleH = size.h - eleY - 2
     const limits = useMemo(() => {
         if (!track) return undefined
@@ -117,6 +122,7 @@ export const Timeline = () => {
             if (b < 0 || a > size.w) return undefined
             g.beginPath(); g.roundRect(a, y, Math.max(1, b - a), h, 4)
             g.fillStyle = color; g.fill()
+            g.strokeStyle = C.panel; g.lineWidth = 1; g.stroke()
             return { a, w: b - a }
         }
         const hatch = (i: Interval, y: number, h: number) => {
@@ -142,7 +148,8 @@ export const Timeline = () => {
             g.fillStyle = C.line; g.fillRect(px, 4, 1, size.h)
             g.fillStyle = C.muted; g.fillText(sinceZero(zero + s), px + 4, RULER / 2)
         }
-        for (const c of active ? [active] : project.candidates) {
+        // those that are not used first: they must not cover the others
+        for (const c of active ? [active] : [...project.candidates].sort((a, b) => Number(a.enabled) - Number(b.enabled))) {
             const used = c.enabled || c.id === active?.id, b = bar(c, RULER, CANDIDATES, used ? C.video : C.selected)
             if (!b) continue
             label(c.name, b.a, b.w, RULER + CANDIDATES / 2, used ? C.position : C.muted)
@@ -185,7 +192,7 @@ export const Timeline = () => {
                 const i = Math.round(timeAt(px) - track.t0)
                 if (i < 0 || i >= track.dist.length) continue
                 const top = y(track.ele[i])
-                g.fillStyle = gradientColor(gradientAt(track, track.dist[i], 40)); g.fillRect(px, top + 1, 1, eleY + eleH - top - 1)
+                g.fillStyle = gradientColor(track.speed[i] < 0.3 ? 0 : gradientAt(track, track.dist[i], 40)); g.fillRect(px, top + 1, 1, eleY + eleH - top - 1)
             }
             for (const c of project.corrections) {
                 if (c.kind !== 'climb-start' && c.kind !== 'climb-end') continue
@@ -236,7 +243,7 @@ export const Timeline = () => {
         if (tool === 'match') return undefined
         if (py >= RULER && py < RULER + CANDIDATES) {
             if (active) return editing === 'range' && edgeOf(px, active) ? { id: active.id, type: 'candidate', edge: edgeOf(px, active) } : undefined
-            const list = project.candidates
+            const list = [...project.candidates].sort((a, b) => Number(b.enabled) - Number(a.enabled))
             const c = list.find(c => edgeOf(px, c)) ?? list.find(c => px > x(c.t0) && px < x(c.t1))
             return c && { id: c.id, type: 'candidate', edge: edgeOf(px, c) }
         }
@@ -324,7 +331,7 @@ export const Timeline = () => {
             {selection
                 ? <>
                     <strong>{duration(selection.t1 - selection.t0)}{sel && ` · ${km(sel.b.dist - sel.a.dist)}`}</strong>
-                    <button className="primary" onClick={() => addCut(selection)}>{t('Herausschneiden', 'Cut out')} <kbd>X</kbd></button>
+                    <button onClick={() => addCut(selection)}>{t('Herausschneiden', 'Cut out')} <kbd>X</kbd></button>
                     {!active && <button onClick={() => { addCandidate(selection); useStudio.setState({ selection: undefined }) }}>{t('Als neues Video', 'As new video')} <kbd>S</kbd></button>}
                     {active && <button onClick={() => setStep('track')}>{t('Höhe/Geschwindigkeit korrigieren', 'Correct elevation/speed')}</button>}
                     <button className="right" onClick={() => setView(selection)}>{t('Auswahl zeigen', 'Show selection')}</button>

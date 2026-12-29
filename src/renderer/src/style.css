@@ -156,7 +156,7 @@ input.time { width: 74px !important; text-align: center; font-variant-numeric: t
 .steps { margin: 0 0 10px; padding-left: 20px; }
 .steps li { margin: 7px 0; }
 .steps li::marker { font-weight: 700; color: var(--focus); }
-.steps .done { opacity: .55; }
+.steps .done:not(:has(button)) { opacity: .55; }
 .steps .current { background: #8cc8ff22; outline: 1px solid var(--focus); outline-offset: 4px; border-radius: 3px; }
 button.next { display: block; width: 100%; margin-top: 18px; padding: 7px; }
 .gap { margin-top: 10px; }
@@ -190,7 +190,8 @@ td { padding: 3px 0; border-top: 1px solid var(--line); text-align: right; }
 td:first-child { text-align: left; }
 
 .timeline { grid-area: time; display: flex; flex-direction: column; }
-.bar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; min-height: 40px; overflow: hidden; white-space: nowrap; }
+.bar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; height: 40px; overflow: hidden; white-space: nowrap; }
+.profile .bar { height: auto; min-height: 40px; flex-wrap: wrap; row-gap: 4px; }
 .bar .muted { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .bar i { width: 1px; height: 18px; background: var(--line); }
 .bar input { width: 56px; }

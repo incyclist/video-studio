@@ -66,10 +66,11 @@ export const MapView = () => {
         const add = (range: Interval, style: L.PolylineOptions) => L.polyline(line(track, range), { interactive: false, ...style }).addTo(group)
         const open = tab === 'candidates' ? activeId : undefined, scope = open ? project.candidates.find(c => c.id === open) : undefined
         const visible = (i: Interval) => !scope || (i.t0 < scope.t1 && i.t1 > scope.t0)
-        if (showRaw) L.polyline(points.filter(p => visible({ t0: p.t, t1: p.t })).map(p => [p.lat, p.lng] as L.LatLngTuple), { color: C.recording, weight: 2, dashArray: '3 4', interactive: false }).addTo(group)
-        add({ t0: track.t0, t1: track.t1 }, scope ? { color: C.ride, weight: 2, opacity: 0.8, dashArray: '2 5' } : { color: C.ride, weight: 2, opacity: 0.8 })
+        add({ t0: track.t0, t1: track.t1 }, { color: C.ride, weight: 2, opacity: 0.8 })
         for (const k of intersect(keptIntervals({ t0: track.t0, t1: track.t1 }, placements, []), scope ?? { t0: track.t0, t1: track.t1 })) add(k, { color: C.ride, weight: 4 })
         for (const c of project.candidates.filter(c => scope ? c === scope : c.enabled)) for (const k of keptIntervals(c, placements, project.cuts)) add(k, { color: C.video, weight: 5 })
+        // on top of the tracks: it shows where they differ
+        if (showRaw) L.polyline(points.filter(p => visible({ t0: p.t, t1: p.t })).map(p => [p.lat, p.lng] as L.LatLngTuple), { color: C.app, weight: 1.5, dashArray: '3 4', interactive: false }).addTo(group)
         if (selection) add(selection, { color: C.focus, weight: 7, opacity: 0.8 })
         for (const c of project.cuts.filter(visible)) {
             const s = currentSample(track, (c.t0 + c.t1) / 2)!

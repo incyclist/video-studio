@@ -6,8 +6,9 @@ Versions follow semantic versioning. A version with a suffix, such as `0.4.0-bet
 
 1. In a pull request, set the version: `npm version <version> --no-git-tag-version`. Merge it.
    To try the build on all systems first, start the **Release** workflow by hand on `main` or on the branch. It creates no release.
+   Mac is only built there, with the option `mac`.
 2. Tag the merge commit on `main` and push the tag: `git tag v<version> && git push origin v<version>`.
-   The **Release** workflow checks the tag, builds and tests on all platforms, and creates a **draft** release.
+   The **Release** workflow checks the tag, builds and tests on Windows and Linux, and creates a **draft** release.
 3. Stable release only: the maintainer runs the release script on the signing host. It starts **Windows x64 Build**,
    signs the app, the uninstaller and the installer, and attaches the installer to the draft.
 4. Install the files of the draft on each platform, set up ffmpeg, and export a short video.
@@ -15,7 +16,7 @@ Versions follow semantic versioning. A version with a suffix, such as `0.4.0-bet
 
 | | Pre-release | Stable |
 |---|---|---|
-| Mac | signed if the secrets are available | must be signed and notarized |
+| Mac | not released for now | not released for now. Later: must be signed and notarized |
 | Windows | unsigned | signed, added by the release script |
 | Linux | AppImage | AppImage |
 

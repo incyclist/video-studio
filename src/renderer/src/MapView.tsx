@@ -8,8 +8,10 @@ import type { Cut, Interval } from '../../core/types'
 import { COLORS as C } from './gradient'
 import { duration, t } from './i18n'
 import { ICONS } from './Icon'
-import { openCutMenu, openPlaceMenu } from './Menu'
-import { activeCandidate, addCorrection, currentSample, matchTime, seek, toggleCut, useStudio } from './store'
+import { openCutMenu, openPlaceMenu, openTextMenu } from './Menu'
+import { isEmpty } from '../../core/texts'
+import { firstLine } from './Texts'
+import { activeCandidate, addCorrection, currentSample, matchTime, openText, seek, toggleCut, useStudio } from './store'
 
 /** what a stop is, where it cannot be changed */
 export const cutNote = (c: Cut) => {
@@ -25,7 +27,7 @@ const line = (track: RideTrack, { t0, t1 }: Interval): L.LatLngTuple[] => {
 }
 
 export const MapView = () => {
-    const { track, points, placements, project, time, tool, tab, activeId, chosenId, selection, started } = useStudio()
+    const { track, points, placements, project, time, tool, tab, activeId, chosenId, selection, started, step, textId } = useStudio()
     const box = useRef<HTMLDivElement>(null)
     const map = useRef<L.Map>(undefined)
     const layers = useRef<L.LayerGroup>(undefined)
@@ -96,7 +98,12 @@ export const MapView = () => {
             const s = currentSample(track, r.t)!
             L.marker([s.lat, s.lng], { interactive: false, icon: L.divIcon({ className: 'reference', html: `<svg viewBox="0 0 24 24"><path d="${ICONS['map-pin']}" /></svg>`, iconSize: [26, 26], iconAnchor: [13, 24] }) }).addTo(group)
         }
-    }, [track, points, placements, project.candidates, project.cuts, project.sync.references, selection, showRaw, tab, activeId, chosenId])
+        if (scope && step === 'texts') for (const x of project.infoTexts.filter(x => visible({ t0: x.t, t1: x.t }) && !isEmpty(x.text))) {
+            const s = currentSample(track, x.t)!
+            L.marker([s.lat, s.lng], { title: firstLine(x.text), icon: L.divIcon({ className: `text-mark ${x.id === textId ? 'selected' : ''}`, iconSize: [22, 18], html: '<svg viewBox="0 0 22 18"><path d="M5 5.5h12M5 9h12M5 12.5h8" /></svg>' }) })
+                .on('click', () => openText(x.id)).on('contextmenu', e => openTextMenu(e.originalEvent, x.id, firstLine(x.text))).addTo(group)
+        }
+    }, [track, points, placements, project.infoTexts, step, textId, project.candidates, project.cuts, project.sync.references, selection, showRaw, tab, activeId, chosenId])
 
     // the video that has no end yet, up to the current picture
     const running = started !== undefined && tab === 'candidates' && !activeId && time > started ? Math.floor(time) : undefined

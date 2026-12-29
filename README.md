@@ -33,6 +33,8 @@ The dialog can also search again or use an installed program that you choose, an
      enough, the task stays open and says so.
    - **Track** – mark the start and end of a climb where you see it in the video, and the profile is moved to fit. Select a range in the timeline to smooth it,
      limit the gradient or even out the speed.
+   - **Texts** – what riders read at a place for 5 seconds, for example which castle is on the left: press `T` or right-click the place. In any language, as many as you like;
+     riders with another language see the English text. Drag the mark in the timeline to move it. The *licence text* appears at the beginning of all videos and is kept for new projects.
    - **Details** – title, country (detected), description, segments, preview image (384×216, from the film or an imported JPG, PNG or WebP) and *Next-Video*.
    - **Export** – plays the result without the cuts, with elevation profile, gradient and speed, and exports it, or all videos together. There are presets for the video format
      (H.264 or H.265, resolution, frame rate, quality or bitrate, software or graphics card). Your own can be saved and used for new projects.
@@ -42,7 +44,7 @@ Every change is saved automatically. If you begin something else, the last five 
 
 Import the exported folder in Incyclist.
 
-Keys: `Space` play, `←`/`→` 1 s (`Shift` 10 s, `Alt` 1 frame), `I`/`O` start/end of a video (*Choose videos*) or of the selection (*Edit*), `X` cut out, `S` new video from the selection, `Ctrl/Cmd+Z` undo.
+Keys: `Space` play, `←`/`→` 1 s (`Shift` 10 s, `Alt` 1 frame), `I`/`O` start/end of a video (*Choose videos*) or of the selection (*Edit*), `X` cut out, `S` new video from the selection, `T` add an info text (*Edit*), `Ctrl/Cmd+Z` undo.
 
 The installers are not signed. macOS: after the first attempt to open the app, allow it in *System Settings → Privacy & Security*.
 Windows: *More info → Run anyway*. Linux: make the AppImage executable.

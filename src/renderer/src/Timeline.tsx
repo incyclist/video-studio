@@ -6,10 +6,12 @@ import { COLORS as C, gradientColor } from './gradient'
 import { drawIcon, Icon } from './Icon'
 import { clock, duration, km, num, t } from './i18n'
 import {
-    addCandidate, addCut, cancelCut, chooseCandidate, currentSample, cutHere, endGroup, fullRange, matchTime, openCandidate, seek, setEdge, setStep, setView, showIssue, sinceZero, timeZero, toggleCut, updateCut, useStudio, viewRange
+    addCandidate, addCut, cancelCut, chooseCandidate, currentSample, cutHere, endGroup, fullRange, LICENCE, matchTime, moveText, openCandidate, openText, seek, setEdge, setStep, setView, showIssue, sinceZero, timeZero, toggleCut, updateCut, useStudio, viewRange
 } from './store'
 import { cutNote } from './MapView'
-import { openCandidateMenu, openCutMenu, openMenu, openPlaceMenu, openRecordingMenu } from './Menu'
+import { checkText, needsUser, TEXT_SECONDS } from '../../core/texts'
+import { firstLine, useTexts } from './Texts'
+import { openCandidateMenu, openCutMenu, openMenu, openPlaceMenu, openRecordingMenu, openTextMenu } from './Menu'
 import { issueMenu, issueText, stateText } from './Tasks'
 import { usePlan } from './widgets'
 
@@ -18,9 +20,10 @@ const CLIP_Y = RULER + CANDIDATES + GAP, STOP_Y = CLIP_Y + CLIPS + GAP, TOP = ST
 const ISSUE_R = 11
 /** stops stay large enough to be clicked when zoomed out */
 const CHIP = 18
+const TEXT_W = 22
 const EDGE = 5
 
-type Drag = { kind: 'select', from: number } | { kind: 'edge', id: string, type: 'cut' | 'candidate', edge: 't0' | 't1' } | { kind: 'pan', x: number, view: Interval }
+type Drag = { kind: 'select', from: number } | { kind: 'edge', id: string, type: 'cut' | 'candidate', edge: 't0' | 't1' } | { kind: 'text', id: string, offset: number } | { kind: 'pan', x: number, view: Interval }
 
 const drawMark = (g: CanvasRenderingContext2D, state: Issue['state'], x: number, y: number, selected: boolean) => {
     g.beginPath()
@@ -43,13 +46,13 @@ export const drawPosition = (g: CanvasRenderingContext2D, x: number, height: num
 
 export const Timeline = () => {
     const state = useStudio()
-    const { track, points, placements, project, time, view, selection, selectedId, tool, tab, step: editing, activeId, chosenId, issueId, started, cutEdge } = state
+    const { track, points, placements, project, time, view, selection, selectedId, tool, tab, step: editing, activeId, chosenId, issueId, started, cutEdge, textId } = state
     const active = tab === 'candidates' ? project.candidates.find(c => c.id === activeId) : undefined
     const overview = tab === 'candidates' && !active
     // an open candidate is all there is
     const shown = <T extends Interval>(list: T[]) => active ? list.filter(i => i.t0 < active.t1 && i.t1 > active.t0) : list
     const cuts = shown(project.cuts)
-    const plan = usePlan(active), issues = plan?.issues ?? []
+    const plan = usePlan(active), issues = plan?.issues ?? [], { placed } = useTexts(active, plan)
     const canvas = useRef<HTMLCanvasElement>(null)
     const drag = useRef<Drag>(undefined)
     const downX = useRef(0)
@@ -62,6 +65,12 @@ export const Timeline = () => {
         const a = x(c.t0), b = x(c.t1), missing = Math.max(0, CHIP - (b - a)) / 2
         return { a: a - missing, b: b + missing }
     }
+    /** at the place in the ride: in a removed part it is not where the text will appear */
+    const texts = active ? placed.map(p => {
+        const id = p.id ?? LICENCE, from = Math.min(x(p.id ? project.infoTexts.find(i => i.id === p.id)?.t ?? active.t0 : active.t0) + 1, x(active.t1) - TEXT_W - 1)
+        return { id, a: from, w: Math.max(TEXT_W, x(view.t0 + TEXT_SECONDS) - 2), text: p.text, open: needsUser(checkText(placed, p.id)) }
+    }) : []
+    const textAt = (px: number, py: number) => tool === 'match' || py < RULER || py >= RULER + CANDIDATES ? undefined : texts.findLast(i => px >= i.a && px <= i.a + i.w)
     /** next to a stop, not on it: both must stay visible and clickable */
     const issueX = (i: Issue) => {
         const middle = x((i.t0 + i.t1) / 2)
@@ -156,9 +165,21 @@ export const Timeline = () => {
         for (const c of active ? [active] : [...project.candidates].sort((a, b) => Number(a.id === marked) - Number(b.id === marked))) {
             const b = bar(c, RULER, CANDIDATES, C.video)
             if (!b) continue
-            label(c.name, b.a, b.w, RULER + CANDIDATES / 2)
+            // the name of the open one is directly above
+            if (!active) label(c.name, b.a, b.w, RULER + CANDIDATES / 2)
             for (const p of c.parts) box(p, RULER + CANDIDATES - 4, 3, C.position)
             if (c.id === marked) { g.beginPath(); g.roundRect(b.a + 1, RULER + 1, Math.max(1, b.w - 2), CANDIDATES - 2, 4); g.strokeStyle = C.focus; g.lineWidth = 2; g.stroke() }
+        }
+        for (const i of [...texts].sort((a, b) => Number(a.id === textId) - Number(b.id === textId))) {
+            if (i.a + i.w < 0 || i.a > size.w) continue
+            const y = RULER + 2, h = CANDIDATES - 4
+            g.beginPath(); g.roundRect(i.a, y, i.w, h, 4); g.fillStyle = i.id === textId ? C.focus : C.position; g.fill()
+            g.fillStyle = C.app
+            for (const [n, w] of [[0, 12], [1, 12], [2, 8]]) g.fillRect(i.a + 5, y + 4 + n * 4, w, 2)
+            if (!i.open) continue
+            const cx = i.a + i.w, cy = RULER + 3
+            g.beginPath(); g.moveTo(cx, cy - 6); g.lineTo(cx + 6, cy); g.lineTo(cx, cy + 6); g.lineTo(cx - 6, cy); g.closePath()
+            g.fillStyle = C.accent; g.fill(); g.strokeStyle = C.app; g.lineWidth = 1.5; g.stroke()
         }
         if (started !== undefined && !active) {
             // the video that has no end yet
@@ -260,7 +281,7 @@ export const Timeline = () => {
             if (px < -ISSUE_R || px > size.w + ISSUE_R) continue
             drawMark(g, i.state, px, py, i.id === issueId)
         }
-    }, [track, points, placements, project, time, view, selection, selectedId, size, limits, active, plan, issueId, started, overview, chosenId, cutEdge, cutEdge && hover?.t])
+    }, [track, points, placements, project, time, view, selection, selectedId, size, limits, active, plan, issueId, started, overview, chosenId, cutEdge, cutEdge && hover?.t, placed, textId])
 
     const edgeOf = (px: number, i: Interval) => Math.abs(px - x(i.t0)) <= EDGE ? 't0' as const : Math.abs(px - x(i.t1)) <= EDGE ? 't1' as const : undefined
     const hit = (px: number, py: number): { id: string, type: 'cut' | 'candidate', chip?: boolean, edge?: 't0' | 't1' } | undefined => {
@@ -295,11 +316,12 @@ export const Timeline = () => {
     const down = (e: PointerEvent) => {
         // the right button (macOS: ctrl) opens a menu
         if (e.button === 2 || (e.button === 0 && e.ctrlKey)) return
-        const { px, py } = position(e), target = hit(px, py)
+        const { px, py } = position(e), target = hit(px, py), text = textAt(px, py)
         canvas.current!.setPointerCapture(e.pointerId)
         downX.current = px
         if (e.button === 1 || e.altKey) drag.current = { kind: 'pan', x: px, view }
         else if (target?.edge) drag.current = { kind: 'edge', id: target.id, type: target.type, edge: target.edge }
+        else if (text) drag.current = { kind: 'text', id: text.id, offset: px - text.a }
         else drag.current = { kind: 'select', from: timeAt(px) }
         useStudio.setState({ selectedId: active && target?.type === 'cut' ? target.id : undefined, playing: false })
     }
@@ -308,7 +330,7 @@ export const Timeline = () => {
         const issue = issueAt(px, py)
         const over = active || d ? undefined : hit(px, py)
         setHover({ x: px, t: at, issue, cut: over?.type === 'cut' ? cuts.find(c => c.id === over.id) : undefined })
-        if (!d) { const target = issue ?? hit(px, py); canvas.current!.style.cursor = tool === 'match' ? 'crosshair' : target && 'edge' in target && target.edge ? 'ew-resize' : target ? 'pointer' : 'default'; return }
+        if (!d) { const target = issue ?? hit(px, py) ?? textAt(px, py); canvas.current!.style.cursor = tool === 'match' ? 'crosshair' : target && 'edge' in target && target.edge ? 'ew-resize' : target ? 'pointer' : 'default'; return }
         if (d.kind === 'pan') {
             const shift = (d.x - px) / size.w * (d.view.t1 - d.view.t0)
             setView({ t0: d.view.t0 + shift, t1: d.view.t1 + shift })
@@ -323,6 +345,7 @@ export const Timeline = () => {
             updateCut(d.id, { [d.edge]: value }, group)
             seek(value)
         }
+        else if (d.kind === 'text') { if (d.id !== LICENCE && Math.abs(px - downX.current) > 2) moveText(d.id, timeAt(px - d.offset), `move-${d.id}`) }
         // a range is for a new video, or for the open one
         else if (tab === 'candidates' && Math.abs(px - downX.current) > 4) useStudio.setState({ cutEdge: undefined, selection: { t0: Math.min(d.from, at), t1: Math.max(d.from, at) } })
     }
@@ -331,7 +354,8 @@ export const Timeline = () => {
         drag.current = undefined
         endGroup()
         if (d?.kind === 'edge' && d.type === 'candidate') setView(viewRange())
-        if (!d || d.kind === 'pan' || Math.abs(px - downX.current) > (d.kind === 'edge' ? 2 : 4)) return
+        if (!d || d.kind === 'pan' || Math.abs(px - downX.current) > (d.kind === 'select' ? 4 : 2)) return
+        if (d.kind === 'text') { openText(d.id); return }
         if (tool === 'match') { matchTime(timeAt(px)); return }
         const target = hit(px, py), issue = issueAt(px, py)
         if (issue) { showIssue(issue, false); return }
@@ -348,6 +372,8 @@ export const Timeline = () => {
         if (issue) { showIssue(issue, false); openMenu(e, issueText(issue), issueMenu(issue)); return }
         const cut = target?.type === 'cut' ? cuts.find(c => c.id === target.id) : undefined
         if (cut) { openCutMenu(e, cut, timeAt(px), plan?.joins.find(j => j.key === cut.id)); return }
+        const text = textAt(px, py)
+        if (text) { openTextMenu(e, text.id, firstLine(text.text)); return }
         if (!track) return
         const video = !active && target?.type === 'candidate' ? project.candidates.find(c => c.id === target.id) : undefined
         if (video) { openCandidateMenu(e, video, timeAt(px)); return }
@@ -388,9 +414,10 @@ export const Timeline = () => {
         <div className="tracks" data-hint={!track ? t('Hier erscheinen Geschwindigkeit und Höhenprofil', 'Speed and elevation will appear here')
             : tool === 'match' ? t('Die Stelle anklicken, an der das Bild aufgenommen wurde', 'Click the place where the picture was taken')
                 : `${overview ? t('Rechtsklick: Video starten oder beenden · Ränder ziehen: Start und Ende ändern', 'Right-click: start or end a video · Drag the edges: change start and end')
+                    : active && editing === 'texts' ? t('Marke ziehen: Text verschieben · Rechtsklick: Infotext einfügen, Schnitt beginnen', 'Drag a mark: move the text · Right-click: add an info text, start a cut')
                     : active ? `${issues.length ? t('Rechtsklick auf eine Marke: Lösung wählen', 'Right-click a mark: choose a solution') : t('Rechtsklick: Schnitt beginnen oder beenden', 'Right-click: start or end a cut')} · ${t('Klick auf die Schere: Stopp entfernen oder behalten', 'Click the scissors: remove or keep a stop')}` : t('Klick: dorthin springen', 'Click: go there')}${tab === 'candidates' ? t(' · Ziehen: Bereich wählen', ' · Drag: select a range') : ''}${t(' · Mausrad: Zoom · Umschalt+Mausrad: verschieben', ' · Wheel: zoom · Shift+wheel: move')}`}>
         <div className="names">
-            <span style={{ top: RULER, height: CANDIDATES }}>{t('Videos', 'Videos')}</span>
+            <span style={{ top: RULER, height: CANDIDATES }}>{active ? t('Video, Texte', 'Video, texts') : t('Videos', 'Videos')}</span>
             <span style={{ top: CLIP_Y, height: CLIPS }}>{t('Aufnahmen', 'Recordings')}</span>
             <span style={{ top: STOP_Y, height: STOPS }}>{active ? t('Schnitte, Aufg.', 'Cuts, tasks') : t('Stopps', 'Stops')}</span>
             {limits && <>

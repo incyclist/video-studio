@@ -12,6 +12,7 @@ import {
     suggestNewCuts, toggleCut, updateCandidate, useStudio
 } from './store'
 import { TasksStep } from './Tasks'
+import { TextsStep, useTexts } from './Texts'
 import { Info, type Plan, Slider, TimeInput, usePlan, useThumbnail } from './widgets'
 
 type Props = { candidate: Candidate, plan: Plan }
@@ -208,7 +209,7 @@ const OpenTasks = ({ candidate: c }: { candidate: Candidate }) => {
 
 const TestStep = ({ candidate: c, plan }: Props) => {
     const { playing, speed, project: { candidates } } = useStudio()
-    const { route, open } = plan, several = candidates.length > 1
+    const { route, open } = plan, texts = useTexts(c, plan).open.length, several = candidates.length > 1
     const [all, setAll] = useState(false), only = all && several ? undefined : c.id
     return <>
         <p className="muted">{t('So läuft das fertige Video in Incyclist: links das Bild, darunter Profil, Steigung und Geschwindigkeit. Ein Klick in das Profil springt dorthin.', 'This is how the finished video runs in Incyclist: the picture on the left, below it profile, gradient and speed. Click the profile to go there.')}</p>
@@ -219,6 +220,7 @@ const TestStep = ({ candidate: c, plan }: Props) => {
             <tr><td>Cut-Marker</td><td>{route.points.filter(p => p.cut).length}</td></tr><tr><td>Next-Video</td><td>{candidates.find(o => o.id === c.next)?.name ?? '–'}</td></tr>
         </tbody></table> : <Info kind="warn">{t('In diesem Bereich wurde zu wenig gefilmt.', 'Not enough was filmed in this range.')}</Info>}
         {open.length > 0 && <Info kind="warn">{open.length} {open.length === 1 ? t('Aufgabe ist noch offen', 'task is still open') : t('Aufgaben sind noch offen', 'tasks are still open')} <button className="link inline" onClick={() => setStep('tasks')}>{t('ansehen', 'show')}</button></Info>}
+        {texts > 0 && <Info kind="warn">{texts} {texts === 1 ? t('Infotext braucht noch etwas', 'info text still needs something') : t('Infotexte brauchen noch etwas', 'info texts still need something')} <button className="link inline" onClick={() => setStep('texts')}>{t('ansehen', 'show')}</button></Info>}
         <h2>Export</h2>
         <ExportSettingsForm seconds={route?.duration} />
         {several && <div className="choice"><button className={only ? 'active' : ''} onClick={() => setAll(false)}>{t('Dieses Video', 'This video')}</button><button className={only ? '' : 'active'} onClick={() => setAll(true)}>{t(`Alle ${candidates.length} Videos`, `All ${candidates.length} videos`)}</button></div>}
@@ -227,21 +229,22 @@ const TestStep = ({ candidate: c, plan }: Props) => {
     </>
 }
 
-const STEPS: Record<Step, (p: Props) => React.ReactNode> = { range: RangeStep, stops: StopsStep, tasks: TasksStep, track: TrackStep, meta: MetaStep, test: TestStep }
+const STEPS: Record<Step, (p: Props) => React.ReactNode> = { range: RangeStep, stops: StopsStep, tasks: TasksStep, track: TrackStep, texts: TextsStep, meta: MetaStep, test: TestStep }
 
 export const CandidateEditor = ({ candidate }: { candidate: Candidate }) => {
-    const { step } = useStudio(), plan = usePlan(candidate)
+    const { step } = useStudio(), plan = usePlan(candidate), texts = useTexts(candidate, plan).open.length
     if (!plan) return null
     const steps: [Step, string, IconName][] = [
         ['range', t('Start/Ende', 'Start/end'), 'log-in'], ['stops', t('Schnitte', 'Cuts'), 'scissors'], ['tasks', t('Aufgaben', 'Tasks'), 'list-checks'],
-        ['track', t('Strecke', 'Track'), 'mountain'], ['meta', t('Angaben', 'Details'), 'text-cursor-input'], ['test', 'Export', 'upload']
+        ['track', t('Strecke', 'Track'), 'mountain'], ['texts', t('Texte', 'Texts'), 'message-square-text'], ['meta', t('Angaben', 'Details'), 'text-cursor-input'], ['test', 'Export', 'upload']
     ]
     const index = steps.findIndex(([id]) => id === step), following = steps[index + 1], Content = STEPS[step]
     return <>
         <Head>
             <div className="row head"><button className="ghost" onClick={showOverview}><Icon name="chevron-left" />{t('Alle Videos', 'All videos')}</button><h2 title={candidate.name}>{candidate.name}</h2></div>
             <div className="steps-nav" role="tablist">{steps.map(([id, label, icon]) => <button key={id} role="tab" aria-selected={id === step} className={id === step ? 'active' : ''} onClick={() => setStep(id)}><Icon name={icon} />{label}
-                {id === 'tasks' && plan.issues.length > 0 && <b className={`count ${plan.open.length ? '' : 'done'}`}>{plan.open.length || <Icon name="check" size={10} />}</b>}</button>)}</div>
+                {id === 'tasks' && plan.issues.length > 0 && <b className={`count ${plan.open.length ? '' : 'done'}`}>{plan.open.length || <Icon name="check" size={10} />}</b>}
+                {id === 'texts' && texts > 0 && <b className="count">{texts}</b>}</button>)}</div>
         </Head>
         <Content key={step} candidate={candidate} plan={plan} />
         {following && <Foot><button className={step === 'tasks' && plan.open.length ? '' : 'primary'} onClick={() => setStep(following[0])}>{t('Weiter', 'Next')}: {following[1]} →</button></Foot>}

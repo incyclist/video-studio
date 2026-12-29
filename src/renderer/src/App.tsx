@@ -9,7 +9,7 @@ import { ContextMenu } from './Menu'
 import { CandidatesPanel, FilesPanel, SyncPanel } from './Panels'
 import { Player } from './Player'
 import { ProfileView } from './ProfileView'
-import { addCandidate, addCut, addFiles, cancelCut, closeFfmpegSetup, deleteSelected, dismiss, endHere, explainCutting, isEditing, listenToMain, loadFfmpeg, loadPresets, loadUnfinished, newProject, openFfmpegSetup, openProject, redo, saveProject, seek, setFfmpeg, startHere, type Tab, undo, useStudio } from './store'
+import { addCandidate, addCut, addFiles, addTextHere, cancelCut, closeFfmpegSetup, deleteSelected, dismiss, endHere, explainCutting, isEditing, listenToMain, loadFfmpeg, loadPresets, loadUnfinished, newProject, openFfmpegSetup, openProject, redo, saveProject, seek, setFfmpeg, startHere, type Tab, undo, useStudio } from './store'
 import { Timeline } from './Timeline'
 
 const PANELS: Record<Tab, () => React.ReactNode> = { files: FilesPanel, sync: SyncPanel, candidates: CandidatesPanel }
@@ -32,6 +32,7 @@ const onKey = (e: KeyboardEvent) => {
             o: () => overview ? endHere() : editing && useStudio.setState({ selection: { t0: Math.min(time - 1, selection?.t0 ?? time - 1), t1: time } }),
             x: () => overview ? explainCutting() : editing && selection && addCut(selection),
             s: () => { if (selection && overview) addCandidate(selection) },
+            t: () => addTextHere(),
             delete: deleteSelected,
             backspace: deleteSelected,
             escape: () => cutEdge ? cancelCut() : useStudio.setState(selection || selectedId || tool !== 'select' ? { selection: undefined, selectedId: undefined, tool: 'select' } : { started: undefined })

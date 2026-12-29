@@ -3,7 +3,8 @@ import { escapeXml } from './gpx'
 import type { Join } from './suggest'
 import type { Placement } from './sync'
 import { type RideTrack, sampleTrack } from './track'
-import type { Candidate, Interval } from './types'
+import { wrap } from './texts'
+import type { Candidate, Interval, Translations } from './types'
 
 export interface Fps { num: number, den: number }
 
@@ -189,7 +190,12 @@ export interface RouteDescription {
     description: string
     next?: string
     parts: { name: string, start: number, end: number }[]
+    texts?: { distance: number, text: Translations }[]
 }
+
+/** a real line break in an attribute would be lost, Incyclist reads the two characters \n */
+const textAttributes = (text: Translations) => Object.entries(text).filter(([, v]) => v.trim()).sort(([a], [b]) => Number(b === 'en') - Number(a === 'en'))
+    .map(([lang, v]) => ` ${lang}="${escapeXml(wrap(v).join('\\n')).replaceAll(/[\u0000-\u001f]/g, ' ')}"`).join('')
 
 /** The points of this format are in the GPX file next to it */
 export const toRouteXml = (d: RouteDescription, route: Route, fps: Fps): string => {
@@ -211,6 +217,7 @@ export const toRouteXml = (d: RouteDescription, route: Route, fps: Fps): string 
         tag('start-frame', 0),
         tag('end-frame', route.frames),
         ...list('cuts', route.points.filter(p => p.cut).map(p => `<cut time="${cutTime(p.ms)}" />`)),
+        ...list('informations', (d.texts ?? []).map(x => `<information distance="${Math.round(x.distance)}"${textAttributes(x.text)} />`)),
         ...list('segments', d.parts.map(p => `<segment name="${escapeXml(p.name)}" start="${Math.round(p.start)}" end="${Math.round(p.end)}" />`)),
         '</gpx-import>', ''
     ].join('\n')

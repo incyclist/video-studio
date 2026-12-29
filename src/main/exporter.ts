@@ -2,7 +2,8 @@ import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { buildRoute, type Fps, type Piece, pointAtRideTime, toRouteGpx, toRouteXml } from '../core/route'
 import type { RideTrack } from '../core/track'
-import type { ExportSettings, RoutePart } from '../core/types'
+import { placeTexts } from '../core/texts'
+import type { ExportSettings, InfoText, Interval, Licence, RoutePart } from '../core/types'
 import { CancelledError, runDecoding, runFfmpeg } from './ffmpeg'
 import { readVideoInfo } from './media'
 import { PREVIEW_CROP, previewPicture } from './picture'
@@ -20,6 +21,11 @@ export interface ExportItem {
     /** video or image file */
     preview: { path: string, time: number }
     parts: RoutePart[]
+    /** of the video in the ride */
+    range: Interval
+    /** of the whole ride */
+    texts: InfoText[]
+    licence?: Licence
 }
 
 export interface ExportJob {
@@ -144,7 +150,8 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
             await writeFile(gpx, toRouteGpx(item.title, route))
             await writeFile(xml, toRouteXml({
                 ...item, preview: path.basename(preview),
-                parts: item.parts.map(p => ({ name: p.name, start: pointAtRideTime(route, p.t0).distance, end: pointAtRideTime(route, p.t1).distance })).filter(p => p.end > p.start)
+                parts: item.parts.map(p => ({ name: p.name, start: pointAtRideTime(route, p.t0).distance, end: pointAtRideTime(route, p.t1).distance })).filter(p => p.end > p.start),
+                texts: placeTexts(route, item.range, item.texts, item.licence)
             }, route, fps))
             for (const f of files) await rm(f, { force: true })
             results.push({ id: item.id, title: item.title, xml, video, preview, distance: route.distance, ascent: route.ascent, duration: route.duration })

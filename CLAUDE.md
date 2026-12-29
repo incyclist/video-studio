@@ -16,6 +16,7 @@ It is used at a desk with mouse and keyboard, like a video editor. It is not use
 | `node test/ui.mjs <dir>`, `node test/ui-videos.mjs <dir>` | Drive the real app and write screenshots to `<dir>` |
 
 After a change that the user can see, use the `verify-app` skill.
+For a beta or a release, use the `release` skill.
 
 ## Structure
 
@@ -38,6 +39,20 @@ After a change that the user can see, use the `verify-app` skill.
 - **Do not add ffmpeg to anything that is published.** ffmpeg is a separate program with its own license.
 - **Never block the UI.** Long work runs in the main process, reports its progress and can be cancelled.
 - Keep the renderer sandboxed. Files are only served to it after the user has opened them (`playable`).
+
+## Design
+
+Colours, sizes and spacing are variables at the top of `style.css`. Use them, do not add new values in between.
+
+- **Orange (`--accent`) means "this needs you":** the main button, the current step or tab, an open task. At most one orange
+  button is visible at a time. **Blue is a video** in the timeline and on the map. Green is done, red is an error or deleting.
+- The selected part of a switch uses `--bg-selected`, not orange.
+- One main button per step, in the fixed foot of the panel (`Foot`). What it does is in the button text.
+- Icons come from `Icon.tsx`. A button with only an icon needs a `title` and an `aria-label`.
+- Hints on how to use something go into the status bar (`data-hint`), not onto the work area.
+- Inside the window the rider stands for Incyclist, without the word next to it. The full name is for the title bar, the
+  About window and the installer.
+- The window must work from 1100 x 700, in both languages.
 
 ## Working here
 

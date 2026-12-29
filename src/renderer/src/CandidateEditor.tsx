@@ -205,7 +205,7 @@ export const ExportButton = ({ only }: { only?: string }) => {
             <button className="right" onClick={() => window.studio.cancelExport()}>{t('Abbrechen', 'Cancel')}</button></div></div>
     const all = candidates.filter(c => !only || c.id === only).map(c => states[c.id]), ready = all.filter(s => s === 'ready').length
     if (ready && ready === all.length) return <>
-        <button className="primary" onClick={() => runExport(only, true)}><Icon name="save" />{t('Änderungen speichern', 'Save the changes')}</button>
+        <button className="primary" onClick={() => runExport(only, true)}><Icon name="save" />{t('Exportierte Route aktualisieren', 'Update the exported route')}</button>
         <p className="muted foot-note">{only ? t('Das exportierte Video passt noch, es wird nicht neu berechnet.', 'The exported video still fits, it is not encoded again.') : t('Die exportierten Videos passen noch, sie werden nicht neu berechnet.', 'The exported videos still fit, they are not encoded again.')} <button className="link inline" onClick={() => runExport(only)}>{t('In anderen Ordner …', 'To another folder …')}</button></p>
     </>
     const note = only || all.length === 1 ? all[0] === 'changed' && t('Start, Ende, Schnitte oder Format sind anders als beim letzten Export: Das Video wird neu berechnet.', 'Start, end, cuts or format are not the same as in the last export: the video is encoded again.')

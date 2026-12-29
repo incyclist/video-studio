@@ -39,7 +39,7 @@ The dialog can also search again or use an installed program that you choose, an
    - **Export** – plays the result without the cuts, with elevation profile, gradient and speed, and exports it, or all videos together. There are presets for the video format
      (H.264 or H.265, resolution, frame rate, quality or bitrate, software or graphics card). Your own can be saved and used for new projects.
      Before it starts you see the estimated size and the free space.
-     Later you can change title, texts, cut markers, preview image or profile and press *Save the changes*: the exported video stays as it is.
+     Later you can change title, texts, cut markers, preview image or profile and press *Update the exported route*: the exported video stays as it is.
      It is encoded again only if start, end, cuts, reference point or video format have changed.
 
 Every change is saved automatically. If you begin something else, the last five unfinished projects are offered on the start screen.

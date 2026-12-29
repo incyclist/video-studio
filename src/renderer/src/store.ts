@@ -887,7 +887,7 @@ export const runExport = (only?: string, save = false) => guarded(undefined, asy
             const exports = Object.fromEntries(done.map(({ id, dir, base, key, frames, size }) => [id, { dir, base, key: key!, frames, size }]))
             set(s => ({ exported: { ...s.exported, ...Object.fromEntries(done.map(e => [e.id, e])) }, project: { ...s.project, exports: { ...s.project.exports, ...exports } } }))
             saveSoon()
-            notify(save ? t('Änderungen gespeichert, das Video ist unverändert.', 'Changes saved, the video is the same.') : done.length === 1 ? t('1 Video exportiert.', '1 video exported.') : t(`${done.length} Videos exportiert.`, `${done.length} videos exported.`), true, { label: t('Im Ordner zeigen', 'Show in folder'), run: () => window.studio.reveal(done[0].xml) })
+            notify(save ? t('Route aktualisiert, das Video ist unverändert.', 'Route updated, the video is the same.') : done.length === 1 ? t('1 Video exportiert.', '1 video exported.') : t(`${done.length} Videos exportiert.`, `${done.length} videos exported.`), true, { label: t('Im Ordner zeigen', 'Show in folder'), run: () => window.studio.reveal(done[0].xml) })
         }
     }
     finally { set({ exportProgress: undefined }) }

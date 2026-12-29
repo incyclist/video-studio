@@ -1,6 +1,7 @@
 import type { TerrainSample } from '../core/track'
 import type { MotionSignal, Recording } from '../core/types'
 import type { Backup, Origin } from '../main/autosave'
+import type { FfmpegState } from '../main/ffmpegSetup'
 import type { ExportedRoute, ExportJob, ExportProgress } from '../main/exporter'
 
 export interface ScanReply { recordings: Recording[], errors: { file: string, message: string }[] }
@@ -19,6 +20,12 @@ export interface StudioApi {
     pathOf(file: File): string
     scan(files: string[]): Promise<ScanReply>
     readText(file: string): Promise<string>
+    /** `again`: look for it once more, e.g. after the user has installed it */
+    ffmpeg(again?: boolean): Promise<FfmpegState>
+    /** the program or the downloaded archive, undefined: cancelled */
+    chooseFfmpeg(): Promise<FfmpegState | undefined>
+    /** the same for a file that was dropped */
+    selectFfmpeg(file: string): Promise<FfmpegState>
     /** returns the file that the editor plays */
     proxy(file: string, duration: number): Promise<string>
     motion(files: string[]): Promise<MotionSignal>

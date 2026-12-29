@@ -3,7 +3,7 @@ import type { Issue } from '../../core/issues'
 import { gradientAt } from '../../core/track'
 import type { Cut, Interval } from '../../core/types'
 import { COLORS as C, gradientColor } from './gradient'
-import { drawIcon } from './Icon'
+import { drawIcon, Icon } from './Icon'
 import { clock, duration, km, num, t } from './i18n'
 import {
     addCandidate, addCut, closeCandidate, currentSample, endGroup, fullRange, matchTime, openCandidate, seek, setEdge, setStep, setView, showIssue, sinceZero, timeZero, toggleCut, updateCut, useStudio, viewRange
@@ -338,14 +338,13 @@ export const Timeline = () => {
                 </>
                 : <>
                     <h2>{active ? active.name : t('Ganze Fahrt', 'Whole ride')}</h2>
-                    <span className="muted">{issues.length ? t('Rechtsklick auf ! oder ✂: Lösung wählen · Klick auf ✂: Stopp entfernen oder behalten · Ziehen: Bereich wählen · Mausrad: Zoom', 'Right-click ! or ✂: choose a solution · click ✂: remove or keep a stop · drag: select a range · wheel: zoom') : track
-                        ? t('✂ anklicken: Stopp entfernen oder behalten · Rechtsklick: Video starten oder beenden · Ziehen: Bereich wählen · Mausrad: Zoom · Umschalt+Mausrad: verschieben', 'Click ✂: remove or keep a stop · right-click: start or end a video · drag: select a range · wheel: zoom · shift+wheel: scroll')
-                        : t('Hier erscheinen Geschwindigkeit und Höhenprofil', 'Speed and elevation will appear here')}</span>
-                    <button className="right" onClick={() => setView(viewRange())}>{active ? t('Ganzes Video zeigen', 'Show whole video') : t('Alles zeigen', 'Show all')}</button>
+                    <button className="right" onClick={() => setView(viewRange())}><Icon name="maximize" />{active ? t('Ganzes Video zeigen', 'Show whole video') : t('Alles zeigen', 'Show all')}</button>
                     {active && <button onClick={closeCandidate}>{t('Zur ganzen Fahrt', 'Back to the whole ride')}</button>}
                 </>}
         </div>
-        <div className="tracks">
+        <div className="tracks" data-hint={!track ? t('Hier erscheinen Geschwindigkeit und Höhenprofil', 'Speed and elevation will appear here')
+            : tool === 'match' ? t('Die Stelle anklicken, an der das Bild aufgenommen wurde', 'Click the place where the picture was taken')
+                : `${issues.length ? t('Rechtsklick auf eine Marke: Lösung wählen', 'Right-click a mark: choose a solution') : t('Rechtsklick: Video starten oder beenden', 'Right-click: start or end a video')} · ${t('Klick auf die Schere: Stopp entfernen oder behalten · Ziehen: Bereich wählen · Mausrad: Zoom · Umschalt+Mausrad: verschieben', 'Click the scissors: remove or keep a stop · Drag: select a range · Wheel: zoom · Shift+wheel: move')}`}>
         <div className="names">
             <span style={{ top: RULER, height: CANDIDATES }}>{t('Videos', 'Videos')}</span>
             <span style={{ top: CLIP_Y, height: CLIPS }}>{t('Aufnahmen', 'Recordings')}</span>

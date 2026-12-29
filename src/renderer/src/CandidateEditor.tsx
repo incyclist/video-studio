@@ -4,7 +4,9 @@ import { projectedSize, remainingSeconds } from '../../core/size'
 import { newId, removedByCuts } from '../../core/suggest'
 import type { Candidate, Correction, Cut, ElevationSource, Interval, RoutePart } from '../../core/types'
 import { ExportSettingsForm } from './ExportSettings'
+import { Foot, Head } from './Frame'
 import { clock, duration, fileSize, km, num, roughly, t } from './i18n'
+import { Icon, type IconName } from './Icon'
 import {
     addCorrection, closeCandidate, countryAt, currentSample, edit, endGroup, loadFfmpeg, loadTerrain, markClimbHere, notify, openFfmpegSetup, removeItem, runExport, seek, setEdge, setMarker, setStep, showRange, sinceZero, splitCandidate, type Step,
     suggestNewCuts, toggleCut, updateCandidate, useStudio
@@ -57,9 +59,9 @@ const StopsStep = ({ candidate: c, plan }: Props) => {
     const row = (cut: Cut) => {
         const join = plan.joins.find(j => j.key === cut.id), n = videoOf(cut)
         return <div className={`item stop ${cut.id === selectedId ? 'selected' : ''}`} key={cut.id}>
-            <button className={`toggle ${cut.enabled ? 'on' : ''}`} aria-pressed={cut.enabled} onClick={() => toggleCut(cut.id)}>{cut.enabled ? `✂ ${t('entfernt', 'removed')}` : t('bleibt', 'kept')}</button>
+            <button className={`toggle ${cut.enabled ? 'on' : ''}`} aria-pressed={cut.enabled} onClick={() => toggleCut(cut.id)}>{cut.enabled ? <><Icon name="scissors" />{t('entfernt', 'removed')}</> : t('bleibt', 'kept')}</button>
             <button className="link" onClick={() => show(cut, cut.id)}>{cut.source === 'stop' ? t('Stopp', 'Stop') : t('Schnitt', 'Cut')} {km(currentSample(track, cut.t0)!.dist)}<small>{n >= 0 && `#${n + 1} · `}{sinceZero(cut.t0)} · {t('Dauer', 'length')} {duration(cut.t1 - cut.t0)}</small></button>
-            {cut.source === 'manual' && <button className="close" title={t('Löschen', 'Delete')} onClick={() => removeItem(cut.id)}>×</button>}
+            {cut.source === 'manual' && <button className="close" title={t('Löschen', 'Delete')} onClick={() => removeItem(cut.id)}><Icon name="x" /></button>}
             {cut.id === selectedId && join && <MarkerSelect id={cut.id} distance={join.distance} />}
         </div>
     }
@@ -125,7 +127,7 @@ const TrackStep = ({ candidate: c }: Props) => {
             <button className={tool === 'move' ? 'active' : ''} onClick={() => useStudio.setState({ tool: tool === 'move' ? 'select' : 'move', playing: false })}>{t('Punkt auf der Karte verschieben', 'Move a point on the map')}</button>
         </div>
         {corrections.length > 0 && <><h3>{t('Korrekturen', 'Corrections')} ({corrections.length})</h3>
-            {corrections.map(x => <div className="item" key={x.id}><button className="link" onClick={() => { seek(time(x)); showRange('t' in x ? { t0: x.t, t1: x.t } : x, 60) }}>{names[x.kind]}<small>{sinceZero(time(x))}{x.kind === 'ele-shift' && ` · ${num(x.delta)} m`}{x.kind === 'ele-limit' && ` · ${num(x.max)} %`}</small></button><button className="close" title={t('Entfernen', 'Remove')} onClick={() => removeItem(x.id)}>×</button></div>)}</>}
+            {corrections.map(x => <div className="item" key={x.id}><button className="link" onClick={() => { seek(time(x)); showRange('t' in x ? { t0: x.t, t1: x.t } : x, 60) }}>{names[x.kind]}<small>{sinceZero(time(x))}{x.kind === 'ele-shift' && ` · ${num(x.delta)} m`}{x.kind === 'ele-limit' && ` · ${num(x.max)} %`}</small></button><button className="close" title={t('Entfernen', 'Remove')} onClick={() => removeItem(x.id)}><Icon name="x" /></button></div>)}</>}
 
         <details><summary>{t('Glättung der ganzen Fahrt', 'Smoothing of the whole ride')}</summary>
             <table><thead><tr><th /><th>{t('Aufzeichnung', 'Recording')}</th><th>{t('Bereinigt', 'Cleaned')}</th></tr></thead><tbody>
@@ -170,26 +172,28 @@ const MetaStep = ({ candidate: c }: Props) => {
 
         <h3>{t('Segmente (optional)', 'Segments (optional)')}</h3>
         <p className="muted">{t('Teile der Strecke, die man in Incyclist einzeln auswählen kann, z.B. ein Anstieg.', 'Parts of the route that can be selected in Incyclist, e.g. a climb.')}</p>
-        {c.parts.map(p => <div className="card" key={p.id}><input value={p.name} aria-label={t('Name', 'Name')} onChange={e => part(p.id, { name: e.target.value }, 'part')} onBlur={endGroup} /><button className="close" title={t('Entfernen', 'Remove')} onClick={() => update({ parts: c.parts.filter(o => o.id !== p.id) })}>×</button>
+        {c.parts.map(p => <div className="card" key={p.id}><input value={p.name} aria-label={t('Name', 'Name')} onChange={e => part(p.id, { name: e.target.value }, 'part')} onBlur={endGroup} /><button className="close" title={t('Entfernen', 'Remove')} onClick={() => update({ parts: c.parts.filter(o => o.id !== p.id) })}><Icon name="x" /></button>
             <div className="row"><TimeInput zero={c.t0} label={t('Start', 'Start')} value={p.t0} onChange={v => part(p.id, { t0: Math.max(c.t0, Math.min(v, p.t1 - 5)) })} />–<TimeInput zero={c.t0} label={t('Ende', 'End')} value={p.t1} onChange={v => part(p.id, { t1: Math.min(c.t1, Math.max(v, p.t0 + 5)) })} /><button onClick={() => { showRange(p); seek(p.t0) }}>{t('Zeigen', 'Show')}</button></div></div>)}
         <button disabled={!selection} title={t('Bereich in der Zeitleiste aufziehen', 'Drag a range in the timeline')} onClick={() => { update({ parts: [...c.parts, { id: newId(), name: `${t('Segment', 'Segment')} ${c.parts.length + 1}`, t0: Math.max(c.t0, selection!.t0), t1: Math.min(c.t1, selection!.t1) }].filter(p => p.t1 > p.t0) }); useStudio.setState({ selection: undefined }) }}>{selection ? t('Auswahl als Segment', 'Selection as segment') : t('Segment: zuerst Bereich in der Zeitleiste aufziehen', 'Segment: drag a range in the timeline first')}</button>
     </>
 }
 
 /** `only`: one candidate, otherwise all that are enabled */
-export const exportButtons = (only?: string) => {
-    const { project: { candidates }, exportProgress: p, exported, started } = useStudio.getState()
-    const n = candidates.filter(c => c.enabled).length, done = Object.values(exported).filter(e => !only || e.id === only)
+export const ExportButton = ({ only }: { only?: string }) => {
+    const { project: { candidates }, exportProgress: p, started } = useStudio(), n = candidates.filter(c => c.enabled).length
     const left = p && remainingSeconds((Date.now() - p.since) / 1000, p.overall), size = p && projectedSize(p.bytes, p.overall)
-    return <>
-        {p
-            ? <><progress value={p.overall} /><p>{t('Video', 'Video')} {p.item + 1}/{p.total} · {p.step === 'video' ? `${num(p.progress * 100)} %` : t('wird fertiggestellt', 'finishing')}{left !== undefined && ` · ${t('noch', 'still')} ${roughly(left)}`}{size !== undefined && ` · ${t('insgesamt etwa', 'about')} ${fileSize(size)}${t('', ' in total')}`}</p>
-                <button onClick={() => window.studio.cancelExport()}>{t('Abbrechen', 'Cancel')}</button></>
-            : <button className={!only && started !== undefined ? '' : 'primary'} disabled={!only && !n} onClick={() => runExport(only)}>{only ? t('Dieses Video exportieren …', 'Export this video …') : n === 1 ? t('1 Video exportieren …', 'Export 1 video …') : t(`${n} Videos exportieren …`, `Export ${n} videos …`)}</button>}
-        {!p && done.length > 0 && <><Info kind="good">{t('Fertig! In Incyclist den Ordner importieren.', 'Done! Import the folder in Incyclist.')}</Info>
-            {done.map(e => <div className="card" key={e.xml}><strong>{e.title}</strong><small>{km(e.distance)} · {num(e.ascent)} {t('hm', 'm up')} · {duration(e.duration)}</small>
-                <button onClick={() => window.studio.reveal(e.xml)}>{t('Im Ordner zeigen', 'Show in folder')}</button></div>)}</>}
-    </>
+    if (p) return <div className="exporting"><progress value={p.overall} />
+        <div className="row"><small>{t('Video', 'Video')} {p.item + 1}/{p.total} · {p.step === 'video' ? `${num(p.progress * 100)} %` : t('wird fertiggestellt', 'finishing')}{left !== undefined && ` · ${t('noch', 'still')} ${roughly(left)}`}{size !== undefined && ` · ${t('insgesamt etwa', 'about')} ${fileSize(size)}${t('', ' in total')}`}</small>
+            <button className="right" onClick={() => window.studio.cancelExport()}>{t('Abbrechen', 'Cancel')}</button></div></div>
+    return <button className={!only && started !== undefined ? '' : 'primary'} disabled={!only && !n} onClick={() => runExport(only)}><Icon name="upload" />{only ? t('Dieses Video exportieren …', 'Export this video …') : n === 1 ? t('1 Video exportieren …', 'Export 1 video …') : t(`${n} Videos exportieren …`, `Export ${n} videos …`)}</button>
+}
+
+export const ExportResult = ({ only }: { only?: string }) => {
+    const { exportProgress, exported } = useStudio(), done = Object.values(exported).filter(e => !only || e.id === only)
+    if (exportProgress || !done.length) return null
+    return <><Info kind="good">{t('Fertig! In Incyclist den Ordner importieren.', 'Done! Import the folder in Incyclist.')}</Info>
+        {done.map(e => <div className="card" key={e.xml}><strong>{e.title}</strong><small>{km(e.distance)} · {num(e.ascent)} {t('hm', 'm up')} · {duration(e.duration)}</small>
+            <button onClick={() => window.studio.reveal(e.xml)}>{t('Im Ordner zeigen', 'Show in folder')}</button></div>)}</>
 }
 
 const TestStep = ({ candidate: c, plan }: Props) => {
@@ -206,7 +210,7 @@ const TestStep = ({ candidate: c, plan }: Props) => {
         {open.length > 0 && <Info kind="warn">{open.length} {open.length === 1 ? t('Aufgabe ist noch offen', 'task is still open') : t('Aufgaben sind noch offen', 'tasks are still open')} <button className="link inline" onClick={() => setStep('tasks')}>{t('ansehen', 'show')}</button></Info>}
         <h2>Export</h2>
         <ExportSettingsForm seconds={route?.duration} />
-        {route && exportButtons(c.id)}
+        {route && <><ExportResult only={c.id} /><Foot><ExportButton only={c.id} /></Foot></>}
     </>
 }
 
@@ -215,12 +219,18 @@ const STEPS: Record<Step, (p: Props) => React.ReactNode> = { range: RangeStep, s
 export const CandidateEditor = ({ candidate }: { candidate: Candidate }) => {
     const { step } = useStudio(), plan = usePlan(candidate)
     if (!plan) return null
-    const steps: [Step, string][] = [['range', t('Start/Ende', 'Start/end')], ['stops', t('Stopps', 'Stops')], ['tasks', t('Aufgaben', 'Tasks')], ['track', t('Strecke', 'Track')], ['meta', t('Angaben', 'Details')], ['test', 'Export']]
+    const steps: [Step, string, IconName][] = [
+        ['range', t('Start/Ende', 'Start/end'), 'log-in'], ['stops', t('Stopps', 'Stops'), 'scissors'], ['tasks', t('Aufgaben', 'Tasks'), 'list-checks'],
+        ['track', t('Strecke', 'Track'), 'mountain'], ['meta', t('Angaben', 'Details'), 'text-cursor-input'], ['test', 'Export', 'upload']
+    ]
     const index = steps.findIndex(([id]) => id === step), following = steps[index + 1], Content = STEPS[step]
     return <>
-        <div className="row head"><button onClick={closeCandidate} title={t('Alle Videos', 'All videos')}>←</button><h2>{candidate.name}</h2></div>
-        <div className="choice steps-nav" role="tablist">{steps.map(([id, label]) => <button key={id} role="tab" aria-selected={id === step} className={id === step ? 'active' : ''} onClick={() => setStep(id)}>{label}{id === 'tasks' && plan.issues.length > 0 && <b className={`count ${plan.open.length ? '' : 'done'}`}>{plan.open.length || '✓'}</b>}</button>)}</div>
+        <Head>
+            <div className="row head"><button className="ghost" onClick={closeCandidate}><Icon name="chevron-left" />{t('Alle Videos', 'All videos')}</button><h2 title={candidate.name}>{candidate.name}</h2></div>
+            <div className="steps-nav" role="tablist">{steps.map(([id, label, icon]) => <button key={id} role="tab" aria-selected={id === step} className={id === step ? 'active' : ''} onClick={() => setStep(id)}><Icon name={icon} />{label}
+                {id === 'tasks' && plan.issues.length > 0 && <b className={`count ${plan.open.length ? '' : 'done'}`}>{plan.open.length || <Icon name="check" size={10} />}</b>}</button>)}</div>
+        </Head>
         <Content key={step} candidate={candidate} plan={plan} />
-        {following && <button className={`next ${step === 'tasks' && plan.open.length ? '' : 'primary'}`} onClick={() => setStep(following[0])}>{t('Weiter', 'Next')}: {following[1]} →</button>}
+        {following && <Foot><button className={step === 'tasks' && plan.open.length ? '' : 'primary'} onClick={() => setStep(following[0])}>{t('Weiter', 'Next')}: {following[1]} →</button></Foot>}
     </>
 }

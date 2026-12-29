@@ -3,6 +3,7 @@ import { type DragEvent, type ReactNode, useEffect, useRef, useState } from 'rea
 import { MAC_PRIVACY_SETTINGS, problemOf, providerFor } from '../../core/ffmpegGuide'
 import type { FfmpegState } from '../../main/ffmpegSetup'
 import { t } from './i18n'
+import { Icon, type IconName } from './Icon'
 
 type Result = Exclude<FfmpegState, { state: 'missing' }>
 /** `fresh`: of a choice that was just made */
@@ -22,8 +23,8 @@ interface Props {
     onClose: () => void
 }
 
-const Message = ({ icon, kind, children }: { icon: string, kind: string, children: ReactNode }) =>
-    <div className={`info ${kind} message`}><span aria-hidden>{icon}</span><div>{children}</div></div>
+const Message = ({ icon, kind, children }: { icon: IconName, kind: string, children: ReactNode }) =>
+    <div className={`info ${kind} message`}><Icon name={icon} /><div>{children}</div></div>
 
 export const FfmpegDialog = ({ appName, reason, doneText, system, current, onChange, onClose }: Props) => {
     const [view, setView] = useState<View>(current.state === 'ok' ? { name: 'result', result: current } : { name: 'guide' })
@@ -59,7 +60,7 @@ export const FfmpegDialog = ({ appName, reason, doneText, system, current, onCha
     }
 
     const later = <button onClick={onClose}>{t('Später', 'Later')}</button>
-    const page = <button className="primary" onClick={() => window.open(provider.url)}>{t('Download-Seite öffnen', 'Open download page')} ↗</button>
+    const page = <button className="primary" onClick={() => window.open(provider.url)}>{t('Download-Seite öffnen', 'Open download page')}<Icon name="external-link" /></button>
     const file = <code>{provider.file}</code>
     const actions = (...buttons: ReactNode[]) => <div className="row actions">{view.name === 'result' && <button className="link inline" onClick={choose}>{t('Andere Datei wählen …', 'Choose another file …')}</button>}
         <span className="right" />{buttons}</div>
@@ -75,12 +76,12 @@ export const FfmpegDialog = ({ appName, reason, doneText, system, current, onCha
 
     const content = (): [string, ReactNode] => {
         if (view.name === 'checking') return [t('ffmpeg einrichten', 'Set up ffmpeg'), <>
-            <Message icon="◌" kind=""><strong>{t('ffmpeg wird geprüft …', 'Checking ffmpeg …')}</strong><br />{t('Das dauert ein paar Sekunden.', 'This takes a few seconds.')}</Message>
+            <Message icon="info" kind=""><strong>{t('ffmpeg wird geprüft …', 'Checking ffmpeg …')}</strong><br />{t('Das dauert ein paar Sekunden.', 'This takes a few seconds.')}</Message>
             {actions(<button key="c" onClick={cancel}>{t('Abbrechen', 'Cancel')}</button>)}
         </>]
         if (view.name === 'guide') return [t('ffmpeg einrichten', 'Set up ffmpeg'), <>
             <p>{t('ffmpeg ist ein kostenloses Programm, das Videos liest und schreibt.', 'ffmpeg is a free program that reads and writes videos.')} {reason} {t('Es kommt von anderen Entwicklern, darum holst du es direkt dort. Das ist nur einmal nötig.', 'It is made by other developers, so you get it directly from there. This is only needed once.')}</p>
-            {view.error && <Message icon="✕" kind="warn">{view.error}</Message>}
+            {view.error && <Message icon="circle-x" kind="bad">{view.error}</Message>}
             <ol className="steps">
                 <li>{t(`Die Seite von ${provider.site} im Browser öffnen.`, `Open the page of ${provider.site} in the browser.`)}<div>{page}</div></li>
                 <li>{t(...provider.where)}<div className="row">{file}{provider.copy && <button onClick={() => void navigator.clipboard.writeText(provider.file)}>{t('Kopieren', 'Copy')}</button>}</div></li>
@@ -97,7 +98,7 @@ export const FfmpegDialog = ({ appName, reason, doneText, system, current, onCha
 
         const { result } = view
         if (result.state === 'ok') return [t('ffmpeg ist bereit', 'ffmpeg is ready'), <>
-            <Message icon="✓" kind="good"><strong>{t('Vorschau, Abgleich und Export funktionieren.', 'Preview, matching and export work.')}</strong>{view.fresh && doneText && <><br />{doneText}</>}</Message>
+            <Message icon="circle-check" kind="good"><strong>{t('Vorschau, Abgleich und Export funktionieren.', 'Preview, matching and export work.')}</strong>{view.fresh && doneText && <><br />{doneText}</>}</Message>
             <p className="muted">Version {result.version}{result.copied ? ' · ' : <br />}{result.copied ? t(`eigene Kopie in ${appName}, die geladene Datei kannst du löschen.`, `own copy in ${appName}, you can delete the downloaded file.`) : <code>{result.path}</code>}</p>
             <div className="row actions"><button className="link inline" onClick={() => setView({ name: 'guide' })}>{t('Anderes ffmpeg verwenden …', 'Use another ffmpeg …')}</button>
                 <span className="right" /><button className="primary" onClick={onClose}>{t('Weiter', 'Continue')}</button></div>
@@ -106,16 +107,16 @@ export const FfmpegDialog = ({ appName, reason, doneText, system, current, onCha
         const again = () => void select(result.path)
         const problem = problemOf(result.state)
         if (problem === 'blocked' && mac) return [t('macOS hat ffmpeg blockiert', 'macOS has blocked ffmpeg'), <>
-            <Message icon="!" kind="warn">{t('Das kommt bei Programmen aus dem Internet vor. Du kannst ffmpeg einmal erlauben:', 'This happens with programs from the internet. You can allow ffmpeg once:')}</Message>
+            <Message icon="shield-alert" kind="warn">{t('Das kommt bei Programmen aus dem Internet vor. Du kannst ffmpeg einmal erlauben:', 'This happens with programs from the internet. You can allow ffmpeg once:')}</Message>
             <ol className="steps">
-                <li><button className="primary" onClick={() => window.open(MAC_PRIVACY_SETTINGS)}>{t('Systemeinstellungen öffnen', 'Open System Settings')} ↗</button></li>
+                <li><button className="primary" onClick={() => window.open(MAC_PRIVACY_SETTINGS)}>{t('Systemeinstellungen öffnen', 'Open System Settings')}<Icon name="external-link" /></button></li>
                 <li>{t('Unter „Datenschutz & Sicherheit“ nach unten gehen. Bei ffmpeg auf „Dennoch öffnen“ klicken.', 'Scroll down in “Privacy & Security”. Click “Open Anyway” at ffmpeg.')}</li>
                 <li><button onClick={again}>{t('Erneut prüfen', 'Check again')}</button></li>
             </ol>
             {actions(<span key="l">{later}</span>)}
         </>]
         if (problem === 'blocked') return [t('ffmpeg ist blockiert', 'ffmpeg is blocked'), <>
-            <Message icon="!" kind="warn">{t('Dein Computer lässt ffmpeg nicht starten. Ein Virenscanner kann der Grund sein.', 'Your computer does not let ffmpeg start. A virus scanner may be the reason.')}</Message>
+            <Message icon="shield-alert" kind="warn">{t('Dein Computer lässt ffmpeg nicht starten. Ein Virenscanner kann der Grund sein.', 'Your computer does not let ffmpeg start. A virus scanner may be the reason.')}</Message>
             {actions(<span key="l">{later}</span>, <button key="a" className="primary" onClick={again}>{t('Erneut prüfen', 'Check again')}</button>)}
         </>]
 
@@ -125,7 +126,7 @@ export const FfmpegDialog = ({ appName, reason, doneText, system, current, onCha
                 ? [t('Diesem ffmpeg fehlt ein Teil', 'A part of this ffmpeg is missing'), <>{t('Von ffmpeg gibt es mehrere Ausgaben. Diese kann keine H.264-Videos schreiben. Bitte genau diese Datei laden:', 'There are several editions of ffmpeg. This one cannot write H.264 videos. Please download exactly this file:')}<br />{file}</>]
                 : [t('Das passt nicht', 'This file does not fit'), <>{t('In', 'In')} <strong>{result.path.split(/[\\/]/).at(-1)}</strong> {t('ist kein Programm, das auf diesem Computer startet. Bitte genau diese Datei laden:', 'there is no program that starts on this computer. Please download exactly this file:')}<br />{file}</>]
         return [title, <>
-            <Message icon="✕" kind="warn">{text}</Message>
+            <Message icon="circle-x" kind="bad">{text}</Message>
             {actions(<span key="l">{later}</span>, <span key="p">{page}</span>)}
         </>]
     }

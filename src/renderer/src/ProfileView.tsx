@@ -99,7 +99,7 @@ export const ProfileView = ({ candidate }: { candidate: Candidate }) => {
             {current && <div className="numbers"><b>{km(current.distance)}</b><b>{num(current.gradient, 1)} %</b><b>{num(current.ele)} m</b><b>{num(current.kmh, 1)} km/h</b><small>{duration(current.ms / 1000)} / {duration(plan!.route!.duration)}</small></div>}
             <ul className="legend right" aria-label={t('Steigung', 'Gradient')}>{GRADIENTS.map(g => <li key={g.color}><i style={{ background: g.color }} />{g.label}</li>)}</ul>
         </div>
-        <div className="canvas">
+        <div className="canvas" data-hint={t('Klick in das Profil: dorthin springen', 'Click the profile: go there')}>
             <canvas ref={canvas} style={{ width: size.w, height: size.h }} aria-label={t('Höhenprofil und Geschwindigkeit des Videos', 'Elevation profile and speed of the video')}
                 onPointerDown={e => { canvas.current!.setPointerCapture(e.pointerId); jump(e) }} onPointerMove={e => { setHover(position(e)); if (e.buttons & 1) jump(e) }} onPointerLeave={() => setHover(undefined)} />
             {h && <span className="tip" style={{ left: Math.min(size.w - 260, hover! + 12) }}>{km(h.distance)} · {num(h.ele)} m · {num(h.gradient, 1)} % · {num(h.kmh, 1)} km/h</span>}

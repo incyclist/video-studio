@@ -8,7 +8,7 @@ For every video you get **XML (`<gpx-import>`) + MP4 + GPX + preview image**. Th
 Video Studio needs [ffmpeg](https://ffmpeg.org), a free program that reads and writes videos. The installers do not contain it.
 An installed ffmpeg (5 or newer, with H.264 encoder) is found automatically. Otherwise the app asks for it when you add the first recording:
 open the download page, load the file that is named there, and choose it or drop it on the dialog. This is needed only once.
-The dialog can also search again or use an installed program that you choose, and the button *ffmpeg …* changes the choice later.
+The dialog can also search again or use an installed program that you choose, and *Help → ffmpeg …* changes the choice later.
 
 ## Using it
 

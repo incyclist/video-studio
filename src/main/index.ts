@@ -2,12 +2,14 @@ import { createReadStream } from 'node:fs'
 import { access, readFile, stat, statfs, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { Readable } from 'node:stream'
-import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, session, shell } from 'electron'
+import icon from '../../build/icon.png?asset'
 import { Autosave, type Origin } from './autosave'
 import { MAC_PRIVACY_SETTINGS } from '../core/ffmpegGuide'
 import { CancelledError, setFfmpegPath } from './ffmpeg'
 import { FfmpegSetup, programFolder, usualPlaces } from './ffmpegSetup'
 import { exportCandidates, exportedFiles, type ExportJob } from './exporter'
+import { type MenuState, setMenu } from './menu'
 import { createProxy, expandFolders, measureMotion, scanVideos } from './media'
 import { previewPicture } from './picture'
 import { terrainElevations } from './terrain'
@@ -96,6 +98,7 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
         if (!/\.gpx$/i.test(file)) throw new Error('Not a GPX file')
         return readFile(file, 'utf8')
     },
+    setMenu: (state: MenuState) => setMenu(state, action => window?.webContents.send('menu', action)),
     ffmpeg: (again?: boolean) => ffmpegSetup().state(again),
     chooseFfmpeg: async (installed?: boolean) => {
         const [file] = await choose(installed
@@ -137,10 +140,9 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
 
 const createWindow = async () => {
     window = new BrowserWindow({
-        width: 1500, height: 950, minWidth: 1100, minHeight: 700, backgroundColor: '#14181d', title: 'Incyclist Video Studio',
+        width: 1500, height: 950, minWidth: 1100, minHeight: 700, backgroundColor: '#121417', title: 'Incyclist Video Studio', icon,
         webPreferences: { preload: path.join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true }
     })
-    window.removeMenu()
     window.webContents.setWindowOpenHandler(({ url }) => {
         if (url.startsWith('https://') || url === MAC_PRIVACY_SETTINGS) void shell.openExternal(url)
         return { action: 'deny' }
@@ -163,6 +165,8 @@ const createWindow = async () => {
 }
 
 void app.whenReady().then(() => {
+    nativeTheme.themeSource = 'dark'
+    app.setAboutPanelOptions({ applicationName: 'Incyclist Video Studio', applicationVersion: app.getVersion(), website: 'https://incyclist.com', iconPath: icon })
     protocol.handle('media', req => serveMedia(req).catch(() => new Response('not found', { status: 404 })))
     // the tile server of OpenStreetMap wants to know which application is asking
     session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['https://tile.openstreetmap.org/*'] }, (details, done) =>

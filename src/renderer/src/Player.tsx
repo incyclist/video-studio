@@ -3,10 +3,9 @@ import { locate } from '../../core/job'
 import { keptIntervals } from '../../core/suggest'
 import { gradientAt } from '../../core/track'
 import { clock, num, t } from './i18n'
+import { Icon } from './Icon'
 import { openPlaceMenu } from './Menu'
 import { activeCandidate, currentSample, endHere, ffmpegMissing, fullRange, seek, sinceZero, startHere, toggleCut, useStudio } from './store'
-
-const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d={d} fill="currentColor" /></svg>
 
 export const Player = () => {
     const { time, playing, skipCuts, placements, project, media, track, tab, step, activeId, speed, started } = useStudio()
@@ -72,21 +71,22 @@ export const Player = () => {
             <video ref={video} muted playsInline preload="auto" style={{ visibility: location && source?.url ? 'visible' : 'hidden' }} />
             {!location && <p className="overlay">{placements.length ? t('Kamera war hier aus', 'Camera was off here') : t('Noch keine Aufnahme geladen', 'No recording loaded yet')}</p>}
             {location && !source?.url && <p className="overlay">{source?.error ?? (noFfmpeg ? t('Die Vorschau braucht ffmpeg', 'The preview needs ffmpeg') : `${t('Vorschau wird erstellt', 'Creating the preview')} … ${num((source?.progress ?? 0) * 100)} %`)}</p>}
-            {cut && <button className={`badge cut ${cut.enabled ? 'on' : ''}`} onClick={() => toggleCut(cut.id)}>{cut.enabled ? `✂ ${t('wird entfernt', 'will be removed')} · ${t('behalten', 'keep')}` : `${t('Stopp', 'Stop')} · ✂ ${t('entfernen', 'remove')}`}</button>}
+            {cut && <button className={`badge cut ${cut.enabled ? 'on' : ''}`} onClick={() => toggleCut(cut.id)}><Icon name="scissors" />{cut.enabled ? `${t('wird entfernt', 'will be removed')} · ${t('behalten', 'keep')}` : `${t('Stopp', 'Stop')} · ${t('entfernen', 'remove')}`}</button>}
             {s && <span className="badge values">{num(s.speed * 3.6, 1)} km/h · {num(s.ele)} m · {num(slope, 1)} %</span>}
         </div>
         <div className="controls">
-            <button className="icon" title={t('Start/Pause (Leertaste)', 'Play/pause (space)')} disabled={!placements.length} onClick={() => useStudio.setState({ playing: !playing })}>
-                <Icon d={playing ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M7 4l13 8-13 8z'} />
-            </button>
-            {[-10, -1, 1, 10].map(d => <button key={d} onClick={() => seek(time + d, true)}>{d > 0 ? '+' : '−'}{Math.abs(d)} s</button>)}
-            <button title={t('Einzelbild (Alt+Pfeil)', 'Single frame (Alt+arrow)')} onClick={() => seek(time + 1 / 30, true)}>+1 {t('Bild', 'frame')}</button>
-            {!testing && <label><input type="checkbox" checked={skipCuts} onChange={e => useStudio.setState({ skipCuts: e.target.checked })} />{t('Schnitte überspringen', 'Skip cuts')}</label>}
             <output>{track || placements.length ? <>{sinceZero(time)} <small>{clock(time)}</small></> : '–:––'}</output>
-            {tab === 'candidates' && !testing && track && <span className="row edges">
-                <button onClick={() => startHere()}>{t('Video hier starten', 'Start video here')}</button>
-                <button className={started !== undefined && !activeId ? 'primary' : ''} disabled={!activeId && started === undefined} onClick={() => endHere()}>{t('Video hier beenden', 'End video here')}</button>
-            </span>}
+            <div className="transport">
+                {[-10, -1].map(d => <button key={d} className="ghost" onClick={() => seek(time + d, true)}><Icon name="chevron-left" />{-d} s</button>)}
+                <button className="play" title={t('Start/Pause (Leertaste)', 'Play/pause (space)')} aria-label={playing ? t('Pause', 'Pause') : t('Abspielen', 'Play')} disabled={!placements.length} onClick={() => useStudio.setState({ playing: !playing })}><Icon name={playing ? 'pause' : 'play'} /></button>
+                {[1, 10].map(d => <button key={d} className="ghost" onClick={() => seek(time + d, true)}>{d} s<Icon name="chevron-right" /></button>)}
+                <button className="ghost" title={t('Einzelbild (Alt+Pfeil)', 'Single frame (Alt+arrow)')} onClick={() => seek(time + 1 / 30, true)}><Icon name="step-forward" />{t('Bild', 'Frame')}</button>
+            </div>
+            {!testing && <label><input type="checkbox" checked={skipCuts} onChange={e => useStudio.setState({ skipCuts: e.target.checked })} />{t('Schnitte überspringen', 'Skip cuts')}</label>}
+            {tab === 'candidates' && !testing && track && <div className="edges">
+                <button onClick={() => startHere()}><Icon name="log-in" />{t('Video hier starten', 'Start video here')}</button>
+                <button className={started !== undefined && !activeId ? 'primary' : ''} disabled={!activeId && started === undefined} title={!activeId && started === undefined ? t('Zuerst ein Video starten', 'Start a video first') : undefined} onClick={() => endHere()}><Icon name="log-out" />{t('Video hier beenden', 'End video here')}</button>
+            </div>}
         </div>
     </section>
 }

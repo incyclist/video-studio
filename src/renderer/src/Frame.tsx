@@ -56,6 +56,8 @@ export const StatusBar = () => {
         window.addEventListener('pointerover', over)
         return () => window.removeEventListener('pointerover', over)
     }, [])
+    // the text is in the old language until the mouse moves
+    useEffect(() => setHint(undefined), [getLang()])
     const files = recordings.flatMap(r => r.chapters).map(c => media[c.path]).filter(m => !m?.error)
     const preview = files.length ? files.reduce((s, m) => s + (m?.progress ?? 0), 0) / files.length : 1
     const work: [string, number] | undefined = exportProgress ? [t('Export läuft', 'Exporting'), exportProgress.overall] : preview < 1 && !noFfmpeg ? [t('Vorschau wird erstellt', 'Creating the preview'), preview] : undefined

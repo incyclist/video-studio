@@ -18,13 +18,17 @@ const solutionText = (s: Solution) => ({
     linear: t('Geschwindigkeit linear machen', 'Make the speed linear'), cut: t('Herausschneiden', 'Cut out'), marker: t('Cut-Marker setzen', 'Set a cut marker'), keep: t('So lassen', 'Leave as it is')
 }[s])
 
-export const STATES = { open: { sign: '!', color: '#f0a83c' }, solved: { sign: '✓', color: '#6fd19b' }, kept: { sign: '–', color: '#93a1af' } }
+/** The shapes differ as well as the colours, the same as in the timeline */
+const Mark = ({ state }: { state: Issue['state'] }) => <svg className={`mark ${state}`} viewBox="0 0 22 22" width={22} height={22} aria-hidden>
+    {state === 'open' ? <><path d="M11 0l11 11-11 11L0 11z" /><text x={11} y={15.5} textAnchor="middle">!</text></> : <><circle cx={11} cy={11} r={8} /><path className="sign" d={state === 'solved' ? 'M7 11l3 3 5-6' : 'M7 11h8'} /></>}
+</svg>
+
 export const stateText = (i: Issue) => i.state === 'open' ? `${t('Empfehlung', 'Recommended')}: ${solutionText(i.recommended)}` : `${t('Erledigt', 'Done')}: ${solutionText(i.tried.at(-1)!)}`
 
 export const issueMenu = (i: Issue): MenuItem[] => [
     ...i.options.filter(s => i.state === 'open' || s !== i.tried.at(-1)).sort((a, b) => Number(b === i.recommended) - Number(a === i.recommended)).map(s => ({
         label: solutionText(s), run: () => solveIssues([i], s),
-        hint: i.state === 'open' && s === i.recommended ? t('empfohlen', 'recommended') : s === 'keep' ? t('ablehnen', 'dismiss') : i.tried.includes(s) ? t('schon versucht', 'tried already') : undefined
+        separate: s === 'keep', hint: i.state === 'open' && s === i.recommended ? t('empfohlen', 'recommended') : s === 'keep' ? t('ablehnen', 'dismiss') : i.tried.includes(s) ? t('schon versucht', 'tried already') : undefined
     })),
     ...i.state === 'open' ? [] : [{ label: t('Wieder öffnen', 'Open again'), run: () => reopenIssue(i) }]
 ]
@@ -35,7 +39,7 @@ const Task = ({ issue: i, onDecide }: { issue: Issue, onDecide: (s?: Solution) =
     const selected = i.id === issueId
     useEffect(() => { if (selected) card.current!.scrollIntoView({ block: 'nearest' }) }, [selected])
     return <div ref={card} className={`card task ${i.state} ${selected ? 'selected' : ''}`}>
-        <button className="link" onClick={() => showIssue(i)}><i style={{ background: STATES[i.state].color }}>{STATES[i.state].sign}</i><span>{issueText(i)}<small>{sinceZero(i.t0)} · {km(currentSample(track, i.t0)!.dist)}</small></span></button>
+        <button className="link" onClick={() => showIssue(i)}><Mark state={i.state} /><span>{issueText(i)}<small>{sinceZero(i.t0)} · {km(currentSample(track, i.t0)!.dist)}</small></span></button>
         {open && i.tried.length > 0 && <small className="warn">{t('Noch nicht behoben mit', 'Not solved yet by')}: {i.tried.map(solutionText).join(', ')}</small>}
         <small>{stateText(i)}</small>
         <div className="row wrap">

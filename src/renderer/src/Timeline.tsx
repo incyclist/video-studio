@@ -1,26 +1,43 @@
-import { type MouseEvent, type PointerEvent, useEffect, useRef, useState } from 'react'
+import { type MouseEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from 'react'
 import type { Issue } from '../../core/issues'
 import { gradientAt } from '../../core/track'
 import type { Cut, Interval } from '../../core/types'
-import { gradientColor } from './gradient'
+import { COLORS as C, gradientColor } from './gradient'
+import { drawIcon } from './Icon'
 import { clock, duration, km, num, t } from './i18n'
 import {
     addCandidate, addCut, closeCandidate, currentSample, endGroup, fullRange, matchTime, openCandidate, seek, setEdge, setStep, setView, showIssue, sinceZero, timeZero, toggleCut, updateCut, useStudio, viewRange
 } from './store'
 import { openCutMenu, openMenu, openPlaceMenu } from './Menu'
-import { issueMenu, issueText, STATES, stateText } from './Tasks'
+import { issueMenu, issueText, stateText } from './Tasks'
 import { usePlan } from './widgets'
 
-const RULER = 18, CANDIDATES = 24, CLIPS = 16, STOPS = 20, GAP = 4
-const CLIP_Y = RULER + CANDIDATES + GAP, STOP_Y = CLIP_Y + CLIPS + GAP, ISSUE_Y = STOP_Y + STOPS + GAP
-const ISSUE_R = 8, ISSUES = 2 * ISSUE_R + GAP
+const RULER = 20, CANDIDATES = 22, CLIPS = 17, STOPS = 22, GAP = 4
+const CLIP_Y = RULER + CANDIDATES + GAP, STOP_Y = CLIP_Y + CLIPS + GAP, TOP = STOP_Y + STOPS + GAP
+const ISSUE_R = 11
 /** stops stay large enough to be clicked when zoomed out */
 const CHIP = 18
 const EDGE = 5
 
-const C = { text: '#93a1af', grid: '#2a323b', candidate: '#1f9d55', off: '#4b5661', clip: '#1d7fd1', cut: '#8a96a3', speed: '#5dade2', ele: '#e6ebf0', raw: '#c0392b', select: '#7cc0f5', cursor: '#ffffff' }
-
 type Drag = { kind: 'select', from: number } | { kind: 'edge', id: string, type: 'cut' | 'candidate', edge: 't0' | 't1' } | { kind: 'pan', x: number, view: Interval }
+
+const drawMark = (g: CanvasRenderingContext2D, state: Issue['state'], x: number, y: number, selected: boolean) => {
+    g.beginPath()
+    if (state === 'open') { g.moveTo(x, y - ISSUE_R); g.lineTo(x + ISSUE_R, y); g.lineTo(x, y + ISSUE_R); g.lineTo(x - ISSUE_R, y); g.closePath() }
+    else g.arc(x, y, ISSUE_R - 3, 0, 2 * Math.PI)
+    g.fillStyle = { open: C.accent, solved: C.good, kept: C.panel }[state]; g.fill()
+    g.strokeStyle = selected ? C.focus : state === 'kept' ? C.cut : C.app; g.lineWidth = selected ? 2 : 1.5; g.stroke()
+    if (state === 'solved') { drawIcon(g, 'check', x, y, 13, C.app); return }
+    if (state === 'kept') { g.fillStyle = C.cut; g.fillRect(x - 4, y - 1, 8, 2); return }
+    g.save(); g.fillStyle = C.onAccent; g.font = '800 13px system-ui, sans-serif'; g.textAlign = 'center'; g.fillText('!', x, y + 1); g.restore()
+}
+
+/** the current position: a line with a handle */
+export const drawPosition = (g: CanvasRenderingContext2D, x: number, height: number) => {
+    g.fillStyle = C.position
+    g.beginPath(); g.moveTo(x - 6, 0); g.lineTo(x + 6, 0); g.lineTo(x + 6, 8); g.lineTo(x, 14); g.lineTo(x - 6, 8); g.fill()
+    g.fillRect(x - 0.75, 8, 1.5, height - 8)
+}
 
 export const Timeline = () => {
     const state = useStudio()
@@ -30,7 +47,6 @@ export const Timeline = () => {
     const shown = <T extends Interval>(list: T[]) => active ? list.filter(i => i.t0 < active.t1 && i.t1 > active.t0) : list
     const cuts = shown(project.cuts)
     const plan = usePlan(active), issues = plan?.issues ?? []
-    const TOP = ISSUE_Y + (issues.length ? ISSUES : 0)
     const canvas = useRef<HTMLCanvasElement>(null)
     const drag = useRef<Drag>(undefined)
     const downX = useRef(0)
@@ -43,7 +59,16 @@ export const Timeline = () => {
         const a = x(c.t0), b = x(c.t1), missing = Math.max(0, CHIP - (b - a)) / 2
         return { a: a - missing, b: b + missing }
     }
-    const chartH = (size.h - TOP - GAP) / 2
+    /** next to a stop, not on it: both must stay visible and clickable */
+    const issueX = (i: Issue) => cuts.map(chip).sort((a, b) => a.a - b.a).reduce((px, c) => px > c.a - ISSUE_R && px < c.b + ISSUE_R ? c.b + ISSUE_R + 1 : px, x((i.t0 + i.t1) / 2))
+    const speedY = TOP, speedH = size.h < 200 ? 40 : 58, eleY = speedY + speedH + 6, eleH = size.h - eleY - 2
+    const limits = useMemo(() => {
+        if (!track) return undefined
+        let max = 1, low = Infinity, high = -Infinity
+        const first = Math.max(0, Math.floor(view.t0 - track.t0)), last = Math.min(track.dist.length - 1, Math.ceil(view.t1 - track.t0))
+        for (let i = first; i <= last; i++) { max = Math.max(max, track.speed[i] * 3.6); low = Math.min(low, track.ele[i]); high = Math.max(high, track.ele[i]) }
+        return { max: Math.min(100, Math.ceil(max / 10) * 10), low, high }
+    }, [track, view])
 
     useEffect(() => {
         const observer = new ResizeObserver(([e]) => setSize({ w: Math.floor(e.contentRect.width), h: Math.floor(e.contentRect.height) }))
@@ -75,7 +100,7 @@ export const Timeline = () => {
         const g = el.getContext('2d')!
         g.scale(dpr, dpr)
         g.clearRect(0, 0, size.w, size.h)
-        g.font = '11px system-ui, sans-serif'
+        g.font = '12px system-ui, sans-serif'
         g.textBaseline = 'middle'
         const range = fullRange()
         if (range.t1 - range.t0 <= 1) return
@@ -87,10 +112,26 @@ export const Timeline = () => {
             g.fillRect(a, y, Math.max(1, b - a), h)
             return { a, w: b - a }
         }
-        const label = (text: string, a: number, w: number, y: number) => {
+        const bar = (i: Interval, y: number, h: number, color: string) => {
+            const a = Math.max(-6, x(i.t0)), b = Math.min(size.w + 6, x(i.t1))
+            if (b < 0 || a > size.w) return undefined
+            g.beginPath(); g.roundRect(a, y, Math.max(1, b - a), h, 4)
+            g.fillStyle = color; g.fill()
+            return { a, w: b - a }
+        }
+        const hatch = (i: Interval, y: number, h: number) => {
+            const a = Math.max(-h, x(i.t0)), b = Math.min(size.w + h, x(i.t1))
+            if (b < 0 || a > size.w) return
+            g.save(); g.beginPath(); g.rect(a, y, b - a, h); g.clip()
+            g.globalAlpha = 0.22; g.fillStyle = C.cut; g.fillRect(a, y, b - a, h)
+            g.globalAlpha = 0.6; g.strokeStyle = C.cut; g.lineWidth = 1.5; g.beginPath()
+            for (let px = Math.floor((a - h) / 9) * 9; px < b; px += 9) { g.moveTo(px, y + h); g.lineTo(px + h, y) }
+            g.stroke(); g.restore()
+        }
+        const label = (text: string, a: number, w: number, y: number, color = C.position) => {
             if (w < 24) return
             g.save(); g.beginPath(); g.rect(a, y - 10, w - 4, 20); g.clip()
-            g.fillStyle = '#fff'; g.fillText(text, Math.max(a, 0) + 6, y); g.restore()
+            g.fillStyle = color; g.fillText(text, Math.max(a, 0) + 8, y); g.restore()
         }
 
         // ruler
@@ -98,37 +139,34 @@ export const Timeline = () => {
         const zero = timeZero()
         for (let s = Math.ceil((view.t0 - zero) / step) * step; zero + s <= view.t1; s += step) {
             const px = x(zero + s)
-            g.fillStyle = C.grid; g.fillRect(px, RULER - 4, 1, size.h)
-            g.fillStyle = C.text; g.fillText(sinceZero(zero + s), px + 4, RULER / 2)
+            g.fillStyle = C.line; g.fillRect(px, 4, 1, size.h)
+            g.fillStyle = C.muted; g.fillText(sinceZero(zero + s), px + 4, RULER / 2)
         }
         for (const c of active ? [active] : project.candidates) {
-            const b = box(c, RULER, CANDIDATES, c.enabled || c.id === active?.id ? C.candidate : C.off)
+            const used = c.enabled || c.id === active?.id, b = bar(c, RULER, CANDIDATES, used ? C.video : C.selected)
             if (!b) continue
-            label(c.name, b.a, b.w, RULER + CANDIDATES / 2)
-            for (const p of c.parts) box(p, RULER + CANDIDATES - 4, 3, '#fff')
-            if (c.id === active?.id) { g.strokeStyle = C.cursor; g.lineWidth = 2; g.strokeRect(b.a + 1, RULER + 1, b.w - 2, CANDIDATES - 2) }
+            label(c.name, b.a, b.w, RULER + CANDIDATES / 2, used ? C.position : C.muted)
+            for (const p of c.parts) box(p, RULER + CANDIDATES - 4, 3, C.position)
+            if (c.id === active?.id) { g.beginPath(); g.roundRect(b.a + 1, RULER + 1, Math.max(1, b.w - 2), CANDIDATES - 2, 4); g.strokeStyle = C.focus; g.lineWidth = 2; g.stroke() }
         }
         if (started !== undefined && !active) {
             // the video that has no end yet
-            const b = box({ t0: started, t1: Math.max(started, time) }, RULER, CANDIDATES, '#1d4f7c')
+            const b = box({ t0: started, t1: Math.max(started, time) }, RULER, CANDIDATES, C.app)
             if (b) {
-                g.strokeStyle = C.select; g.lineWidth = 2; g.setLineDash([5, 4]); g.strokeRect(b.a + 1, RULER + 1, Math.max(1, b.w - 2), CANDIDATES - 2); g.setLineDash([])
+                g.strokeStyle = C.focus; g.lineWidth = 2; g.setLineDash([5, 4]); g.strokeRect(b.a + 1, RULER + 1, Math.max(1, b.w - 2), CANDIDATES - 2); g.setLineDash([])
                 label(t('Neues Video', 'New video'), b.a, b.w, RULER + CANDIDATES / 2)
             }
         }
         placements.forEach((p, i) => {
             if (!shown([p]).length) return
-            const b = box({ t0: p.t0, t1: p.t1 - (view.t1 - view.t0) / size.w }, CLIP_Y, CLIPS, C.clip)
+            const b = bar({ t0: p.t0, t1: p.t1 - (view.t1 - view.t0) / size.w }, CLIP_Y, CLIPS, C.recording)
             if (b) label(`#${i + 1} ${p.rec.name}`, b.a, b.w, CLIP_Y + CLIPS / 2)
         })
-        g.textAlign = 'center'
-        for (const r of project.sync.references) if (shown([{ t0: r.t, t1: r.t }]).length) g.fillText('📍', x(r.t), CLIP_Y + 4)
-        g.textAlign = 'left'
+        for (const r of project.sync.references) if (shown([{ t0: r.t, t1: r.t }]).length) drawIcon(g, 'map-pin', x(r.t), CLIP_Y + CLIPS / 2 - 1, 18, C.position)
 
-        const speedY = TOP, eleY = TOP + chartH + GAP
-        if (track) {
-            const chart = (values: Float64Array, factor: number, min: number, max: number, top: number, color: string, fill: boolean) => {
-                const y = (v: number) => top + chartH - 3 - (Math.min(max, Math.max(min, v)) - min) / (max - min) * (chartH - 8)
+        if (track && limits) {
+            const chart = (values: Float64Array, factor: number, min: number, max: number, top: number, height: number, color: string, width: number) => {
+                const y = (v: number) => top + height - 2 - (Math.min(max, Math.max(min, v)) - min) / (max - min) * (height - 6)
                 g.beginPath()
                 const n = track.dist.length
                 for (let px = 0; px <= size.w; px++) {
@@ -136,70 +174,62 @@ export const Timeline = () => {
                     if (i < 0 || i > n - 1) continue
                     g.lineTo(px, y((values[k] + ((values[k + 1] ?? values[k]) - values[k]) * (i - k)) * factor))
                 }
-                g.strokeStyle = color; g.lineWidth = 1.5; g.stroke()
-                if (fill) { g.lineTo(Math.min(size.w, x(track.t1)), top + chartH); g.lineTo(Math.max(0, x(track.t0)), top + chartH); g.globalAlpha = 0.18; g.fillStyle = color; g.fill(); g.globalAlpha = 1 }
+                g.strokeStyle = color; g.lineWidth = width; g.stroke()
                 return y
             }
-            let max = 1, low = Infinity, high = -Infinity
-            const first = Math.max(0, Math.floor(view.t0 - track.t0)), last = Math.min(track.dist.length - 1, Math.ceil(view.t1 - track.t0))
-            for (let i = first; i <= last; i++) { max = Math.max(max, track.speed[i] * 3.6); low = Math.min(low, track.ele[i]); high = Math.max(high, track.ele[i]) }
-            const pad = Math.max(5, (high - low) * 0.1)
-            max = Math.min(100, Math.ceil(max / 10) * 10)
-            chart(track.speed, 3.6, 0, max, speedY, C.speed, true)
-            const y = chart(track.ele, 1, low - pad, high + pad, eleY, C.ele, false)
+            const { max, low, high } = limits, pad = Math.max(5, (high - low) * 0.1)
+            chart(track.speed, 3.6, 0, max, speedY, speedH, C.speed, 1.5)
+            g.fillStyle = C.line; g.fillRect(0, speedY + speedH + 2, size.w, 1)
+            const y = chart(track.ele, 1, low - pad, high + pad, eleY, eleH, C.position, 1.75)
             for (let px = 0; px <= size.w; px++) {
                 const i = Math.round(timeAt(px) - track.t0)
                 if (i < 0 || i >= track.dist.length) continue
                 const top = y(track.ele[i])
-                g.fillStyle = gradientColor(gradientAt(track, track.dist[i], 40)); g.globalAlpha = 0.85; g.fillRect(px, top + 1, 1, eleY + chartH - top - 1)
+                g.fillStyle = gradientColor(gradientAt(track, track.dist[i], 40)); g.fillRect(px, top + 1, 1, eleY + eleH - top - 1)
             }
-            g.globalAlpha = 1
             for (const c of project.corrections) {
                 if (c.kind !== 'climb-start' && c.kind !== 'climb-end') continue
                 const px = x(c.t), dir = c.kind === 'climb-start' ? 1 : -1
-                g.fillStyle = '#fff'; g.fillRect(px - 0.5, eleY, 1, chartH)
+                g.fillStyle = C.position; g.fillRect(px - 0.5, eleY, 1, eleH)
                 g.beginPath(); g.moveTo(px, eleY + 2); g.lineTo(px + 9 * dir, eleY + 7); g.lineTo(px, eleY + 12); g.fill()
             }
             g.beginPath()
             const every = Math.max(1, Math.floor(points.length * (view.t1 - view.t0) / (range.t1 - range.t0) / size.w / 2))
             points.forEach((p, i) => { if (i % every === 0 && p.ele !== undefined && p.t >= view.t0 && p.t <= view.t1) g.lineTo(x(p.t), y(p.ele)) })
-            g.strokeStyle = C.raw; g.globalAlpha = 0.55; g.lineWidth = 1; g.stroke(); g.globalAlpha = 1
+            g.strokeStyle = C.muted; g.lineWidth = 1; g.setLineDash([3, 3]); g.stroke(); g.setLineDash([])
             // the cleaned profile on top
-            chart(track.ele, 1, low - pad, high + pad, eleY, C.ele, false)
-            g.fillStyle = C.text
-            g.fillText(`${num(max)} km/h`, 6, speedY + 8)
-            g.fillText(`${num(high)} m`, 6, eleY + 8); g.fillText(`${num(low)} m`, 6, eleY + chartH - 8)
+            chart(track.ele, 1, low - pad, high + pad, eleY, eleH, C.position, 1.75)
         }
         for (const c of cuts) {
-            if (c.enabled) { g.globalAlpha = 0.28; box(c, TOP, size.h - TOP, C.cut); g.globalAlpha = 1 }
+            if (c.enabled) hatch(c, TOP, size.h - TOP)
             const { a, b } = chip(c)
             if (b < 0 || a > size.w) continue
             g.beginPath(); g.roundRect(a + 1, STOP_Y + 1, b - a - 2, STOPS - 2, 4)
             if (c.enabled) { g.fillStyle = C.cut; g.fill() }
-            else { g.strokeStyle = C.cut; g.lineWidth = 1.5; g.stroke() }
-            if (c.id === selectedId) { g.strokeStyle = C.cursor; g.lineWidth = 2; g.stroke() }
-            g.fillStyle = c.enabled ? '#14181d' : C.cut; g.textAlign = 'center'; g.fillText(c.enabled ? '✂' : '⏸', (a + b) / 2, STOP_Y + STOPS / 2 + 1); g.textAlign = 'left'
+            else { g.fillStyle = C.panel; g.fill(); g.strokeStyle = C.cut; g.lineWidth = 1.5; g.stroke() }
+            if (c.id === selectedId) { g.strokeStyle = C.focus; g.lineWidth = 2; g.stroke() }
+            drawIcon(g, c.enabled ? 'scissors' : 'pause', (a + b) / 2, STOP_Y + STOPS / 2, 13, c.enabled ? C.app : C.text)
         }
-        g.textAlign = 'center'
-        // the selected one last: on top
-        for (const i of [...issues].sort((a, b) => Number(a.id === issueId) - Number(b.id === issueId))) {
-            const { sign, color } = STATES[i.state], px = x((i.t0 + i.t1) / 2), py = ISSUE_Y + ISSUE_R
-            if (i.id === issueId) { g.globalAlpha = 0.3; box(i, TOP, size.h - TOP, color); g.globalAlpha = 1 }
-            if (px < -ISSUE_R || px > size.w + ISSUE_R) continue
-            g.beginPath(); g.arc(px, py, ISSUE_R - 1, 0, 2 * Math.PI)
-            g.fillStyle = color; g.fill()
-            g.strokeStyle = i.id === issueId ? C.cursor : '#1b2128'; g.lineWidth = 2; g.stroke()
-            g.fillStyle = '#14181d'; g.font = '700 11px system-ui, sans-serif'; g.fillText(sign, px, py + 0.5); g.font = '11px system-ui, sans-serif'
-        }
-        g.textAlign = 'left'
         if (active) {
             g.globalAlpha = 0.6
-            box({ t0: view.t0 - 1, t1: active.t0 }, CLIP_Y, size.h - CLIP_Y, '#14181d'); box({ t0: active.t1, t1: view.t1 + 1 }, CLIP_Y, size.h - CLIP_Y, '#14181d')
+            box({ t0: view.t0 - 1, t1: active.t0 }, CLIP_Y, size.h - CLIP_Y, C.app); box({ t0: active.t1, t1: view.t1 + 1 }, CLIP_Y, size.h - CLIP_Y, C.app)
             g.globalAlpha = 1
         }
-        if (selection) { g.globalAlpha = 0.3; box(selection, RULER, size.h - RULER, C.select); g.globalAlpha = 1 }
-        g.fillStyle = C.cursor; g.fillRect(x(time) - 0.5, 0, 1.5, size.h)
-    }, [track, points, placements, project, time, view, selection, selectedId, size, active, plan, issueId, started])
+        if (selection) {
+            g.globalAlpha = 0.15; box(selection, RULER, size.h - RULER, C.focus); g.globalAlpha = 1
+            g.fillStyle = C.focus
+            for (const edge of [selection.t0, selection.t1]) g.fillRect(x(edge) - 1, RULER, 2, size.h - RULER)
+        }
+        drawPosition(g, x(time), size.h)
+        // the selected one last: on top
+        for (const i of [...issues].sort((a, b) => Number(a.id === issueId) - Number(b.id === issueId))) {
+            const px = issueX(i), py = STOP_Y + STOPS / 2, color = { open: C.accent, solved: C.good, kept: C.cut }[i.state], a = x(i.t0), w = Math.max(3, x(i.t1) - a)
+            if (i.id === issueId) { g.globalAlpha = 0.12; box(i, TOP, size.h - TOP, color); g.globalAlpha = 1 }
+            if (i.state === 'open' || i.id === issueId) { g.strokeStyle = color; g.lineWidth = 1; g.setLineDash([4, 3]); g.strokeRect(a, TOP + 0.5, w, size.h - TOP - 1); g.setLineDash([]) }
+            if (px < -ISSUE_R || px > size.w + ISSUE_R) continue
+            drawMark(g, i.state, px, py, i.id === issueId)
+        }
+    }, [track, points, placements, project, time, view, selection, selectedId, size, limits, active, plan, issueId, started])
 
     const edgeOf = (px: number, i: Interval) => Math.abs(px - x(i.t0)) <= EDGE ? 't0' as const : Math.abs(px - x(i.t1)) <= EDGE ? 't1' as const : undefined
     const hit = (px: number, py: number): { id: string, type: 'cut' | 'candidate', chip?: boolean, edge?: 't0' | 't1' } | undefined => {
@@ -221,9 +251,9 @@ export const Timeline = () => {
     }
 
     const issueAt = (px: number, py: number) => {
-        if (tool === 'match' || py < ISSUE_Y || py >= TOP) return undefined
-        const distance = (i: Issue) => Math.abs(px - x((i.t0 + i.t1) / 2))
-        return issues.filter(i => distance(i) <= ISSUE_R + 2).sort((a, b) => distance(a) - distance(b))[0]
+        if (tool === 'match' || py < STOP_Y || py >= TOP) return undefined
+        const distance = (i: Issue) => Math.abs(px - issueX(i))
+        return issues.filter(i => distance(i) <= ISSUE_R).sort((a, b) => distance(a) - distance(b))[0]
     }
 
     const position = (e: MouseEvent) => {
@@ -300,6 +330,7 @@ export const Timeline = () => {
                     <button className="right" onClick={() => setView(selection)}>{t('Auswahl zeigen', 'Show selection')}</button>
                 </>
                 : <>
+                    <h2>{active ? active.name : t('Ganze Fahrt', 'Whole ride')}</h2>
                     <span className="muted">{issues.length ? t('Rechtsklick auf ! oder ✂: Lösung wählen · Klick auf ✂: Stopp entfernen oder behalten · Ziehen: Bereich wählen · Mausrad: Zoom', 'Right-click ! or ✂: choose a solution · click ✂: remove or keep a stop · drag: select a range · wheel: zoom') : track
                         ? t('✂ anklicken: Stopp entfernen oder behalten · Rechtsklick: Video starten oder beenden · Ziehen: Bereich wählen · Mausrad: Zoom · Umschalt+Mausrad: verschieben', 'Click ✂: remove or keep a stop · right-click: start or end a video · drag: select a range · wheel: zoom · shift+wheel: scroll')
                         : t('Hier erscheinen Geschwindigkeit und Höhenprofil', 'Speed and elevation will appear here')}</span>
@@ -307,10 +338,21 @@ export const Timeline = () => {
                     {active && <button onClick={closeCandidate}>{t('Zur ganzen Fahrt', 'Back to the whole ride')}</button>}
                 </>}
         </div>
+        <div className="tracks">
+        <div className="names">
+            <span style={{ top: RULER, height: CANDIDATES }}>{t('Videos', 'Videos')}</span>
+            <span style={{ top: CLIP_Y, height: CLIPS }}>{t('Aufnahmen', 'Recordings')}</span>
+            <span style={{ top: STOP_Y, height: STOPS }}>{active ? t('Stopps, Aufg.', 'Stops, tasks') : t('Stopps', 'Stops')}</span>
+            {limits && <>
+                <span style={{ top: speedY }}>{t('Tempo', 'Speed')}<br />0–{num(limits.max)} km/h</span>
+                <span style={{ top: eleY }}>{t('Höhe', 'Elevation')}<br />{num(limits.low)}–{num(limits.high)} m</span>
+            </>}
+        </div>
         <div className="canvas">
             <canvas ref={canvas} style={{ width: size.w, height: size.h }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={() => setHover(undefined)} onContextMenu={contextMenu} />
             {hover?.issue && <span className="tip" style={{ left: Math.max(0, Math.min(size.w - 380, hover.x + 12)) }}>{issueText(hover.issue)} · {stateText(hover.issue)}</span>}
             {hover && !hover.issue && h && <span className="tip" style={{ left: Math.min(size.w - 280, hover.x + 12) }}>{clock(hover.t)} · {km(h.dist)} · {num(h.speed * 3.6)} km/h · {num(h.ele)} m · {num(gradientAt(track!, h.dist), 1)} %</span>}
+        </div>
         </div>
     </section>
 }

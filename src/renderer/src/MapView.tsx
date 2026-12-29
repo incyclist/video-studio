@@ -5,7 +5,9 @@ import { intersect } from '../../core/intervals'
 import { keptIntervals } from '../../core/suggest'
 import { nearestTime, type RideTrack } from '../../core/track'
 import type { Interval } from '../../core/types'
+import { COLORS as C } from './gradient'
 import { duration, t } from './i18n'
+import { ICONS } from './Icon'
 import { openCutMenu, openPlaceMenu } from './Menu'
 import { addCorrection, currentSample, matchTime, seek, toggleCut, useStudio } from './store'
 
@@ -64,14 +66,14 @@ export const MapView = () => {
         const add = (range: Interval, style: L.PolylineOptions) => L.polyline(line(track, range), { interactive: false, ...style }).addTo(group)
         const open = tab === 'candidates' ? activeId : undefined, scope = open ? project.candidates.find(c => c.id === open) : undefined
         const visible = (i: Interval) => !scope || (i.t0 < scope.t1 && i.t1 > scope.t0)
-        if (showRaw) L.polyline(points.filter(p => visible({ t0: p.t, t1: p.t })).map(p => [p.lat, p.lng] as L.LatLngTuple), { color: '#c0392b', weight: 1.5, opacity: 0.75, interactive: false }).addTo(group)
-        add({ t0: track.t0, t1: track.t1 }, scope ? { color: '#5b6672', weight: 2, opacity: 0.8, dashArray: '2 5' } : { color: '#44505c', weight: 3, opacity: 0.8 })
-        for (const k of intersect(keptIntervals({ t0: track.t0, t1: track.t1 }, placements, []), scope ?? { t0: track.t0, t1: track.t1 })) add(k, { color: '#1d7fd1', weight: 4 })
-        for (const c of project.candidates.filter(c => scope ? c === scope : c.enabled)) for (const k of keptIntervals(c, placements, project.cuts)) add(k, { color: '#1f9d55', weight: 5 })
-        if (selection) add(selection, { color: '#7cc0f5', weight: 7, opacity: 0.8 })
+        if (showRaw) L.polyline(points.filter(p => visible({ t0: p.t, t1: p.t })).map(p => [p.lat, p.lng] as L.LatLngTuple), { color: C.recording, weight: 2, dashArray: '3 4', interactive: false }).addTo(group)
+        add({ t0: track.t0, t1: track.t1 }, scope ? { color: C.ride, weight: 2, opacity: 0.8, dashArray: '2 5' } : { color: C.ride, weight: 2, opacity: 0.8 })
+        for (const k of intersect(keptIntervals({ t0: track.t0, t1: track.t1 }, placements, []), scope ?? { t0: track.t0, t1: track.t1 })) add(k, { color: C.ride, weight: 4 })
+        for (const c of project.candidates.filter(c => scope ? c === scope : c.enabled)) for (const k of keptIntervals(c, placements, project.cuts)) add(k, { color: C.video, weight: 5 })
+        if (selection) add(selection, { color: C.focus, weight: 7, opacity: 0.8 })
         for (const c of project.cuts.filter(visible)) {
             const s = currentSample(track, (c.t0 + c.t1) / 2)!
-            L.circleMarker([s.lat, s.lng], { radius: 7, weight: 2, color: c.enabled ? '#14181d' : '#5b6672', fillColor: c.enabled ? '#8a96a3' : '#fff', fillOpacity: 1, bubblingMouseEvents: false })
+            L.circleMarker([s.lat, s.lng], { radius: 7, weight: 2, color: C.app, fillColor: c.enabled ? C.cut : C.position, fillOpacity: 1, bubblingMouseEvents: false })
                 .bindTooltip(`${duration(c.t1 - c.t0)} · ${c.enabled ? t('entfernt – Klick: behalten', 'removed – click: keep') : t('bleibt – Klick: entfernen', 'kept – click: remove')}`)
                 .on('click', () => {
                     // while a picture is being matched, a stop is a good place for it
@@ -82,7 +84,7 @@ export const MapView = () => {
         }
         for (const r of project.sync.references.filter(r => visible({ t0: r.t, t1: r.t }))) {
             const s = currentSample(track, r.t)!
-            L.marker([s.lat, s.lng], { interactive: false, icon: L.divIcon({ className: 'reference', html: '📍', iconSize: [22, 22], iconAnchor: [11, 21] }) }).addTo(group)
+            L.marker([s.lat, s.lng], { interactive: false, icon: L.divIcon({ className: 'reference', html: `<svg viewBox="0 0 24 24"><path d="${ICONS['map-pin']}" /></svg>`, iconSize: [26, 26], iconAnchor: [13, 24] }) }).addTo(group)
         }
     }, [track, points, placements, project.candidates, project.cuts, project.sync.references, selection, showRaw, tab, activeId])
 
@@ -90,7 +92,7 @@ export const MapView = () => {
     const running = started !== undefined && tab === 'candidates' && !activeId && time > started ? Math.floor(time) : undefined
     useEffect(() => {
         if (!track || running === undefined) return
-        const dashed = L.polyline(line(track, { t0: started!, t1: running }), { color: '#1d7fd1', weight: 6, dashArray: '4 9', interactive: false }).addTo(map.current!)
+        const dashed = L.polyline(line(track, { t0: started!, t1: running }), { color: C.video, weight: 6, dashArray: '4 9', interactive: false }).addTo(map.current!)
         return () => { dashed.remove() }
     }, [track, started, running])
 
@@ -125,7 +127,7 @@ export const MapView = () => {
     return <section className="map">
         <div ref={box} className={`leaflet ${tool}`} />
         {track && <div className="map-tools">
-            <label><input type="checkbox" checked={showRaw} onChange={e => setShowRaw(e.target.checked)} />{t('GPS-Rohdaten', 'Raw GPS')}</label>
+            <label><input type="checkbox" checked={showRaw} onChange={e => setShowRaw(e.target.checked)} />{t('GPS-Rohdaten', 'Raw GPS data')}</label>
             {tool === 'move' && <label>{t('Wirkung', 'Range')} ±{radius} s<input type="range" min={3} max={60} value={radius} onChange={e => setRadius(Number(e.target.value))} /></label>}
         </div>}
         {tool !== 'select' && <p className="hint">

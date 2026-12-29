@@ -126,7 +126,7 @@ export const MapView = () => {
     }, [tool, track, time])
 
     return <section className="map">
-        <div ref={box} className={`leaflet ${tool}`} />
+        <div ref={box} className={`leaflet ${tool}`} data-hint={tool === 'select' ? t('Klick: dorthin springen · Rechtsklick: Video starten oder beenden', 'Click: go there · Right-click: start or end a video') : undefined} />
         {track && <div className="map-tools">
             <label><input type="checkbox" checked={showRaw} onChange={e => setShowRaw(e.target.checked)} />{t('GPS-Rohdaten', 'Raw GPS data')}</label>
             {tool === 'move' && <label>{t('Wirkung', 'Range')} ±{radius} s<input type="range" min={3} max={60} value={radius} onChange={e => setRadius(Number(e.target.value))} /></label>}

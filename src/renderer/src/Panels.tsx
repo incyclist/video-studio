@@ -3,11 +3,13 @@ import { locate } from '../../core/job'
 import { GOOD_MATCH, outsideRide } from '../../core/sync'
 import { gradientAt } from '../../core/track'
 import type { Candidate, Interval } from '../../core/types'
-import { CandidateEditor, exportButtons } from './CandidateEditor'
+import { CandidateEditor, ExportButton, ExportResult } from './CandidateEditor'
 import { ExportSettingsForm } from './ExportSettings'
+import { chooseGpx, chooseVideoFolder, chooseVideos, Foot } from './Frame'
 import { clock, duration, km, num, t } from './i18n'
+import { Icon } from './Icon'
 import {
-    addCandidate, addFiles, chainAll, currentSample, ffmpegMissing, fullRange, openCandidate, openFfmpegSetup, openTab, removeItem, removeRecording, removeReference, seek, shiftVideos, showRange, suggestAgain, synchronise, updateCandidate, useCertainMatch, useStudio
+    addCandidate, chainAll, currentSample, ffmpegMissing, fullRange, openCandidate, openFfmpegSetup, openTab, removeItem, removeRecording, removeReference, seek, shiftVideos, showRange, suggestAgain, synchronise, updateCandidate, useCertainMatch, useStudio
 } from './store'
 import { Info, TimeInput, usePlan, useThumbnail } from './widgets'
 
@@ -17,9 +19,6 @@ const FfmpegNotice = ({ text }: { text: string }) => <Info kind="warn">{text} <b
 
 export const FilesPanel = () => {
     const { recordings, media, track, rideName, analysing } = useStudio(), certain = useCertainMatch(), noFfmpeg = useStudio(ffmpegMissing)
-    const videos = async () => addFiles(await window.studio.chooseVideos())
-    const folder = async () => addFiles(await window.studio.chooseVideoFolder())
-    const gpx = async () => { const f = await window.studio.chooseGpx(); if (f) await addFiles([f]) }
     const ready = track && recordings.length > 0
     return <>
         {noFfmpeg && <FfmpegNotice text={t('ffmpeg fehlt noch. Vorschau, automatischer Abgleich und Export warten darauf.', 'ffmpeg is still missing. Preview, automatic matching and export are waiting for it.')} />}
@@ -27,14 +26,14 @@ export const FilesPanel = () => {
         {track
             ? <div className="card"><strong>{rideName}</strong><small>{km(track.stats.distance)} · {clock(track.t0)} – {clock(track.t1)}</small></div>
             : <p className="muted">{t('Die aufgezeichnete Fahrt, als GPX aus Garmin Connect exportiert.', 'The recorded ride, exported as GPX from Garmin Connect.')}</p>}
-        <button className={track ? '' : 'primary'} onClick={gpx}>{track ? t('Andere GPX-Datei …', 'Other GPX file …') : t('GPX-Datei wählen …', 'Choose GPX file …')}</button>
+        <button className={track ? '' : 'primary'} onClick={chooseGpx}>{track ? t('Andere GPX-Datei …', 'Other GPX file …') : t('GPX-Datei wählen …', 'Choose GPX file …')}</button>
 
         <h2>{t('Aufnahmen', 'Recordings')}</h2>
         {recordings.map((r, i) => {
             const progress = sum(r.chapters.map(c => media[c.path]?.progress ?? 0)) / r.chapters.length
             const c = r.chapters[0]
             return <div className="card" key={r.id}>
-                <strong>#{i + 1} {r.name}</strong><button className="close" title={t('Entfernen', 'Remove')} onClick={() => removeRecording(r.id)}>×</button>
+                <strong>#{i + 1} {r.name}</strong><button className="close" title={t('Entfernen', 'Remove')} onClick={() => removeRecording(r.id)}><Icon name="x" /></button>
                 <small>{duration(r.duration)} · {c.width}×{c.height} · {num(c.fps)} fps{r.chapters.length > 1 && ` · ${r.chapters.length} ${t('Dateien', 'files')}`}</small>
                 <small>{r.gpsStart !== undefined ? t('GPS der Kamera gefunden', 'Camera GPS found') : t('ohne GPS', 'no GPS')}{r.motion?.source === 'accelerometer' && ` · ${t('Bewegungssensor', 'motion sensor')}`}{c.lrv && ' · LRV'}</small>
                 {progress < 1 && !noFfmpeg && <progress value={progress} title={t('Vorschau wird erstellt', 'Creating the preview')} />}
@@ -42,14 +41,14 @@ export const FilesPanel = () => {
         })}
         {!recordings.length && <p className="muted">{t('Am einfachsten den Ordner der Kamera wählen (z.B. DCIM/100GOPRO). Geteilte Aufnahmen (GH01…, GH02…) werden zusammengesetzt, LRV-Dateien als schnelle Vorschau benutzt.', 'The easiest way is to choose the folder of the camera (e.g. DCIM/100GOPRO). Split recordings (GH01…, GH02…) are joined, LRV files are used as fast preview.')}</p>}
         <div className="row wrap">
-            <button className={track && !recordings.length ? 'primary' : ''} onClick={folder}>{t('Ordner wählen …', 'Choose folder …')}</button>
-            <button onClick={videos}>{t('Einzelne Dateien …', 'Single files …')}</button>
+            <button className={track && !recordings.length ? 'primary' : ''} onClick={chooseVideoFolder}>{t('Ordner wählen …', 'Choose folder …')}</button>
+            <button onClick={chooseVideos}>{t('Einzelne Dateien …', 'Single files …')}</button>
         </div>
         {!ready && <p className="muted gap">{t('Dateien und Ordner können auch in das Fenster gezogen werden.', 'You can also drop files and folders onto the window.')}</p>}
         {ready && certain && <Info kind="good"><strong>{t('Über das GPS der Kamera abgeglichen', 'Matched by the camera GPS')}</strong><br />{t('Ein Referenzpunkt ist nicht nötig.', 'No reference point is needed.')}</Info>}
-        {ready && (certain
-            ? <button className="primary next" onClick={() => openTab('candidates')}>{t('Weiter: Videos', 'Next: videos')} →</button>
-            : <button className="primary next" onClick={() => openTab('sync')}>{t('Weiter: Referenzpunkt', 'Next: reference point')} →</button>)}
+        {ready && <Foot>{certain
+            ? <button className="primary" onClick={() => openTab('candidates')}>{t('Weiter: Videos', 'Next: videos')} →</button>
+            : <button className="primary" onClick={() => openTab('sync')}>{t('Weiter: Referenzpunkt', 'Next: reference point')} →</button>}</Foot>}
         {analysing > 0 && !noFfmpeg && <p className="muted gap">{t('Die Vorschau wird im Hintergrund erstellt, du kannst schon weitermachen.', 'The preview is created in the background, you can go on already.')}</p>}
     </>
 }
@@ -82,7 +81,7 @@ export const SyncPanel = () => {
 
         <h3>{t('Stimmt es? Hier muss das Rad im Bild stehen:', 'Is it right? The bike must be standing in the picture here:')}</h3>
         {stops.length
-            ? <div className="row wrap">{stops.map((c, i) => <button key={c.id} onClick={() => { seek((c.t0 + c.t1) / 2, true); showRange(c, 60) }}>▶ {t('Stopp', 'Stop')} {i + 1}</button>)}</div>
+            ? <div className="row wrap">{stops.map((c, i) => <button key={c.id} onClick={() => { seek((c.t0 + c.t1) / 2, true); showRange(c, 60) }}><Icon name="play" />{t('Stopp', 'Stop')} {i + 1}</button>)}</div>
             : <p className="muted">{t('Im gefilmten Teil gibt es keinen Stopp.', 'There is no stop in the filmed part.')}</p>}
 
         <h3>{t('Referenzpunkt setzen', 'Set a reference point')}</h3>
@@ -94,8 +93,8 @@ export const SyncPanel = () => {
         </ol>
         {sync.references.map(ref => {
             const p = placements.find(p => p.rec.id === ref.recId)
-            return p && <div className="item" key={ref.recId}><button className="link" onClick={() => seek(p.t0 + ref.at, true)}>📍 {p.rec.name}<small>{t('Aufnahme', 'Recording')} {duration(ref.at)} = {clock(ref.t)} · {km(currentSample(track, ref.t)!.dist)}</small></button>
-                <button className="close" title={t('Entfernen', 'Remove')} onClick={() => removeReference(ref.recId)}>×</button></div>
+            return p && <div className="item" key={ref.recId}><Icon name="map-pin" /><button className="link" onClick={() => seek(p.t0 + ref.at, true)}>{p.rec.name}<small>{t('Aufnahme', 'Recording')} {duration(ref.at)} = {clock(ref.t)} · {km(currentSample(track, ref.t)!.dist)}</small></button>
+                <button className="close" title={t('Entfernen', 'Remove')} onClick={() => removeReference(ref.recId)}><Icon name="x" /></button></div>
         })}
         <p className="muted">{t('Ein Punkt genügt für alle Aufnahmen. Passt danach eine einzelne nicht, dort einen weiteren setzen.', 'One point is enough for all recordings. If a single one does not fit afterwards, set another one there.')}</p>
 
@@ -106,7 +105,7 @@ export const SyncPanel = () => {
                 <div className="row">{[-1, -0.1, 0.1, 1].map(d => <button key={d} onClick={() => shiftVideos(d, rec.id)}>{d > 0 ? '+' : '−'}{num(Math.abs(d), Math.abs(d) < 1 ? 1 : 0)}</button>)}<button onClick={() => seek(t0, true)}>{t('Zum Anfang', 'Go to start')}</button></div></div>)}
         </details>
         <button disabled={analysing > 0} onClick={synchronise}>{sync.references.length ? t('Referenzpunkte verwerfen, automatisch abgleichen', 'Discard reference points, match automatically') : t('Automatisch abgleichen', 'Match automatically')}</button>
-        <button className="primary next" onClick={() => openTab('candidates')}>{t('Weiter: Videos', 'Next: videos')} →</button>
+        <Foot><button className="primary" onClick={() => openTab('candidates')}>{t('Weiter: Videos', 'Next: videos')} →</button></Foot>
     </>
 }
 
@@ -163,10 +162,10 @@ const CandidateCard = ({ candidate: c }: { candidate: Candidate }) => {
             {picture ? <img src={picture} alt="" /> : <span className="noimage" />}
             <span><strong>{c.name}</strong>
                 {plan?.route ? <small>{km(plan.route.distance)} · {duration(plan.route.duration)} · {num(plan.route.ascent)} {t('hm', 'm up')} · max {num(steepest)}{'\u00a0'}%</small> : <small className="warn">{t('Nichts gefilmt', 'Nothing filmed')}</small>}
-                <small>{plan && plan.issues.length > 0 && (plan.open.length ? <b className="warn">{plan.open.length} {plan.open.length === 1 ? t('Aufgabe offen', 'open task') : t('Aufgaben offen', 'open tasks')} </b> : <b className="ok">✓ {t('Aufgaben erledigt', 'tasks done')} </b>)}{exported[c.id] && <b className="ok">✓ {t('exportiert', 'exported')} </b>}{next && `→ ${next.name}`}</small>
+                <small>{plan && plan.issues.length > 0 && (plan.open.length ? <b className="warn">{plan.open.length} {plan.open.length === 1 ? t('Aufgabe offen', 'open task') : t('Aufgaben offen', 'open tasks')} </b> : <b className="ok"><Icon name="check" size={12} /> {t('Aufgaben erledigt', 'tasks done')} </b>)}{exported[c.id] && <b className="ok"><Icon name="check" size={12} /> {t('exportiert', 'exported')} </b>}{next && `→ ${next.name}`}</small>
                 {lost && <small className="warn">{t('Vorschaubild fehlt', 'Preview image is missing')}</small>}</span>
         </button>
-        <button className="close static" title={t('Löschen', 'Delete')} onClick={() => removeItem(c.id)}>×</button>
+        <button className="close static" title={t('Löschen', 'Delete')} onClick={() => removeItem(c.id)}><Icon name="x" /></button>
     </div>
 }
 
@@ -189,6 +188,6 @@ export const CandidatesPanel = () => {
             <button title={t('Geteilt wird möglichst an einem Stopp', 'Split at a stop if possible')} onClick={() => suggestAgain(HALF_HOUR)}>{t('Videos von etwa 30 min', 'Videos of about 30 min')}</button>
         </div>
         {candidates.length > 1 && <button onClick={chainAll}>{t('Alle als Next-Video verketten', 'Chain all as Next-Video')}</button>}
-        {candidates.length > 0 && <><h2>Export</h2><ExportSettingsForm />{exportButtons()}</>}
+        {candidates.length > 0 && <><h2>Export</h2><ExportSettingsForm /><ExportResult /><Foot><ExportButton /></Foot></>}
     </>
 }

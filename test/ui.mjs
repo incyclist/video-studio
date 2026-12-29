@@ -6,7 +6,7 @@ import path from 'node:path'
 import ffmpeg from 'ffmpeg-static'
 import { data, withApp } from './app.mjs'
 
-await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, questions, tab, step, button, project, select }) => {
+await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, questions, tab, step, button, project, select, menu }) => {
     const photo = path.join(temp, 'Foto 100%.jpg'), broken = path.join(temp, 'kaputt.jpg')
     execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=1600x1200', '-frames:v', '1', '-update', '1', path.join(temp, 'photo.jpg')])
     renameSync(path.join(temp, 'photo.jpg'), photo); writeFileSync(broken, 'no image')
@@ -53,7 +53,7 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
     await edge.press('Enter')
     check(await edge.inputValue() === '1:00' || await edge.inputValue() === '0:01:00', `start typed in: ${await edge.inputValue()}`)
     await shot('7-range')
-    await button('←').click()
+    await button('Alle Videos').click()
     check(await page.locator('.candidate').count() === 3, 'three candidates')
     check(await button('2 Videos exportieren').count() === 1, 'the suggestion with the same part is not exported any more')
     await page.locator('.candidate').filter({ hasNotText: '→' }).getByTitle('Löschen').first().waitFor()
@@ -172,7 +172,7 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
     check(applied.length === 1 && applied[0].created.length === 1, `right click applies the recommendation: ${applied.map(d => d.solutions)}`)
     for (let i = 0; i < 6 && await open(); i++) await page.locator('.task.open button.primary').first().click()
     check(await open() === 0 && await page.getByText('Alles erledigt.').count() === 1, 'all tasks done')
-    check(await page.locator('.steps-nav .count').innerText() === '✓', 'the step shows that all tasks are done')
+    check(await page.locator('.steps-nav .count.done').count() === 1, 'the step shows that all tasks are done')
     await shot('9e-tasks-done')
 
     // details
@@ -211,7 +211,7 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
     await page.mouse.click(profile.x + profile.width * 0.8, profile.y + 60)
     check(await distance() !== far, `click in the profile: ${far} -> ${await distance()}`)
 
-    await button('←').click()
+    await button('Alle Videos').click()
     await page.getByLabel('Vorlage', { exact: true }).selectOption('small')
     await page.locator('summary', { hasText: 'Einstellungen anpassen' }).click()
     check(await page.getByLabel('Auflösung').inputValue() === '720', 'preset sets the resolution')
@@ -235,6 +235,7 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
     await page.waitForTimeout(2500)
     await shot('12-exporting')
     await page.getByText('Fertig!').waitFor({ timeout: 120_000 })
+    check(await page.locator('.messages').getByText('2 Videos exportiert.').count() === 1, 'a message says that the export is done')
     await shot('13-exported')
     const files = readdirSync(out)
     check(files.length === 8 && files.includes('DE_Lahn_Ohm.xml'), `files: ${files.join(', ')}`)
@@ -245,8 +246,9 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
     await page.waitForTimeout(1700)
     renameSync(photo, path.join(temp, 'anderswo.jpg'))
     await page.reload()
-    const fresh = page.getByText('Es gibt ein nicht abgeschlossenes Projekt.')
+    const fresh = page.getByText('Zuletzt bearbeitet')
     await fresh.waitFor()
+    await shot('13b-unfinished')
     const kept = JSON.parse(await page.evaluate(() => window.studio.loadPresets()))
     check(kept.presets[0].settings.bitrate === 3 && kept.defaultId === kept.presets[0].id, 'preset is still there after a restart')
     await button('Fortsetzen').click()
@@ -261,10 +263,10 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
     await button('Wieder aus dem Film').click()
     await page.locator('img.preview').waitFor()
     check(await page.getByText('Das gewählte Bild wurde nicht gefunden').count() === 0, 'a missing preview image is reported and can be replaced')
-    await button('←').click()
+    await button('Alle Videos').click()
 
     // nothing German is left in English
-    await button('English').click()
+    await menu('en')
     const german = []
     const look = async where => { const text = await page.locator('body').innerText(); const m = text.match(/.*([äöüß]|\b(und|der|die|das|nicht|Schnitt|Stopp|Strecke|Aufnahme|Aufnahmen|Bild)\b).*/); if (m) german.push(`${where}: ${m[0]}`) }
     for (const name of ['Load', 'Reference point', 'Videos']) { await tab(name); await look(name) }
@@ -276,7 +278,7 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
 
 // Without ffmpeg: nothing of this computer is used, the user chooses one
 const none = path.join(os.tmpdir(), 'no-ffmpeg-here')
-await withApp(async ({ app, page, temp, shot, check, answer, tab, button }) => {
+await withApp(async ({ app, page, temp, shot, check, answer, tab, button, menu }) => {
     const dialog = page.locator('dialog'), title = () => dialog.locator('h2').innerText(), heading = name => dialog.getByRole('heading', { name }).waitFor()
     const script = (name, text, mode = 0o755) => { const file = path.join(temp, name); writeFileSync(file, text); chmodSync(file, mode); return file }
     await app.evaluate(({ shell }) => { globalThis.opened = []; shell.openExternal = async url => { globalThis.opened.push(url) } })
@@ -340,7 +342,7 @@ await withApp(async ({ app, page, temp, shot, check, answer, tab, button }) => {
     await shot('f9-done')
 
     // change the choice later: an installed program is used where it is
-    await button('ffmpeg …').click()
+    await menu('ffmpeg')
     await heading('ffmpeg ist bereit')
     check(await dialog.getByText('eigene Kopie').count() === 1, 'the entry shows what is in use')
     await dialog.getByRole('button', { name: 'Anderes ffmpeg verwenden' }).click()

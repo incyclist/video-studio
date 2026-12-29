@@ -1,4 +1,7 @@
 import { type DragEvent, useEffect, useState } from 'react'
+import type { MenuAction } from '../../main/menu'
+import { canSave, PanelParts, StartView, StatusBar, Toolbar, useProjectName } from './Frame'
+import { Icon } from './Icon'
 import { FfmpegDialog } from './FfmpegDialog'
 import { getLang, setLang, t } from './i18n'
 import { MapView } from './MapView'
@@ -6,7 +9,7 @@ import { ContextMenu } from './Menu'
 import { CandidatesPanel, FilesPanel, SyncPanel } from './Panels'
 import { Player } from './Player'
 import { ProfileView } from './ProfileView'
-import { addCandidate, addCut, addFiles, closeFfmpegSetup, deleteSelected, dismiss, listenToMain, loadFfmpeg, loadPresets, loadUnfinished, newProject, openFfmpegSetup, openProject, openTab, redo, restoreUnfinished, saveProject, seek, setFfmpeg, type Tab, undo, useCertainMatch, useStudio } from './store'
+import { addCandidate, addCut, addFiles, closeFfmpegSetup, deleteSelected, dismiss, listenToMain, loadFfmpeg, loadPresets, loadUnfinished, newProject, openFfmpegSetup, openProject, redo, saveProject, seek, setFfmpeg, type Tab, undo, useStudio } from './store'
 import { Timeline } from './Timeline'
 
 const PANELS: Record<Tab, () => React.ReactNode> = { files: FilesPanel, sync: SyncPanel, candidates: CandidatesPanel }
@@ -36,57 +39,64 @@ const onKey = (e: KeyboardEvent) => {
     if (actions[key]) { e.preventDefault(); actions[key]() }
 }
 
+const isText = (e: Element | null) => !!e?.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea')
+/** macOS sends the keys of the menu also while the user is typing */
+const inText = (command: 'undo' | 'redo', run: () => void) => () => { if (isText(document.activeElement)) document.execCommand(command); else run() }
+
 export const App = () => {
-    const { tab, busy, messages, project, file, undoStack, redoStack, recordings, track, step, activeId, menu, unfinished, backups, exportProgress, ffmpeg, ffmpegDialog } = useStudio()
-    const [, render] = useState(0)
-    const Panel = PANELS[tab], certain = useCertainMatch()
+    const { tab, busy, messages, project, undoStack, redoStack, recordings, track, step, activeId, menu, exportProgress, ffmpeg, ffmpegDialog } = useStudio()
+    const [lang, showLang] = useState(getLang()), name = useProjectName(), save = useStudio(canSave)
+    const [head, setHead] = useState<HTMLElement | null>(null), [foot, setFoot] = useState<HTMLElement | null>(null)
+    const Panel = PANELS[tab]
+    const empty = !recordings.length && !track, blocked = !!busy || !!exportProgress || ffmpegDialog
 
     useEffect(() => {
         const off = listenToMain()
+        const actions: Record<MenuAction, () => unknown> = {
+            new: newProject, open: openProject, save: saveProject, undo: inText('undo', undo), redo: inText('redo', redo), ffmpeg: openFfmpegSetup,
+            de: () => { setLang('de'); showLang('de') }, en: () => { setLang('en'); showLang('en') }
+        }
+        const offMenu = window.studio.onMenu(action => void actions[action]())
         window.addEventListener('keydown', onKey)
         void loadPresets()
         void loadUnfinished()
         void loadFfmpeg()
-        return () => { off(); window.removeEventListener('keydown', onKey) }
+        return () => { off(); offMenu(); window.removeEventListener('keydown', onKey) }
     }, [])
+
+    const disabled: MenuAction[] = [
+        ...empty || blocked ? ['new' as const] : [], ...blocked ? ['open' as const] : [], ...save ? [] : ['save' as const], ...ffmpegDialog ? ['ffmpeg' as const] : [],
+        // on macOS also used for text fields
+        ...undoStack.length || window.studio.system.platform === 'darwin' ? [] : ['undo' as const], ...redoStack.length || window.studio.system.platform === 'darwin' ? [] : ['redo' as const]
+    ]
+    useEffect(() => { void window.studio.setMenu({ lang, disabled }) }, [lang, disabled.join()])
+    useEffect(() => { document.documentElement.lang = lang }, [lang])
+    useEffect(() => { document.title = `${empty ? '' : `${name || t('Neues Projekt', 'New project')} · `}Incyclist Video Studio` }, [name, empty, lang])
 
     const drop = (e: DragEvent) => {
         e.preventDefault()
         void addFiles([...e.dataTransfer.files].map(f => window.studio.pathOf(f)))
     }
-    const tabs: [Tab, string][] = [['files', t('Einlesen', 'Load')], ['sync', t('Referenzpunkt', 'Reference point')], ['candidates', t('Videos', 'Videos')]]
-    const empty = !recordings.length && !track
     const testing = tab === 'candidates' && step === 'test' ? project.candidates.find(c => c.id === activeId) : undefined
 
-    return <div className={`app ${testing ? 'testing' : ''}`} onDragOver={e => e.preventDefault()} onDrop={drop}>
-        <header>
-            <h1>Incyclist Video Studio</h1>
-            <span className="muted">{file?.split(/[\\/]/).at(-1)}</span>
-            <button onClick={undo} disabled={!undoStack.length}>{t('Rückgängig', 'Undo')}</button>
-            <button onClick={redo} disabled={!redoStack.length}>{t('Wiederholen', 'Redo')}</button>
-            <button onClick={newProject} disabled={empty || !!busy || !!exportProgress}>{t('Neues Projekt', 'New project')}</button>
-            <button disabled={!!busy || !!exportProgress} onClick={openProject}>{t('Projekt öffnen …', 'Open project …')}</button>
-            <button onClick={saveProject} disabled={!project.videoFiles.length && !project.gpxFile}>{t('Speichern', 'Save')}</button>
-            <button onClick={openFfmpegSetup}>ffmpeg …</button>
-            <button onClick={() => { setLang(getLang() === 'de' ? 'en' : 'de'); render(n => n + 1); useStudio.setState({}) }}>{getLang() === 'de' ? 'English' : 'Deutsch'}</button>
-        </header>
-        <Player />
-        <MapView />
-        <aside>
-            <nav>{tabs.map(([id, label], i) => <button key={id} className={tab === id ? 'active' : ''} onClick={() => openTab(id)}><b>{i + 1}</b> {label}{id === 'sync' && certain && <small>{t('optional', 'optional')}</small>}</button>)}</nav>
-            <div className="panel" key={tab}>
-                {empty && unfinished && tab === 'files' && <p className="info good">{t('Es gibt ein nicht abgeschlossenes Projekt.', 'There is an unfinished project.')} <button onClick={() => restoreUnfinished()}>{t('Fortsetzen', 'Continue')}</button></p>}
-                <Panel />
-                {empty && backups.length > 0 && tab === 'files' && <><h2>{t('Frühere, nicht abgeschlossene Projekte', 'Earlier unfinished projects')}</h2>
-                    {backups.map(b => <div className="item" key={b.name}><button className="link" onClick={() => restoreUnfinished(b.name)}>{b.folder || t('Ohne Ordner', 'No folder')}<small>{new Date(b.changed).toLocaleString(getLang(), { dateStyle: 'medium', timeStyle: 'short' })} · {b.videos} {b.videos === 1 ? t('Aufnahmedatei', 'recording file') : t('Aufnahmedateien', 'recording files')}</small></button></div>)}</>}
-            </div>
-        </aside>
-        {testing ? <ProfileView candidate={testing} /> : <Timeline />}
+    return <div className={`app ${empty ? 'empty' : ''}`} onDragOver={e => e.preventDefault()} onDrop={drop}>
+        <Toolbar empty={empty} />
+        {empty ? <StartView /> : <div className={`work ${testing ? 'testing' : ''}`}>
+            <Player />
+            <MapView />
+            <aside>
+                <div className="panel-head" ref={setHead} />
+                <PanelParts.Provider value={{ head, foot }}><div className="panel" key={`${tab}-${activeId}-${step}`}><Panel /></div></PanelParts.Provider>
+                <div className="foot" ref={setFoot} />
+            </aside>
+            {testing ? <ProfileView candidate={testing} /> : <Timeline />}
+        </div>}
+        <StatusBar />
         {ffmpegDialog && <FfmpegDialog appName="Video Studio" system={window.studio.system} current={ffmpeg!} onChange={setFfmpeg} onClose={closeFfmpegSetup}
             reason={t('Video Studio braucht es für die Vorschau, den automatischen Abgleich und den Export.', 'Video Studio needs it for the preview, the automatic matching and the export.')}
             doneText={recordings.length ? t('Die Vorschau deiner Aufnahmen wird jetzt erstellt.', 'The preview of your recordings is being created now.') : undefined} />}
         {busy && <div className="busy"><p>{busy}</p></div>}
         {menu && <ContextMenu key={`${menu.x}-${menu.y}-${menu.title}`} {...menu} />}
-        <div className="messages" role="alert">{messages.map(m => <p key={m.id} className={m.good ? 'good' : ''}>{m.text}{m.action && <button onClick={() => { m.action!.run(); dismiss(m.id) }}>{m.action.label}</button>}<button className="close static" onClick={() => dismiss(m.id)}>×</button></p>)}</div>
+        <div className="messages" role="alert">{messages.map(m => <p key={m.id} className={m.good ? 'good' : 'bad'}><Icon name={m.good ? 'circle-check' : 'circle-x'} /><span>{m.text}</span>{m.action && <button onClick={() => { m.action!.run(); dismiss(m.id) }}>{m.action.label}</button>}<button className="close static" aria-label={t('Schließen', 'Close')} onClick={() => dismiss(m.id)}><Icon name="x" /></button></p>)}</div>
     </div>
 }

@@ -1,6 +1,7 @@
 import type { TerrainSample } from '../core/track'
 import type { MotionSignal, Recording } from '../core/types'
 import type { Backup, Origin } from '../main/autosave'
+import type { MenuAction, MenuState } from '../main/menu'
 import type { FfmpegState } from '../main/ffmpegSetup'
 import type { ExportedRoute, ExportJob, ExportProgress } from '../main/exporter'
 
@@ -22,6 +23,9 @@ export interface StudioApi {
     pathOf(file: File): string
     scan(files: string[]): Promise<ScanReply>
     readText(file: string): Promise<string>
+    setMenu(state: MenuState): Promise<void>
+    /** returns a function that stops listening */
+    onMenu(fn: (action: MenuAction) => void): () => void
     /** `again`: look for it once more, e.g. after the user has installed it */
     ffmpeg(again?: boolean): Promise<FfmpegState>
     /** the program or the downloaded archive, `installed`: a program that is on this computer already. undefined: cancelled */

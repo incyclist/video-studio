@@ -29,6 +29,8 @@ export interface Message { id: string, text: string, good?: boolean, action?: { 
 interface State {
     project: Project
     file?: string
+    /** as it is in the file */
+    saved?: Project
     recordings: Recording[]
     points: TrackPoint[]
     rideName: string
@@ -79,7 +81,7 @@ interface State {
 
 const initial = (): State => ({
     project: defaultProject(), recordings: [], points: [], rideName: '', media: {}, placements: [], time: 0, playing: false, skipCuts: true,
-    view: { t0: 0, t1: 1 }, tab: 'files', step: 'range', activeId: undefined, tool: 'select', speed: 1, analysing: 0, messages: [], undoStack: [], redoStack: [], file: undefined, terrain: undefined, track: undefined,
+    view: { t0: 0, t1: 1 }, tab: 'files', step: 'range', activeId: undefined, tool: 'select', speed: 1, analysing: 0, messages: [], undoStack: [], redoStack: [], file: undefined, saved: undefined, terrain: undefined, track: undefined,
     syncInfo: undefined, selection: undefined, selectedId: undefined, busy: undefined, exportProgress: undefined, exported: {}, issueId: undefined, presets: [], defaultPreset: undefined, menu: undefined, started: undefined, unfinished: undefined, backups: [], ffmpeg: undefined, ffmpegDialog: false
 })
 
@@ -664,7 +666,7 @@ const loadProject = async (json: string, origin: Origin | undefined, file?: stri
 }
 export const openProject = async () => {
     const res = await guarded(undefined, () => window.studio.openProject())
-    if (res && await guarded(t('Projekt wird geladen …', 'Loading project …'), async () => { await loadProject(res.json, { file: res.json }, res.file); return true })) await afterLoad()
+    if (res && await guarded(t('Projekt wird geladen …', 'Loading project …'), async () => { await loadProject(res.json, { file: res.json }, res.file); return true })) { await afterLoad(); set({ saved: get().project }) }
 }
 /** the autosaved project, or an earlier one */
 export const restoreUnfinished = async (backup?: string) => {
@@ -676,8 +678,8 @@ export const restoreUnfinished = async (backup?: string) => {
     })) await afterLoad()
 }
 export const saveProject = () => guarded(undefined, async () => {
-    const file = await window.studio.saveProject(JSON.stringify(get().project, null, 2), get().file)
-    if (file) set({ file })
+    const { project } = get(), file = await window.studio.saveProject(JSON.stringify(project, null, 2), get().file)
+    if (file) set({ file, saved: project })
 })
 
 /** shows what is going to happen, before the computer is busy for a long time */
@@ -718,7 +720,10 @@ export const runExport = (only?: string) => guarded(undefined, async () => {
     set({ exportProgress: { item: 0, step: 'video', progress: 0, overall: 0, bytes: 0, total: job.items.length, since: Date.now() }, playing: false })
     try {
         const done = await window.studio.export(job)
-        if (done) set(s => ({ exported: { ...s.exported, ...Object.fromEntries(done.map(e => [e.id, e])) } }))
+        if (done?.length) {
+            set(s => ({ exported: { ...s.exported, ...Object.fromEntries(done.map(e => [e.id, e])) } }))
+            notify(done.length === 1 ? t('1 Video exportiert.', '1 video exported.') : t(`${done.length} Videos exportiert.`, `${done.length} videos exported.`), true, { label: t('Im Ordner zeigen', 'Show in folder'), run: () => window.studio.reveal(done[0].xml) })
+        }
     }
     finally { set({ exportProgress: undefined }) }
 })

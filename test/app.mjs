@@ -34,6 +34,9 @@ export const withApp = async (run, env) => {
             decide: response => app.evaluate(({ dialog }, response) => { globalThis.asked = []; dialog.showMessageBox = async (_, o) => { globalThis.asked.push(`${o.message}\n${o.detail ?? ''}`); return { response } } }, response),
             questions: () => app.evaluate(() => globalThis.asked),
             tab: name => page.locator('nav').getByRole('button', { name }).click(),
+            /** an entry of the menu bar: new, open, save, undo, redo, ffmpeg, de, en */
+            menu: id => app.evaluate(({ Menu }, id) => Menu.getApplicationMenu().getMenuItemById(id).click(), id),
+            enabled: id => app.evaluate(({ Menu }, id) => Menu.getApplicationMenu().getMenuItemById(id).enabled, id),
             step: name => page.getByRole('tab', { name }).click(),
             button: name => page.getByRole('button', { name }).first(),
             /** as it is saved 1.5 s after the last change */

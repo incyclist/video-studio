@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { data, withApp } from './app.mjs'
 
-await withApp(async ({ page, temp, shot, check, canvas, answer, decide, questions, tab, step, button, project }) => {
+await withApp(async ({ page, temp, shot, check, canvas, answer, decide, questions, tab, step, button, project, menu, enabled }) => {
     const cards = page.locator('.candidate'), item = name => page.getByRole('menuitem', { name })
     const load = async folder => {
         await answer([folder])
@@ -62,7 +62,7 @@ await withApp(async ({ page, temp, shot, check, canvas, answer, decide, question
     check(await field.inputValue() !== before, `end of the open video moved: ${before} -> ${await field.inputValue()}`)
     await page.waitForTimeout(800)
     await shot('v4-open')
-    await button('←').click()
+    await button('Alle Videos').click()
 
     // deleting a stop by key
     const stops = async () => (await project()).cuts.length, count = await stops()
@@ -73,7 +73,7 @@ await withApp(async ({ page, temp, shot, check, canvas, answer, decide, question
     check(await stops() === count - 1, 'stop deleted by key')
     await page.locator('.messages').getByRole('button', { name: 'Rückgängig' }).click()
     check(await stops() === count, 'and brought back')
-    await button('←').click()
+    await button('Alle Videos').click()
 
     // suggesting again asks first
     const all = await cards.count()
@@ -91,14 +91,14 @@ await withApp(async ({ page, temp, shot, check, canvas, answer, decide, question
     const other = path.join(temp, 'Andere Fahrt')
     mkdirSync(other)
     for (const f of ['GH010042.MP4', 'GH020042.MP4', 'GH010043.MP4', 'activity_garmin.gpx']) copyFileSync(path.join(data, f), path.join(other, f))
-    await button('Neues Projekt').click()
-    await page.getByText('Es gibt ein nicht abgeschlossenes Projekt.').waitFor()
+    await menu('new')
+    await page.getByText('Nicht abgeschlossene Projekte').waitFor()
     await answer([other]); await button('Ordner wählen').click()
     await page.getByText('GH010043.MP4').first().waitFor()
     check(await page.locator('.panel progress').count() > 0, 'previews are being created')
-    await button('Neues Projekt').click()
+    await menu('new')
     await page.waitForTimeout(4000)
-    check(await page.locator('.panel .card').count() === 0 && await button('Neues Projekt').isDisabled(), 'new project stays empty')
+    check(await page.locator('.panel .card').count() === 0 && !await enabled('new'), 'new project stays empty')
 
     // the first project can still be opened
     await load(other)
@@ -106,9 +106,9 @@ await withApp(async ({ page, temp, shot, check, canvas, answer, decide, question
     await at(0.1); await start.click(); await at(0.2); await end.click()
     check((await project()).videoFiles[0].startsWith(other), 'the first change does')
     await page.reload()
-    await page.getByText('Frühere, nicht abgeschlossene Projekte').waitFor()
+    await page.getByText('Nicht abgeschlossene Projekte').waitFor()
     await shot('v5-start')
-    const earlier = page.locator('.item', { hasText: '3 Aufnahmedateien' })
+    const earlier = page.locator('.item', { hasText: 'Öffnen' }).filter({ hasText: '3 Aufnahmedateien' })
     check(await earlier.count() === 1, `earlier project: ${(await earlier.first().innerText()).replace('\n', ' · ')}`)
     await earlier.getByRole('button').click()
     await page.getByText('GH010043.MP4').first().waitFor()

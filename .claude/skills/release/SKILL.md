@@ -15,9 +15,9 @@ exact command, and wait. Push a tag yourself only if the maintainer asks for it 
 1. `main` is up to date and the last pull requests were green:
    `gh pr list --repo incyclist/video-studio --state merged --limit 10`
 2. What is new: `git log --first-parent --oneline <last tag>..origin/main`. Nothing new: stop and say so.
-3. Settings: `gh api repos/incyclist/video-studio/environments --jq '.environments[].name'` must show `mac-signing`, for a
-   stable release also `windows-signing`. A missing environment is created by GitHub **without protection** when the
-   workflow runs, so report it before the tag. A pre-release works without the secrets, but its Mac app is unsigned.
+3. Settings: `gh api repos/incyclist/video-studio/environments --jq '.environments[].name'` must show `windows-signing` for a
+   stable release, and `mac-signing` if Mac is released. A missing environment is created by GitHub **without protection** when the
+   workflow runs, so report it before the tag. A pre-release needs none of them.
 
 ## 2. Version
 
@@ -40,7 +40,8 @@ APP=$PWD/dist/<file>.AppImage node test/ui.mjs <dir for screenshots>
 command with `systemd-run --user --wait --pipe --working-directory=$PWD` and pass `PATH`, `DISPLAY`, `XAUTHORITY`,
 `WAYLAND_DISPLAY` and `APP` with `--setenv`.
 
-Then build on Windows and Mac without a release: `gh workflow run release.yml --repo incyclist/video-studio --ref <branch>`.
+Then build on Windows without a release: `gh workflow run release.yml --repo incyclist/video-studio --ref <branch>`,
+with `-f mac=true` also for Mac.
 Do this when something changed that depends on the system: programs that are started, paths, packaging, the workflow.
 
 ## 4. Tag (maintainer)
@@ -58,16 +59,16 @@ Stable release: the maintainer now runs the signing script, which adds the Windo
 
 Download into an empty folder outside of the repository: `gh release download v<version> --repo incyclist/video-studio --dir <dir>`
 
-- **Complete:** `win-x64-setup.exe`, `mac-arm64.dmg`, `mac-x64.dmg`, `linux-x86_64.AppImage`, all with the right version.
+- **Complete:** `win-x64-setup.exe` and `linux-x86_64.AppImage`, both with the right version. Mac is not released for now.
   None is much larger or smaller than in the last release.
 - **Pre-release flag** is set for a version with suffix, and only then. The release is still a draft.
 - **No ffmpeg:** `<file>.AppImage --appimage-extract` in an empty folder, then look for `ffmpeg`. `libffmpeg.so` is a part of
   Electron and belongs there, a program `ffmpeg` or a folder `ffmpeg-static` does not. The workflow checks every platform.
 - **AppImage starts:** the UI test of step 3 with the downloaded file (`chmod +x`).
 - **Windows signature** (stable): `osslsigncode verify <file>.exe` shows the certificate of the maintainer and a timestamp.
-- **Mac signature** (stable): the log of the Mac job shows `accepted` and `source=Notarized Developer ID`. A warning
+- **Mac signature** (when Mac is released again): the log of the Mac job shows `accepted` and `source=Notarized Developer ID`. A warning
   "No signing secrets" means that the app is unsigned.
-- **Real computers:** only a person can do this. Ask for a start on Windows, Mac with Apple Silicon and Mac with Intel:
+- **Real computers:** only a person can do this. Ask for a start on Windows:
   install, set up ffmpeg, load a recording, export a short video and load it in Incyclist. Say what was not tested.
 
 ## 6. Release notes

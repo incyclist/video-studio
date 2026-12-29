@@ -1,6 +1,7 @@
 # A version tag builds the installers and puts them into a draft release. The maintainer reviews and publishes it.
 #   v1.2.3-beta.1  pre-release, with an unsigned Windows installer
-#   v1.2.3         stable release: the Mac app must be signed, the Windows installer is added by win-build.yml
+#   v1.2.3         stable release: the Windows installer is added by win-build.yml, signed
+# Mac is not part of a release for now. It can be built by hand.
 # Started by hand on a branch it is a trial: the same unsigned build on all systems, without a release.
 # See docs/release.md
 name: Release
@@ -8,6 +9,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      mac:
+        description: 'Also build for Mac. Not part of a release for now, the runners can take long to start'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -15,9 +21,21 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       prerelease: ${{ steps.version.outputs.prerelease }}
+      systems: ${{ steps.systems.outputs.systems }}
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
+      - name: Select the systems
+        id: systems
+        env:
+          MAC: ${{ inputs.mac }}
+        run: |
+          linux='{"name":"Linux","os":"ubuntu-latest","args":"--linux --x64"}'
+          windows='{"name":"Windows","os":"windows-latest","args":"--win --x64"}'
+          mac='{"name":"Mac","os":"macos-latest","args":"--mac --arm64 --x64"}'
+          systems="$linux,$windows"
+          [ "$MAC" = true ] && systems="$systems,$mac"
+          echo "systems=[$systems]" >> "$GITHUB_OUTPUT"
       - name: Check the tag
         id: version
         run: |
@@ -34,10 +52,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Linux, os: ubuntu-latest, args: --linux --x64 }
-          - { name: Windows, os: windows-latest, args: --win --x64 }
-          - { name: Mac, os: macos-latest, args: --mac --arm64 --x64 }
+        include: ${{ fromJSON(needs.check.outputs.systems) }}
     runs-on: ${{ matrix.os }}
     # only the Mac build gets the signing secrets
     environment: ${{ matrix.name == 'Mac' && github.ref_type == 'tag' && 'mac-signing' || '' }}
@@ -120,8 +135,6 @@ jobs:
           | Computer | File |
           |---|---|
           | Windows | `...-win-x64-setup.exe` |
-          | Mac with Apple Silicon (M1 or later) | `...-mac-arm64.dmg` |
-          | Mac with Intel processor | `...-mac-x64.dmg` |
           | Linux | `...-linux-x86_64.AppImage` |
 
           Video Studio needs ffmpeg, a separate free program. The app helps you to set it up.

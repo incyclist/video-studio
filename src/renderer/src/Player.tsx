@@ -56,7 +56,7 @@ export const Player = () => {
             let next = now
             if (at && !v.seeking && v.readyState >= 2) {
                 next = at.start + v.currentTime
-                if (v.ended) next = at.start + at.chapter.duration + 0.02
+                if (v.ended) next = at.start + (at.chapter.offset ?? 0) + at.chapter.duration + 0.02
             }
             const current = kept.find(k => next < k.t1 - 0.03)
             if (!current) { useStudio.setState({ playing: false }); return }

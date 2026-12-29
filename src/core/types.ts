@@ -24,6 +24,8 @@ export interface Chapter {
     codec: string
     /** low resolution file for the editor, if there is one already (GoPro .LRV) */
     lrv?: string
+    /** seconds in the file where it begins: an imported video is divided at its cuts */
+    offset?: number
 }
 
 /** Motion level of the camera at 1 Hz, from the start of the recording. Only relative values matter. */
@@ -79,6 +81,8 @@ export interface Cut extends Interval {
 /** A part of a route that can be selected in Incyclist */
 export interface RoutePart extends Interval { id: string, name: string }
 
+export interface LocalizedText { lang: string, all: Record<string, string> }
+
 /** A part of the ride that becomes a video */
 export interface Candidate extends Interval {
     /** used as Incyclist route id, must stay the same when it is exported again */
@@ -95,7 +99,13 @@ export interface Candidate extends Interval {
     previewImage?: string
     /** id of the candidate that follows as Next-Video */
     next?: string
+    /** the same for a route that is not in this project */
+    nextOutside?: string
     parts: RoutePart[]
+    /** name of the exported files, if it must not follow the title */
+    base?: string
+    /** of an imported route: the title in other languages, `lang` is the one that is edited */
+    localized?: { title?: LocalizedText, description?: LocalizedText }
     /** found automatically and not changed by the user since */
     suggested?: boolean
 }
@@ -188,12 +198,20 @@ export interface ExportRecord {
     frames: number[]
     /** bytes, to notice that it is another file */
     size: number
+    /** if it has another name */
+    video?: string
+    /** the files were not written by this project */
+    imported?: boolean
 }
+
+/** An existing route instead of recordings and a ride. Kept here, because its files can be replaced by an export */
+export interface ImportedVideo { name: string, points: TrackPoint[], chunks: { at: number, duration: number, t0: number }[] }
 
 export interface Project {
     version: 2
     videoFiles: string[]
     gpxFile?: string
+    imported?: ImportedVideo
     sync: SyncState
     track: TrackSettings
     stops: StopSettings

@@ -18,9 +18,27 @@ const sum = (list: number[]) => list.reduce((s, v) => s + v, 0)
 
 const FfmpegNotice = ({ text }: { text: string }) => <Info kind="warn">{text} <button onClick={openFfmpegSetup}>{t('Einrichten', 'Set up')}</button></Info>
 
+/** an existing route: there is nothing to add */
+const ImportedPanel = () => {
+    const { recordings, media, track, project: { imported, videoFiles } } = useStudio(), noFfmpeg = useStudio(ffmpegMissing)
+    const c = recordings[0]?.chapters[0], progress = media[videoFiles[0]]?.progress ?? 0, cuts = imported!.chunks.length - 1
+    return <>
+        {noFfmpeg && <FfmpegNotice text={t('ffmpeg fehlt noch. Vorschau und Export warten darauf.', 'ffmpeg is still missing. Preview and export are waiting for it.')} />}
+        <h2>{t('Incyclist-Route', 'Incyclist route')}</h2>
+        <div className="card"><strong>{imported!.name}</strong>
+            {track && <small>{km(track.stats.distance)} · {duration(sum(imported!.chunks.map(c => c.duration)))}{cuts > 0 && ` · ${cuts} ${cuts === 1 ? t('Schnitt', 'cut') : t('Schnitte', 'cuts')}`}</small>}
+            {c && <small>{c.width}×{c.height} · {num(c.fps)} fps</small>}
+            {c && progress < 1 && !noFfmpeg && <progress value={progress} title={t('Vorschau wird erstellt', 'Creating the preview')} />}</div>
+        {!c && <Info kind="warn">{t('Das Video wurde nicht gefunden.', 'The video was not found.')}</Info>}
+        <p className="muted">{t('Texte, Angaben, Vorschaubild und Höhenprofil kannst du ändern, ohne dass das Video neu berechnet wird. Neue Schnitte, ein anderer Start oder ein anderes Ende brauchen einen neuen Export.', 'You can change texts, details, preview image and elevation profile without encoding the video again. New cuts, another start or another end need a new export.')}</p>
+        {c && <Foot><button className="primary" onClick={editVideo}>{t('Weiter: Bearbeiten', 'Next: edit')} →</button></Foot>}
+    </>
+}
+
 export const FilesPanel = () => {
     const { recordings, media, track, rideName, analysing } = useStudio(), certain = useCertainMatch(), noFfmpeg = useStudio(ffmpegMissing)
-    const ready = track && recordings.length > 0
+    const ready = track && recordings.length > 0, imported = useStudio(s => s.project.imported)
+    if (imported) return <ImportedPanel />
     return <>
         {noFfmpeg && <FfmpegNotice text={t('ffmpeg fehlt noch. Vorschau, automatischer Abgleich und Export warten darauf.', 'ffmpeg is still missing. Preview, automatic matching and export are waiting for it.')} />}
         <h2>{t('GPS-Aufzeichnung', 'GPS recording')}</h2>
@@ -55,7 +73,7 @@ export const FilesPanel = () => {
 }
 
 export const SyncPanel = () => {
-    const { recordings, project: { sync, cuts }, syncInfo, track, time, media, tool, placements, analysing } = useStudio()
+    const { recordings, project: { sync, cuts, imported }, syncInfo, track, time, media, tool, placements, analysing } = useStudio()
     const noFfmpeg = useStudio(ffmpegMissing)
     if (!track || !recordings.length) return <Info>{t('Zuerst Fahrt und Aufnahmen einlesen.', 'Load the ride and the recordings first.')}</Info>
     const outside = outsideRide(placements, track)
@@ -71,7 +89,7 @@ export const SyncPanel = () => {
             ? <FfmpegNotice text={t('Der automatische Abgleich über die Bewegung im Bild wartet auf ffmpeg.', 'Automatic matching by the motion in the picture is waiting for ffmpeg.')} />
             : analysing > 0
             ? <Info>{t('Automatischer Abgleich: Die Bewegung in den Aufnahmen wird noch gemessen. Das Ergebnis kommt von selbst.', 'Automatic matching: the motion in the recordings is still being measured. The result will appear by itself.')}<progress value={progress} /></Info>
-            : syncInfo && <Info kind={good ? 'good' : 'warn'}><strong>{{
+            : syncInfo && !(imported && syncInfo.method === 'gps') && <Info kind={good ? 'good' : 'warn'}><strong>{{
                 reference: t('Referenzpunkt gesetzt', 'Reference point set'),
                 gps: t('Automatisch über das GPS der Kamera abgeglichen', 'Matched automatically by the GPS of the camera'),
                 motion: t('Automatisch über Stopps und Bewegung abgeglichen', 'Matched automatically by stops and motion'),
@@ -80,10 +98,11 @@ export const SyncPanel = () => {
             }[syncInfo.method]}</strong><br />{Math.abs(moved) < 0.05 ? t('Die Lage hat sich dabei nicht geändert.', 'This did not change the position.') : t(`Aufnahmen um ${num(Math.abs(moved), 1)} s verschoben.`, `Recordings shifted by ${num(Math.abs(moved), 1)} s.`)} {!good && t('Bitte einen Referenzpunkt setzen.', 'Please set a reference point.')}</Info>}
         {outside.length > 0 && <Info kind="warn">{t('Liegt außerhalb der GPS-Aufzeichnung', 'Is outside of the GPS recording')}: {outside.map(p => p.rec.name).join(', ')}</Info>}
 
-        <h3>{t('Stimmt es? Hier muss das Rad im Bild stehen:', 'Is it right? The bike must be standing in the picture here:')}</h3>
+        {imported && <p className="muted">{t('Das Video einer fertigen Route passt normalerweise schon. Ist das Bild zu früh oder zu spät, kannst du es hier verschieben, ohne es neu zu berechnen.', 'The video of a finished route usually fits already. If the picture is too early or too late, you can shift it here without encoding it again.')}</p>}
+        {!imported && <><h3>{t('Stimmt es? Hier muss das Rad im Bild stehen:', 'Is it right? The bike must be standing in the picture here:')}</h3>
         {stops.length
             ? <div className="row wrap">{stops.map((c, i) => <button key={c.id} onClick={() => { seek((c.t0 + c.t1) / 2, true); showRange(c, 60) }}><Icon name="play" />{t('Stopp', 'Stop')} {i + 1}</button>)}</div>
-            : <p className="muted">{t('Im gefilmten Teil gibt es keinen Stopp.', 'There is no stop in the filmed part.')}</p>}
+            : <p className="muted">{t('Im gefilmten Teil gibt es keinen Stopp.', 'There is no stop in the filmed part.')}</p>}</>}
 
         <h3>{t('Referenzpunkt setzen', 'Set a reference point')}</h3>
         <ol className="steps">
@@ -105,7 +124,7 @@ export const SyncPanel = () => {
             {placements.length > 1 && placements.map(({ rec, t0 }) => <div key={rec.id}><small>{rec.name} · {clock(t0)}</small>
                 <div className="row">{[-1, -0.1, 0.1, 1].map(d => <button key={d} onClick={() => shiftVideos(d, rec.id)}>{d > 0 ? '+' : '−'}{num(Math.abs(d), Math.abs(d) < 1 ? 1 : 0)}</button>)}<button onClick={() => seek(t0, true)}>{t('Zum Anfang', 'Go to start')}</button></div></div>)}
         </details>
-        <button disabled={analysing > 0} onClick={synchronise}>{sync.references.length ? t('Referenzpunkte verwerfen, automatisch abgleichen', 'Discard reference points, match automatically') : t('Automatisch abgleichen', 'Match automatically')}</button>
+        <button disabled={analysing > 0} onClick={synchronise}>{imported ? t('Zurück zur ursprünglichen Lage', 'Back to the original position') : sync.references.length ? t('Referenzpunkte verwerfen, automatisch abgleichen', 'Discard reference points, match automatically') : t('Automatisch abgleichen', 'Match automatically')}</button>
         <Foot><button className="primary" onClick={() => showOverview()}>{t('Weiter: Videos festlegen', 'Next: choose videos')} →</button></Foot>
     </>
 }

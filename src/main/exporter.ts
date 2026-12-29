@@ -4,7 +4,7 @@ import { encodedPieces } from '../core/reuse'
 import { buildRoute, type Fps, type Piece, pointAtRideTime, toRouteGpx, toRouteXml } from '../core/route'
 import type { RideTrack } from '../core/track'
 import { placeTexts } from '../core/texts'
-import type { ExportSettings, InfoText, Interval, Licence, RoutePart } from '../core/types'
+import type { Candidate, ExportSettings, InfoText, Interval, Licence, RoutePart } from '../core/types'
 import { CancelledError, runDecoding, runFfmpeg } from './ffmpeg'
 import { readVideoInfo } from './media'
 import { PREVIEW_CROP, previewPicture } from './picture'
@@ -15,8 +15,8 @@ export interface ExportItem {
     dir?: string
     /** describes the content of the video, see `videoKey` */
     key?: string
-    /** The video that exists already, only the files next to it are written. `move`: it is an earlier export in the same folder, its other files are replaced */
-    reuse?: { video: string, base: string, size: number, frames: number[], move: boolean }
+    /** The video that exists already, only the files next to it are written. `move`: it is an earlier export in the same folder, its other files are replaced. `keep`: it also stays where it is, with its own name */
+    reuse?: { video: string, base: string, size: number, frames: number[], move: boolean, keep?: boolean }
     title: string
     /** file name without extension */
     base: string
@@ -32,6 +32,7 @@ export interface ExportItem {
     range: Interval
     /** of the whole ride */
     texts: InfoText[]
+    localized?: Candidate['localized']
     licence?: Licence
 }
 
@@ -120,7 +121,7 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
 
     try {
         for (const item of job.items) {
-            if (!item.reuse?.move || item.reuse.base === item.base) continue
+            if (!item.reuse?.move || item.reuse.keep || item.reuse.base === item.base) continue
             const file = `${item.reuse.video}.${path.basename(temp)}`
             await rename(item.reuse.video, file)
             waiting.set(item, file)
@@ -131,7 +132,7 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
         let before = 0, bytes = 0
         for (const [index, item] of job.items.entries()) {
             const { fps } = item, frameRate = fps.num / fps.den
-            const [xml, gpx, video, preview] = exportedFiles(item.base).map(name => path.join(dirOf(item), name))
+            const [xml, gpx, standard, preview] = exportedFiles(item.base).map(name => path.join(dirOf(item), name)), video = item.reuse?.keep ? item.reuse.video : standard
             const total = item.reuse ? 0 : frames(item)
             const counts: number[] = [], files: string[] = []
             let done = 0
@@ -177,7 +178,7 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
             await writeFile(preview, pictures[index])
             await writeFile(gpx, toRouteGpx(item.title, route))
             await writeFile(xml, toRouteXml({
-                ...item, preview: path.basename(preview),
+                ...item, preview: path.basename(preview), video: path.relative(dirOf(item), video).replaceAll('\\', '/'),
                 parts: item.parts.map(p => ({ name: p.name, start: pointAtRideTime(route, p.t0).distance, end: pointAtRideTime(route, p.t1).distance })).filter(p => p.end > p.start),
                 texts: placeTexts(route, item.range, item.texts, item.licence)
             }, route, fps))
@@ -187,7 +188,7 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
         }
         // the title has changed: the old files would show the route twice
         for (const item of job.items) {
-            if (!item.reuse?.move) continue
+            if (!item.reuse?.move || item.reuse.base === item.base) continue
             for (const f of exportedFiles(item.reuse.base).map(f => path.join(dirOf(item), f))) if (!written.has(plain(f))) await rm(f, { force: true })
         }
         return results

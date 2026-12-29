@@ -4,7 +4,7 @@ import type { Join } from './suggest'
 import type { Placement } from './sync'
 import { type RideTrack, sampleTrack } from './track'
 import { wrap } from './texts'
-import type { Candidate, Interval, Translations } from './types'
+import type { Candidate, Interval, LocalizedText, Translations } from './types'
 
 export interface Fps { num: number, den: number }
 
@@ -67,7 +67,7 @@ export const planPieces = (kept: Interval[], placements: Placement[], fps: Fps, 
                 if (to <= t || from >= k.t1) continue
                 const a = Math.max(t, from), b = Math.min(k.t1, to)
                 const frames = Math.floor((b - a) * rate + 1e-6)
-                if (frames > 0) { pieces.push({ path: ch.path, start: a - from, frames, t: a, marker }); marker = false }
+                if (frames > 0) { pieces.push({ path: ch.path, start: a - from + (ch.offset ?? 0), frames, t: a, marker }); marker = false }
                 t = b
             }
         }
@@ -161,10 +161,10 @@ export const fileBase = (name: string): string => {
 }
 
 /** Names must be unique within one export */
-export const fileBases = (candidates: Pick<Candidate, 'name' | 'country'>[]): string[] => {
+export const fileBases = (candidates: Pick<Candidate, 'name' | 'country' | 'base'>[]): string[] => {
     const used = new Set<string>()
     return candidates.map(c => {
-        const base = `${c.country ? c.country + '_' : ''}${fileBase(c.name)}`
+        const base = c.base ?? `${c.country ? c.country + '_' : ''}${fileBase(c.name)}`
         let name = base
         for (let i = 2; used.has(name.toLowerCase()); i++) name = `${base}_${i}`
         used.add(name.toLowerCase())
@@ -185,12 +185,15 @@ export interface RouteDescription {
     title: string
     /** name of all files, without extension */
     base: string
+    /** if it has another name */
+    video?: string
     preview: string
     country: string
     description: string
     next?: string
     parts: { name: string, start: number, end: number }[]
     texts?: { distance: number, text: Translations }[]
+    localized?: Candidate['localized']
 }
 
 /** a real line break in an attribute would be lost, Incyclist reads the two characters \n */
@@ -200,6 +203,8 @@ const textAttributes = (text: Translations) => Object.entries(text).filter(([, v
 /** The points of this format are in the GPX file next to it */
 export const toRouteXml = (d: RouteDescription, route: Route, fps: Fps): string => {
     const tag = (name: string, value: string | number) => `\t<${name}>${escapeXml(String(value))}</${name}>`
+    const translated = (name: string, value: string, other?: LocalizedText) => other
+        ? `\t<${name}${Object.entries({ ...other.all, [other.lang]: value }).map(([l, v]) => ` ${l}="${escapeXml(v)}"`).join('')} />` : tag(name, value)
     const list = (name: string, items: string[]) => items.length ? [`\t<${name}>`, ...items.map(i => `\t\t${i}`), `\t</${name}>`] : []
     return [
         '<?xml version="1.0" encoding="utf-8" standalone="yes"?>',
@@ -207,9 +212,9 @@ export const toRouteXml = (d: RouteDescription, route: Route, fps: Fps): string 
         tag('name', d.base),
         tag('id', d.id),
         ...(d.country ? [tag('country', d.country)] : []),
-        tag('title', d.title),
-        ...(d.description ? [tag('description1', d.description)] : []),
-        tag('video-file-path', `${d.base}.mp4`),
+        translated('title', d.title, d.localized?.title),
+        ...(d.description ? [translated('description1', d.description, d.localized?.description)] : []),
+        tag('video-file-path', d.video ?? `${d.base}.mp4`),
         tag('gpx-file-path', `${d.base}.gpx`),
         tag('preview', d.preview),
         ...(d.next ? [tag('next-video', d.next)] : []),

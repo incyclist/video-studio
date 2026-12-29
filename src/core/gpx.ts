@@ -3,9 +3,9 @@ import type { TrackPoint } from './types'
 
 export interface GpxTrack { name?: string, points: TrackPoint[] }
 
-const asArray = <T>(v: T | T[] | undefined): T[] => v === undefined ? [] : Array.isArray(v) ? v : [v]
+export const asArray = <T>(v: T | T[] | undefined): T[] => v === undefined ? [] : Array.isArray(v) ? v : [v]
 
-const parse = (xml: string) => new XMLParser({
+export const parseXml = (xml: string) => new XMLParser({
     ignoreAttributes: false, attributeNamePrefix: '', parseTagValue: false, parseAttributeValue: false, removeNSPrefix: true
 }).parse(xml.replace(/^\uFEFF/, ''))
 
@@ -45,7 +45,7 @@ const readTcx = (tcx: any): GpxTrack => {
 
 /** A recorded ride: GPX or TCX, whatever the name of the file says */
 export const parseGpx = (xml: string): GpxTrack => {
-    const { gpx, TrainingCenterDatabase: tcx } = parse(xml) ?? {}
+    const { gpx, TrainingCenterDatabase: tcx } = parseXml(xml) ?? {}
     if (gpx) return readGpx(gpx)
     if (tcx) return readTcx(tcx)
     throw new Error('Not a GPX or TCX file')

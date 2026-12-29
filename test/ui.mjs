@@ -1,6 +1,6 @@
 // Drives the built app with the test ride, from the files to the exported videos: TESTDATA=<folder> node test/ui.mjs [folder for screenshots]
 import { execFileSync } from 'node:child_process'
-import { chmodSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import ffmpeg from 'ffmpeg-static'
@@ -391,7 +391,7 @@ await withApp(async ({ app, page, temp, out, shot, check, canvas, answer, decide
     // nothing German is left in English
     await menu('en')
     const german = []
-    const look = async where => { const text = await page.locator('body').innerText(); const m = text.match(/.*([äöüß]|\b(und|der|die|das|nicht|Schnitt|Stopp|Strecke|Aufnahme|Aufnahmen|Bild)\b).*/); if (m) german.push(`${where}: ${m[0]}`) }
+    const look = async where => { const text = (await page.locator('body').innerText()).replaceAll('Lahn und Ohm', ''); const m = text.match(/.*([äöüß]|\b(und|der|die|das|nicht|Schnitt|Stopp|Strecke|Aufnahme|Aufnahmen|Bild)\b).*/); if (m) german.push(`${where}: ${m[0]}`) }
     for (const name of ['Load', 'Reference point', 'Choose videos']) { await tab(name); await look(name) }
     await page.locator('.candidate .edit').first().click()
     for (const name of ['Start/end', 'Cuts', 'Tasks', 'Track', 'Texts', 'Details', 'Export']) { await step(name); await page.evaluate(() => document.querySelectorAll('details').forEach(d => { d.open = true })); await look(name) }
@@ -400,6 +400,49 @@ await withApp(async ({ app, page, temp, out, shot, check, canvas, answer, decide
     await shot('14b-english-texts')
     await step('Export')
     await shot('14-english')
+    check(!german.length, `English complete ${german.join(' | ')}`)
+
+    // a finished route is opened to improve it
+    const route = path.join(temp, 'route'), film = path.join(route, 'DE_Lahn_und_Ohm.mp4'), sheet = path.join(route, 'DE_Lahn_und_Ohm.xml')
+    mkdirSync(route)
+    for (const f of readdirSync(out).filter(f => f.startsWith('DE_Lahn_und_Ohm'))) copyFileSync(path.join(out, f), path.join(route, f))
+    const untouched = readFileSync(film)
+    await answer([sheet])
+    await menu('import')
+    await page.getByRole('tab', { name: 'Texts' }).waitFor()
+    await page.locator('.panel-head h2', { hasText: 'Lahn und Ohm' }).waitFor()
+    check(true, 'finished route opened in the editor')
+    await step('Cuts'); await shot('15-route-cuts')
+    await step('Texts'); await shot('15a-route-texts')
+    check(await page.locator('.card.text').count() >= 2, 'with its info texts')
+    await tab('Load'); await shot('15b-route-file'); await look('finished route')
+    await tab('Reference point'); await shot('15c-route-position'); await look('position')
+    await page.locator('summary', { hasText: 'Fine adjustment' }).click()
+    await page.getByRole('button', { name: '+1', exact: true }).first().click()
+    await tab('Edit')
+    await step('Details'); await page.getByLabel('Title').fill('Improved')
+    await step('Export')
+    await button('Update the exported route').waitFor()
+    await shot('15d-route-export')
+    await decide(1)
+    await button('Update the exported route').click()
+    await page.waitForTimeout(500)
+    check((await questions())[0]?.includes('DE_Lahn_und_Ohm.gpx') && !readFileSync(sheet, 'utf8').includes('Improved'), 'asks before the original files are replaced')
+    await decide(0)
+    await button('Update the exported route').click()
+    await page.locator('.messages').getByText('the video is the same').waitFor()
+    check(readdirSync(route).length === 4 && readFileSync(film).equals(untouched) && readFileSync(sheet, 'utf8').includes('<title>Improved</title>'), 'route improved, the files keep their names and the video stays the same')
+    await button('Update the exported route').click()
+    await page.waitForTimeout(1500)
+    check((await questions()).length === 1, 'asks only once')
+    // the autosaved project does not need the original files
+    await page.waitForTimeout(1700)
+    rmSync(path.join(route, 'DE_Lahn_und_Ohm.gpx'))
+    await page.reload()
+    await page.getByRole('button', { name: /Continue|Fortsetzen/ }).click()
+    await page.locator('h2', { hasText: /Incyclist/ }).first().waitFor()
+    await menu('de')
+    await shot('15e-route-continued')
     check(!german.length, `English complete ${german.join(' | ')}`)
 })
 

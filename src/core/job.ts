@@ -6,12 +6,12 @@ import type { Placement } from './sync'
 import type { RideTrack } from './track'
 import type { Candidate, ExportSettings, Interval, Project } from './types'
 
-/** finds the file and the time within it for a ride time */
+/** Finds the file and the time within it for a ride time. `start`: ride time at which the file would begin */
 export const locate = (placements: Placement[], t: number) => {
     for (const { rec, t0, t1 } of placements) {
         if (t < t0 || t >= t1) continue
         const chapter = rec.chapters.findLast(c => t - t0 >= c.start) ?? rec.chapters[0]
-        return { rec, chapter, time: t - t0 - chapter.start, start: t0 + chapter.start }
+        return { rec, chapter, time: t - t0 - chapter.start + (chapter.offset ?? 0), start: t0 + chapter.start - (chapter.offset ?? 0) }
     }
     return undefined
 }
@@ -45,9 +45,9 @@ export const createExportJob = (project: Project, placements: Placement[], track
         if (!target) throw new Error('No folder')
         return {
             dir: target, key: videoKey(pieces, fps, project.exportSettings),
-            ...record ? { reuse: { video: recordedVideo(record), base: record.base, size: record.size, frames: record.frames, move: record.dir === target } } : {},
+            ...record ? { reuse: { video: recordedVideo(record), base: record.base, size: record.size, frames: record.frames, move: record.dir === target, keep: record.dir === target && !!record.video } } : {},
             id: c.id, title: c.name, base: bases[all.indexOf(c)], country: c.country, description: c.description, fps, pieces, preview,
-            next: all.some(o => o.id === c.next) ? c.next : undefined,
+            next: all.some(o => o.id === c.next) ? c.next : c.nextOutside, localized: c.localized,
             parts: c.parts, range: { t0: c.t0, t1: c.t1 }, texts: project.infoTexts, licence: project.licence
         }
     }

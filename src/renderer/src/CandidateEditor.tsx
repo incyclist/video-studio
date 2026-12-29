@@ -6,7 +6,7 @@ import type { Candidate, Correction, Cut, ElevationSource, Interval, RoutePart }
 import { ExportSettingsForm } from './ExportSettings'
 import { clock, duration, fileSize, km, num, roughly, t } from './i18n'
 import {
-    addCorrection, closeCandidate, countryAt, currentSample, edit, endGroup, loadTerrain, markClimbHere, notify, removeItem, runExport, seek, setEdge, setMarker, setStep, showRange, sinceZero, splitCandidate, type Step,
+    addCorrection, closeCandidate, countryAt, currentSample, edit, endGroup, loadFfmpeg, loadTerrain, markClimbHere, notify, openFfmpegSetup, removeItem, runExport, seek, setEdge, setMarker, setStep, showRange, sinceZero, splitCandidate, type Step,
     suggestNewCuts, toggleCut, updateCandidate, useStudio
 } from './store'
 import { TasksStep } from './Tasks'
@@ -149,6 +149,7 @@ const MetaStep = ({ candidate: c }: Props) => {
     const detected = countryAt(c.t0)
     const part = (id: string, change: Partial<RoutePart>, group?: string) => update({ parts: c.parts.map(p => p.id === id ? { ...p, ...change } : p) }, group)
     const image = async () => {
+        if ((await loadFfmpeg()).state !== 'ok') { openFfmpegSetup(); return }
         const file = await window.studio.chooseImage()
         if (!file) return
         try { await window.studio.thumbnail(file, 0); update({ previewImage: file }) }

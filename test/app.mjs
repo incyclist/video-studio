@@ -8,12 +8,12 @@ import { _electron } from 'playwright-core'
 const root = path.resolve(import.meta.dirname, '..')
 export const data = path.resolve(process.env.TESTDATA ?? path.join(root, 'testdata'))
 
-/** `run` gets everything that is needed to drive the app; screenshots go to the folder of the first argument */
-export const withApp = async run => {
+/** `run` gets everything that is needed to drive the app; screenshots go to the folder of the first argument. `env`: additional variables */
+export const withApp = async (run, env) => {
     const temp = mkdtempSync(path.join(os.tmpdir(), 'ivs-ui-'))
     const shots = path.resolve(process.argv[2] ?? path.join(temp, 'shots')), out = path.join(temp, 'export')
     mkdirSync(shots, { recursive: true }); mkdirSync(out)
-    const app = await _electron.launch({ executablePath: process.env.APP ?? electron, args: [...(process.env.APP ? [] : [root]), `--user-data-dir=${path.join(temp, 'user')}`, '--lang=de'] })
+    const app = await _electron.launch({ executablePath: process.env.APP ?? electron, args: [...(process.env.APP ? [] : [root]), `--user-data-dir=${path.join(temp, 'user')}`, '--lang=de'], env: { ...process.env, ...env } })
     const page = await app.firstWindow()
     page.setDefaultTimeout(8000)
     const problems = []

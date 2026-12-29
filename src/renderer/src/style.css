@@ -161,3 +161,14 @@ td:first-child { text-align: left; }
 .controls .edges { margin-left: auto; }
 .card.started { border: 1px dashed #7cc0f5; }
 .row.wrap + .info, .row.wrap + button:not(.next) { margin-top: 8px; }
+
+dialog { width: 500px; max-width: calc(100% - 32px); padding: 18px; background: var(--panel); color: var(--text); border: 1px solid #51606f; border-radius: 8px; box-shadow: 0 6px 24px #000a; }
+dialog::backdrop { background: #0008; }
+dialog code { display: inline-block; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; user-select: text; overflow-wrap: anywhere; }
+dialog li > div { margin-top: 5px; }
+.message { display: flex; gap: 8px; margin: 10px 0; }
+.drop { display: flex; justify-content: space-between; align-items: center; gap: 8px; border: 1px dashed #51606f; border-radius: 6px; padding: 8px 10px; }
+.row.actions { margin-top: 16px; }
+.installed { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 10px; display: grid; gap: 6px; }
+.installed p { margin: 0; }
+.installed code { display: inline; }

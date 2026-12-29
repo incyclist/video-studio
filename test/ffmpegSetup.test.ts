@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import ffmpeg from 'ffmpeg-static'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
-import { checkFfmpeg, FfmpegSetup, parseVersion, usualPlaces } from '../src/main/ffmpegSetup'
+import { checkFfmpeg, FfmpegSetup, parseVersion, programFolder, usualPlaces } from '../src/main/ffmpegSetup'
 
 const NAME = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
 const real = ffmpeg as unknown as string
@@ -56,6 +56,27 @@ test('the choice of the user is remembered and comes first', async () => {
     expect(await setup([real]).state()).toMatchObject({ path: real })
 })
 
+test('where the dialog for an installed program starts', () => {
+    expect(programFolder('linux', {}, () => true)).toBe('/usr/bin')
+    expect(programFolder('darwin', {}, d => d === '/usr/local/bin')).toBe('/usr/local/bin')
+    expect(programFolder('win32', { ProgramFiles: 'D:\\Programs' }, d => d.startsWith('D:'))).toBe('D:\\Programs')
+    expect(programFolder('linux', {}, () => false)).toBeUndefined()
+})
+
+test('a program that is chosen by hand is used where it is', async () => {
+    const mine = path.join(dir, NAME)
+    copyFileSync(real, mine)
+    chmodSync(mine, 0o755)
+    const res = await setup().select(mine)
+    expect(res).toMatchObject({ state: 'ok', path: mine })
+    expect(res).not.toHaveProperty('copied')
+    expect(readdirSync(path.join(dir, 'data'))).toEqual(['ffmpeg.json'])
+    expect(await setup().state()).toMatchObject({ path: mine })
+    // gone, and there is no other one
+    rmSync(mine)
+    expect(await setup().state()).toEqual({ state: 'missing' })
+})
+
 test('found after it has been installed', async () => {
     const later = path.join(dir, NAME), s = setup([later])
     expect((await s.state()).state).toBe('missing')
@@ -81,7 +102,7 @@ describe.each(process.platform === 'linux' ? ['ffmpeg.tar.xz', 'ffmpeg 100%.tar.
         const own = path.join(dir, 'data', 'bin', NAME)
         expect(res).toMatchObject({ state: 'ok', path: own })
         rmSync(archive)
-        expect(await setup().state()).toMatchObject({ state: 'ok', path: own })
+        expect(await setup().state()).toMatchObject({ state: 'ok', path: own, copied: true })
         expect(readdirSync(path.join(dir, 'data')).sort()).toEqual(['bin', 'ffmpeg.json'])
     }, 60_000)
 
@@ -108,6 +129,20 @@ describe.skipIf(process.platform === 'win32')('builds that cannot be used', () =
         chmodSync(file, mode)
         return file
     }
+    const found = (file: string, places: string[] = []) => {
+        mkdirSync(path.join(dir, 'data'), { recursive: true })
+        writeFileSync(path.join(dir, 'data', 'ffmpeg.json'), JSON.stringify({ path: file }))
+        return setup(places).state()
+    }
+    test('the remembered one does not pass any more: search again', async () => {
+        const old = script('echo "ffmpeg version 4.2.7 Copyright"')
+        expect(await found(old, [real])).toMatchObject({ state: 'ok', path: real })
+        expect(await found(old)).toMatchObject({ state: 'too-old', path: old, version: '4.2.7' })
+    })
+    test('chosen by hand, but not usable: nothing is remembered', async () => {
+        expect(await setup().select(script('echo "ffmpeg version 9.1 Copyright"'))).toMatchObject({ state: 'no-encoder', version: '9.1' })
+        expect(existsSync(path.join(dir, 'data', 'ffmpeg.json'))).toBe(false)
+    })
     test('too old', async () => { expect(await checkFfmpeg(script('echo "ffmpeg version 4.2.7 Copyright"'))).toMatchObject({ state: 'too-old', version: '4.2.7' }) })
     test('without H.264', async () => { expect(await checkFfmpeg(script('echo "ffmpeg version 9.1 Copyright"; echo " V....D libx264rgb  x"'))).toMatchObject({ state: 'no-encoder' }) })
     test('without H.265', async () => { expect(await checkFfmpeg(script('echo "ffmpeg version 9.1 Copyright"; echo " V....D libx264  x"'))).toMatchObject({ state: 'ok', h265: false }) })

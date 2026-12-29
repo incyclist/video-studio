@@ -1,11 +1,13 @@
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
 /** What the user interface needs to know about the ffmpeg of the user, which is not part of this app */
 export type FfmpegState =
-    | { state: 'ok', path: string, version: string, h265: boolean }
+    /** `copied`: the own copy of this app, unpacked from an archive which is not needed any more */
+    | { state: 'ok', path: string, version: string, h265: boolean, copied?: boolean }
     | { state: 'missing' }
     /** `not-ffmpeg`: does not start or is something else, `blocked`: the system does not allow to start it, `no-encoder`: cannot write H.264 */
     | { state: 'not-ffmpeg' | 'blocked' | 'too-old' | 'no-encoder' | 'no-ffmpeg-in-archive' | 'unreadable', path: string, version?: string }
@@ -64,6 +66,10 @@ export const usualPlaces = (platform = process.platform, env = process.env, home
     return [...new Set(dirs)].map(d => p.join(d, name))
 }
 
+/** where the dialog for an installed program starts */
+export const programFolder = (platform = process.platform, env = process.env, exists: (dir: string) => boolean = existsSync) =>
+    (platform === 'win32' ? ['C:\\ffmpeg\\bin', env.ProgramFiles ?? 'C:\\Program Files'] : platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : ['/usr/bin']).find(d => exists(d))
+
 const findIn = async (dir: string, depth = 4): Promise<string | undefined> => {
     const entries = await readdir(dir, { withFileTypes: true })
     // no links: an archive must not lead to a file outside of it
@@ -96,6 +102,9 @@ export class FfmpegSetup {
         this.settings = path.join(dir, 'ffmpeg.json')
     }
 
+    /** where an unpacked archive is kept */
+    private get own() { return path.join(this.dir, 'bin', NAME) }
+
     /** `again`: also if it has been found already, e.g. after the user has installed it */
     state(again = false): Promise<FfmpegState> {
         if (!this.current || again) this.current = this.locate()
@@ -123,7 +132,7 @@ export class FfmpegSetup {
         for (const file of [...(typeof saved === 'string' ? [saved] : []), ...(this.fixed ? [] : this.places)]) {
             if (!await isFile(file)) continue
             const res = await checkFfmpeg(file)
-            if (res.state === 'ok') { this.onFound(file); return res }
+            if (res.state === 'ok') { this.onFound(file); return file === this.own ? { ...res, copied: true } : res }
             problem ??= res
         }
         return problem ?? { state: 'missing' }
@@ -139,14 +148,14 @@ export class FfmpegSetup {
             await chmod(found, 0o755)
             const res = await checkFfmpeg(found)
             if (res.state !== 'ok') return res.state === 'missing' ? res : { ...res, path: archive }
-            const target = path.join(this.dir, 'bin', NAME)
+            const target = this.own
             await mkdir(path.dirname(target), { recursive: true })
             // replaced in one step, the old one may be in use
             const next = `${target}.new`
             await copyFile(found, next)
             await chmod(next, 0o755)
             await rename(next, target)
-            return { ...res, path: target }
+            return { ...res, path: target, copied: true }
         }
         finally { await rm(temp, { recursive: true, force: true }) }
     }

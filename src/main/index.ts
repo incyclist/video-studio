@@ -4,8 +4,9 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from 'electron'
 import { Autosave, type Origin } from './autosave'
+import { MAC_PRIVACY_SETTINGS } from '../core/ffmpegGuide'
 import { CancelledError, setFfmpegPath } from './ffmpeg'
-import { FfmpegSetup, usualPlaces } from './ffmpegSetup'
+import { FfmpegSetup, programFolder, usualPlaces } from './ffmpegSetup'
 import { exportCandidates, exportedFiles, type ExportJob } from './exporter'
 import { createProxy, expandFolders, measureMotion, scanVideos } from './media'
 import { previewPicture } from './picture'
@@ -96,8 +97,10 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
         return readFile(file, 'utf8')
     },
     ffmpeg: (again?: boolean) => ffmpegSetup().state(again),
-    chooseFfmpeg: async () => {
-        const [file] = await choose({ properties: ['openFile'], defaultPath: app.getPath('downloads') })
+    chooseFfmpeg: async (installed?: boolean) => {
+        const [file] = await choose(installed
+            ? { properties: ['openFile'], defaultPath: programFolder(), filters: process.platform === 'win32' ? [{ name: 'ffmpeg.exe', extensions: ['exe'] }] : [] }
+            : { properties: ['openFile'], defaultPath: app.getPath('downloads') })
         return file ? ffmpegSetup().select(file) : undefined
     },
     selectFfmpeg: (file: string) => ffmpegSetup().select(file),
@@ -139,7 +142,7 @@ const createWindow = async () => {
     })
     window.removeMenu()
     window.webContents.setWindowOpenHandler(({ url }) => {
-        if (url.startsWith('https://')) void shell.openExternal(url)
+        if (url.startsWith('https://') || url === MAC_PRIVACY_SETTINGS) void shell.openExternal(url)
         return { action: 'deny' }
     })
     window.webContents.on('will-navigate', e => e.preventDefault())

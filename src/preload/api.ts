@@ -10,6 +10,8 @@ export interface Question { message: string, detail?: string, yes: string, no: s
 
 /** Functions of the main process that the user interface can call */
 export interface StudioApi {
+    /** `process.platform` and `process.arch` */
+    system: { platform: string, arch: string }
     chooseVideos(): Promise<string[]>
     chooseVideoFolder(): Promise<string[]>
     chooseImage(): Promise<string | undefined>
@@ -22,8 +24,8 @@ export interface StudioApi {
     readText(file: string): Promise<string>
     /** `again`: look for it once more, e.g. after the user has installed it */
     ffmpeg(again?: boolean): Promise<FfmpegState>
-    /** the program or the downloaded archive, undefined: cancelled */
-    chooseFfmpeg(): Promise<FfmpegState | undefined>
+    /** the program or the downloaded archive, `installed`: a program that is on this computer already. undefined: cancelled */
+    chooseFfmpeg(installed?: boolean): Promise<FfmpegState | undefined>
     /** the same for a file that was dropped */
     selectFfmpeg(file: string): Promise<FfmpegState>
     /** returns the file that the editor plays */

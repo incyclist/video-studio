@@ -41,17 +41,17 @@ export const usePlan = (range: Interval | undefined) => {
 export type Plan = NonNullable<ReturnType<typeof usePlan>>
 
 export const useThumbnail = (c: Candidate) => {
-    const { placements } = useStudio()
+    const { placements } = useStudio(), ffmpeg = useStudio(s => s.ffmpeg?.state === 'ok')
     const [picture, setPicture] = useState<string>(), [failed, setFailed] = useState(false)
     const at = locate(placements, c.previewT)
     const file = c.previewImage ?? at?.chapter.path, time = c.previewImage ? 0 : at?.time
     useEffect(() => {
         setFailed(false)
-        if (!file || time === undefined) { setPicture(undefined); return }
+        if (!ffmpeg || !file || time === undefined) { setPicture(undefined); return }
         let active = true
         const timer = setTimeout(() => window.studio.thumbnail(file, time).then(p => { if (active) setPicture(p) }, () => { if (active) { setPicture(undefined); setFailed(true) } }), 300)
         return () => { active = false; clearTimeout(timer) }
-    }, [file, time])
+    }, [ffmpeg, file, time])
     /** `lost`: the image file that the user has chosen is missing or damaged */
     return { picture, lost: failed && !!c.previewImage }
 }

@@ -1,11 +1,12 @@
 import { type DragEvent, useEffect, useState } from 'react'
+import { FfmpegDialog } from './FfmpegDialog'
 import { getLang, setLang, t } from './i18n'
 import { MapView } from './MapView'
 import { ContextMenu } from './Menu'
 import { CandidatesPanel, FilesPanel, SyncPanel } from './Panels'
 import { Player } from './Player'
 import { ProfileView } from './ProfileView'
-import { addCandidate, addCut, addFiles, deleteSelected, dismiss, listenToMain, loadPresets, loadUnfinished, newProject, openProject, openTab, redo, restoreUnfinished, saveProject, seek, type Tab, undo, useCertainMatch, useStudio } from './store'
+import { addCandidate, addCut, addFiles, closeFfmpegSetup, deleteSelected, dismiss, listenToMain, loadFfmpeg, loadPresets, loadUnfinished, newProject, openFfmpegSetup, openProject, openTab, redo, restoreUnfinished, saveProject, seek, setFfmpeg, type Tab, undo, useCertainMatch, useStudio } from './store'
 import { Timeline } from './Timeline'
 
 const PANELS: Record<Tab, () => React.ReactNode> = { files: FilesPanel, sync: SyncPanel, candidates: CandidatesPanel }
@@ -16,7 +17,8 @@ const onKey = (e: KeyboardEvent) => {
     const { time, playing, selection, selectedId, tab, activeId, tool } = useStudio.getState()
     const ctrl = e.ctrlKey || e.metaKey, key = e.key.toLowerCase()
     if (ctrl && key === 's') { e.preventDefault(); void saveProject(); return }
-    if (typing) return
+    // nothing behind an open dialog
+    if (typing || document.querySelector('dialog[open]')) return
     const actions: Record<string, () => void> = ctrl
         ? { z: () => e.shiftKey ? redo() : undo(), y: redo }
         : {
@@ -35,7 +37,7 @@ const onKey = (e: KeyboardEvent) => {
 }
 
 export const App = () => {
-    const { tab, busy, messages, project, file, undoStack, redoStack, recordings, track, step, activeId, menu, unfinished, backups, exportProgress } = useStudio()
+    const { tab, busy, messages, project, file, undoStack, redoStack, recordings, track, step, activeId, menu, unfinished, backups, exportProgress, ffmpeg, ffmpegDialog } = useStudio()
     const [, render] = useState(0)
     const Panel = PANELS[tab], certain = useCertainMatch()
 
@@ -44,6 +46,7 @@ export const App = () => {
         window.addEventListener('keydown', onKey)
         void loadPresets()
         void loadUnfinished()
+        void loadFfmpeg()
         return () => { off(); window.removeEventListener('keydown', onKey) }
     }, [])
 
@@ -64,6 +67,7 @@ export const App = () => {
             <button onClick={newProject} disabled={empty || !!busy || !!exportProgress}>{t('Neues Projekt', 'New project')}</button>
             <button disabled={!!busy || !!exportProgress} onClick={openProject}>{t('Projekt öffnen …', 'Open project …')}</button>
             <button onClick={saveProject} disabled={!project.videoFiles.length && !project.gpxFile}>{t('Speichern', 'Save')}</button>
+            <button onClick={openFfmpegSetup}>ffmpeg …</button>
             <button onClick={() => { setLang(getLang() === 'de' ? 'en' : 'de'); render(n => n + 1); useStudio.setState({}) }}>{getLang() === 'de' ? 'English' : 'Deutsch'}</button>
         </header>
         <Player />
@@ -78,6 +82,9 @@ export const App = () => {
             </div>
         </aside>
         {testing ? <ProfileView candidate={testing} /> : <Timeline />}
+        {ffmpegDialog && <FfmpegDialog appName="Video Studio" system={window.studio.system} current={ffmpeg!} onChange={setFfmpeg} onClose={closeFfmpegSetup}
+            reason={t('Video Studio braucht es für die Vorschau, den automatischen Abgleich und den Export.', 'Video Studio needs it for the preview, the automatic matching and the export.')}
+            doneText={recordings.length ? t('Die Vorschau deiner Aufnahmen wird jetzt erstellt.', 'The preview of your recordings is being created now.') : undefined} />}
         {busy && <div className="busy"><p>{busy}</p></div>}
         {menu && <ContextMenu key={`${menu.x}-${menu.y}-${menu.title}`} {...menu} />}
         <div className="messages" role="alert">{messages.map(m => <p key={m.id} className={m.good ? 'good' : ''}>{m.text}{m.action && <button onClick={() => { m.action!.run(); dismiss(m.id) }}>{m.action.label}</button>}<button className="close static" onClick={() => dismiss(m.id)}>×</button></p>)}</div>

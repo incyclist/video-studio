@@ -7,19 +7,22 @@ import { CandidateEditor, exportButtons } from './CandidateEditor'
 import { ExportSettingsForm } from './ExportSettings'
 import { clock, duration, km, num, t } from './i18n'
 import {
-    addCandidate, addFiles, chainAll, currentSample, fullRange, openCandidate, openTab, removeItem, removeRecording, removeReference, seek, shiftVideos, showRange, suggestAgain, synchronise, updateCandidate, useCertainMatch, useStudio
+    addCandidate, addFiles, chainAll, currentSample, ffmpegMissing, fullRange, openCandidate, openFfmpegSetup, openTab, removeItem, removeRecording, removeReference, seek, shiftVideos, showRange, suggestAgain, synchronise, updateCandidate, useCertainMatch, useStudio
 } from './store'
 import { Info, TimeInput, usePlan, useThumbnail } from './widgets'
 
 const sum = (list: number[]) => list.reduce((s, v) => s + v, 0)
 
+const FfmpegNotice = ({ text }: { text: string }) => <Info kind="warn">{text} <button onClick={openFfmpegSetup}>{t('Einrichten', 'Set up')}</button></Info>
+
 export const FilesPanel = () => {
-    const { recordings, media, track, rideName, analysing } = useStudio(), certain = useCertainMatch()
+    const { recordings, media, track, rideName, analysing } = useStudio(), certain = useCertainMatch(), noFfmpeg = useStudio(ffmpegMissing)
     const videos = async () => addFiles(await window.studio.chooseVideos())
     const folder = async () => addFiles(await window.studio.chooseVideoFolder())
     const gpx = async () => { const f = await window.studio.chooseGpx(); if (f) await addFiles([f]) }
     const ready = track && recordings.length > 0
     return <>
+        {noFfmpeg && <FfmpegNotice text={t('ffmpeg fehlt noch. Vorschau, automatischer Abgleich und Export warten darauf.', 'ffmpeg is still missing. Preview, automatic matching and export are waiting for it.')} />}
         <h2>{t('GPS-Aufzeichnung', 'GPS recording')}</h2>
         {track
             ? <div className="card"><strong>{rideName}</strong><small>{km(track.stats.distance)} · {clock(track.t0)} – {clock(track.t1)}</small></div>
@@ -34,7 +37,7 @@ export const FilesPanel = () => {
                 <strong>#{i + 1} {r.name}</strong><button className="close" title={t('Entfernen', 'Remove')} onClick={() => removeRecording(r.id)}>×</button>
                 <small>{duration(r.duration)} · {c.width}×{c.height} · {num(c.fps)} fps{r.chapters.length > 1 && ` · ${r.chapters.length} ${t('Dateien', 'files')}`}</small>
                 <small>{r.gpsStart !== undefined ? t('GPS der Kamera gefunden', 'Camera GPS found') : t('ohne GPS', 'no GPS')}{r.motion?.source === 'accelerometer' && ` · ${t('Bewegungssensor', 'motion sensor')}`}{c.lrv && ' · LRV'}</small>
-                {progress < 1 && <progress value={progress} title={t('Vorschau wird erstellt', 'Creating the preview')} />}
+                {progress < 1 && !noFfmpeg && <progress value={progress} title={t('Vorschau wird erstellt', 'Creating the preview')} />}
             </div>
         })}
         {!recordings.length && <p className="muted">{t('Am einfachsten den Ordner der Kamera wählen (z.B. DCIM/100GOPRO). Geteilte Aufnahmen (GH01…, GH02…) werden zusammengesetzt, LRV-Dateien als schnelle Vorschau benutzt.', 'The easiest way is to choose the folder of the camera (e.g. DCIM/100GOPRO). Split recordings (GH01…, GH02…) are joined, LRV files are used as fast preview.')}</p>}
@@ -47,12 +50,13 @@ export const FilesPanel = () => {
         {ready && (certain
             ? <button className="primary next" onClick={() => openTab('candidates')}>{t('Weiter: Videos', 'Next: videos')} →</button>
             : <button className="primary next" onClick={() => openTab('sync')}>{t('Weiter: Referenzpunkt', 'Next: reference point')} →</button>)}
-        {analysing > 0 && <p className="muted gap">{t('Die Vorschau wird im Hintergrund erstellt, du kannst schon weitermachen.', 'The preview is created in the background, you can go on already.')}</p>}
+        {analysing > 0 && !noFfmpeg && <p className="muted gap">{t('Die Vorschau wird im Hintergrund erstellt, du kannst schon weitermachen.', 'The preview is created in the background, you can go on already.')}</p>}
     </>
 }
 
 export const SyncPanel = () => {
     const { recordings, project: { sync, cuts }, syncInfo, track, time, media, tool, placements, analysing } = useStudio()
+    const noFfmpeg = useStudio(ffmpegMissing)
     if (!track || !recordings.length) return <Info>{t('Zuerst GPX und Aufnahmen einlesen.', 'Load GPX and recordings first.')}</Info>
     const outside = outsideRide(placements, track)
     const here = locate(placements, time), matching = tool === 'match'
@@ -63,7 +67,9 @@ export const SyncPanel = () => {
     const good = syncInfo && syncInfo.confidence >= GOOD_MATCH
     return <>
         <h2>{t('Welches Bild gehört zu welcher Stelle?', 'Which picture belongs to which place?')}</h2>
-        {analysing > 0
+        {analysing > 0 && noFfmpeg
+            ? <FfmpegNotice text={t('Der automatische Abgleich über die Bewegung im Bild wartet auf ffmpeg.', 'Automatic matching by the motion in the picture is waiting for ffmpeg.')} />
+            : analysing > 0
             ? <Info>{t('Automatischer Abgleich: Die Bewegung in den Aufnahmen wird noch gemessen. Das Ergebnis kommt von selbst.', 'Automatic matching: the motion in the recordings is still being measured. The result will appear by itself.')}<progress value={progress} /></Info>
             : syncInfo && <Info kind={good ? 'good' : 'warn'}><strong>{{
                 reference: t('Referenzpunkt gesetzt', 'Reference point set'),

@@ -1,0 +1,103 @@
+# Builds the signed Windows installer of a release tag.
+# It is started by the maintainer's release script on the signing host, which opens a short signing session first.
+# Without sign_windows it builds an unsigned installer of the selected branch.
+name: Windows x64 Build
+on:
+  workflow_dispatch:
+    inputs:
+      sign_windows:
+        description: 'Sign via the signing host. Only on main, only for repository admins, and only while a signing session is open'
+        type: boolean
+        default: false
+      tag:
+        description: 'Release tag to build (required when signing; must be on main)'
+        type: string
+        default: ''
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    # The signer secrets live in this environment, which only the main branch may use
+    environment: ${{ inputs.sign_windows == true && 'windows-signing' || '' }}
+    timeout-minutes: 60
+    steps:
+      - name: Check that signing is allowed
+        if: ${{ inputs.sign_windows == true }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main') { throw "Signing is only allowed on main (this run is on $env:GITHUB_REF)" }
+          if ([string]::IsNullOrWhiteSpace($env:RELEASE_TAG)) { throw "Signing needs the release tag (input 'tag')" }
+          # Both the user who started the workflow and the one who (re-)ran it must be admins
+          foreach ($user in @($env:GITHUB_ACTOR, $env:GITHUB_TRIGGERING_ACTOR) | Select-Object -Unique) {
+            $permission = gh api "repos/$env:GITHUB_REPOSITORY/collaborators/$user/permission" --jq .permission
+            if ($permission -ne 'admin') { throw "Signing is only allowed for repository admins ($user has permission '$permission')" }
+          }
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sign_windows == true && format('refs/tags/{0}', inputs.tag) || '' }}
+          fetch-depth: ${{ inputs.sign_windows == true && '0' || '1' }}
+      - name: Check that the tag is on main
+        if: ${{ inputs.sign_windows == true }}
+        shell: pwsh
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE -ne 0) { throw "The tag is not on main" }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - name: Prepare the signer connection
+        if: ${{ inputs.sign_windows == true }}
+        shell: pwsh
+        env:
+          SIGNER_SSH_KEY: ${{ secrets.SIGNER_SSH_KEY }}
+          SIGNER_KNOWN_HOSTS: ${{ secrets.SIGNER_KNOWN_HOSTS }}
+        run: |
+          foreach ($name in 'SIGNER_SSH_KEY','SIGNER_KNOWN_HOSTS') {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "$name secret is empty - cannot sign" }
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'signer'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $key = Join-Path $dir 'id_ed25519'
+          $known = Join-Path $dir 'known_hosts'
+          # OpenSSH needs LF line endings and refuses keys that others can read
+          [IO.File]::WriteAllText($key, ($env:SIGNER_SSH_KEY.Trim() -replace "`r", '') + "`n")
+          [IO.File]::WriteAllText($known, ($env:SIGNER_KNOWN_HOSTS.Trim() -replace "`r", '') + "`n")
+          icacls $key /inheritance:r /grant:r "$($env:USERNAME):(R)" | Out-Null
+      - name: Build the installer
+        shell: pwsh
+        env:
+          SIGN_WINDOWS: ${{ inputs.sign_windows }}
+          SIGNER_HOST: ${{ secrets.SIGNER_HOST }}
+          SIGNER_PORT: ${{ secrets.SIGNER_PORT }}
+          SIGNER_USER: ${{ secrets.SIGNER_USER }}
+        run: |
+          $config = @()
+          if ($env:SIGN_WINDOWS -eq 'true') { $config = '-c.win.signtoolOptions.sign=./scripts/sign-windows.cjs' }
+          npx electron-builder --publish never --win --x64 @config
+          if ($LASTEXITCODE -ne 0) { throw "electron-builder failed" }
+      - name: Remove the signer key
+        if: ${{ always() && inputs.sign_windows == true }}
+        shell: pwsh
+        run: Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP 'signer') -ErrorAction SilentlyContinue
+      - name: Verify the signatures
+        if: ${{ inputs.sign_windows == true }}
+        shell: pwsh
+        env:
+          WINDOWS_SIGN_SUBJECT: ${{ vars.WINDOWS_SIGN_SUBJECT || 'CN=Guido Doumen' }}
+        run: |
+          $files = @(Get-ChildItem dist -Filter '*setup.exe') + @(Get-ChildItem 'dist/win-unpacked' -Filter 'Incyclist Video Studio.exe')
+          if ($files.Count -ne 2) { throw "Expected the installer and the app, found $($files.Count) files" }
+          foreach ($f in $files) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName
+            Write-Host "$($f.Name): $($sig.Status) $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike "*$env:WINDOWS_SIGN_SUBJECT*") { throw "$($f.Name) is not signed correctly" }
+          }
+      - uses: actions/upload-artifact@v7
+        # also after a failed check, so that the build can be inspected
+        if: ${{ !cancelled() }}
+        with: { name: package, path: dist/*.exe, retention-days: 7 }

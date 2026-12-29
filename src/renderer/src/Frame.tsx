@@ -5,7 +5,7 @@ import { GOOD_MATCH } from '../../core/sync'
 import { getLang, num, t } from './i18n'
 import { Icon, type IconName } from './Icon'
 import logo from './logo.svg'
-import { addFiles, ffmpegMissing, openFfmpegSetup, openProject, openTab, redo, restoreUnfinished, saveProject, type Tab, undo, useCertainMatch, useStudio } from './store'
+import { addFiles, ffmpegMissing, openFfmpegSetup, openProject, openTab, editVideo, redo, restoreUnfinished, saveProject, showOverview, undo, useCertainMatch, useStudio } from './store'
 
 export const chooseGpx = async () => { const f = await window.studio.chooseGpx(); if (f) await addFiles([f]) }
 export const chooseVideos = async () => addFiles(await window.studio.chooseVideos())
@@ -23,22 +23,22 @@ const nameOf = (file: string) => file.split(/[\\/]/).at(-1)!.replace(/\.ivsproj$
 export const useProjectName = () => useStudio(s => s.file ? nameOf(s.file) : s.rideName)
 
 export const Toolbar = ({ empty }: { empty: boolean }) => {
-    const { tab, file, project, saved, undoStack, redoStack, recordings, track, syncInfo } = useStudio(), certain = useCertainMatch(), name = useProjectName(), save = useStudio(canSave)
+    const { tab, activeId, file, project, saved, undoStack, redoStack, recordings, track, syncInfo } = useStudio(), certain = useCertainMatch(), name = useProjectName(), save = useStudio(canSave)
     const loaded = !!track && recordings.length > 0
-    const steps: [Tab, string, boolean][] = [
-        ['files', t('Einlesen', 'Load'), loaded],
-        ['sync', t('Referenzpunkt', 'Reference point'), loaded && (certain || (!!syncInfo && syncInfo.confidence >= GOOD_MATCH))],
-        ['candidates', t('Videos', 'Videos'), false]
+    const { candidates } = project, editing = tab === 'candidates' && candidates.some(c => c.id === activeId), first = t('Zuerst Fahrt und Aufnahmen einlesen', 'Load the ride and the recordings first')
+    const steps: { label: string, active: boolean, done: boolean, open: () => void, missing?: string, note?: string }[] = [
+        { label: t('Einlesen', 'Load'), active: tab === 'files', done: loaded, open: () => openTab('files') },
+        { label: t('Referenzpunkt', 'Reference point'), active: tab === 'sync', done: loaded && (certain || (!!syncInfo && syncInfo.confidence >= GOOD_MATCH)), open: () => openTab('sync'), missing: loaded ? undefined : first, note: certain ? t('optional', 'optional') : undefined },
+        { label: t('Videos festlegen', 'Choose videos'), active: tab === 'candidates' && !editing, done: editing, open: showOverview, missing: loaded ? undefined : first },
+        { label: t('Bearbeiten', 'Edit'), active: editing, done: false, open: editVideo, missing: !loaded ? first : candidates.length ? undefined : t('Zuerst ein Video festlegen', 'Choose a video first') }
     ]
     const tool = (icon: IconName, label: string, key: string, run: () => void, disabled: boolean) => <button className="square" title={`${label} (${key})`} aria-label={label} disabled={disabled} onClick={run}><Icon name={icon} /></button>
     return <header>
         <div className="project">{!empty && <><img src={logo} alt="Incyclist Video Studio" title="Incyclist Video Studio" /><strong>{name || t('Neues Projekt', 'New project')}</strong>
             {file && project === saved && <small>{t('Gespeichert', 'Saved')}</small>}</>}</div>
-        <nav>{steps.map(([id, label, done], i) => {
-            const possible = id === 'files' || loaded
-            return <button key={id} className={tab === id ? 'active' : ''} aria-current={tab === id ? 'step' : undefined} disabled={!possible} title={possible ? undefined : t('Zuerst Fahrt und Aufnahmen einlesen', 'Load the ride and the recordings first')} onClick={() => openTab(id)}>
-                <b className={done ? 'done' : ''}>{done ? <Icon name="check" size={12} /> : i + 1}</b><span>{label}{id === 'sync' && certain && <small>{t('optional', 'optional')}</small>}</span></button>
-        })}</nav>
+        <nav>{steps.map(({ label, active, done, open, missing, note }, i) =>
+            <button key={i} className={active ? 'active' : ''} aria-current={active ? 'step' : undefined} disabled={!!missing} title={missing} onClick={open}>
+                <b className={done ? 'done' : ''}>{done ? <Icon name="check" size={12} /> : i + 1}</b><span>{label}{note && <small>{note}</small>}</span></button>)}</nav>
         <div className="row tools-right">
             {tool('undo-2', t('Rückgängig', 'Undo'), 'Ctrl+Z', undo, !undoStack.length)}
             {tool('redo-2', t('Wiederholen', 'Redo'), 'Ctrl+Shift+Z', redo, !redoStack.length)}

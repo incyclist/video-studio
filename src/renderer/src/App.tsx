@@ -9,7 +9,7 @@ import { ContextMenu } from './Menu'
 import { CandidatesPanel, FilesPanel, SyncPanel } from './Panels'
 import { Player } from './Player'
 import { ProfileView } from './ProfileView'
-import { addCandidate, addCut, addFiles, closeFfmpegSetup, deleteSelected, dismiss, listenToMain, loadFfmpeg, loadPresets, loadUnfinished, newProject, openFfmpegSetup, openProject, redo, saveProject, seek, setFfmpeg, type Tab, undo, useStudio } from './store'
+import { addCandidate, addCut, addFiles, cancelCut, closeFfmpegSetup, deleteSelected, dismiss, endHere, explainCutting, isEditing, listenToMain, loadFfmpeg, loadPresets, loadUnfinished, newProject, openFfmpegSetup, openProject, redo, saveProject, seek, setFfmpeg, startHere, type Tab, undo, useStudio } from './store'
 import { Timeline } from './Timeline'
 
 const PANELS: Record<Tab, () => React.ReactNode> = { files: FilesPanel, sync: SyncPanel, candidates: CandidatesPanel }
@@ -17,7 +17,7 @@ const PANELS: Record<Tab, () => React.ReactNode> = { files: FilesPanel, sync: Sy
 const onKey = (e: KeyboardEvent) => {
     const target = e.target as HTMLElement
     const typing = target.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select')
-    const { time, playing, selection, selectedId, tab, activeId, tool } = useStudio.getState()
+    const { time, playing, selection, selectedId, tab, tool, cutEdge } = useStudio.getState(), editing = isEditing(), overview = tab === 'candidates' && !editing
     const ctrl = e.ctrlKey || e.metaKey, key = e.key.toLowerCase()
     if (ctrl && key === 's') { e.preventDefault(); void saveProject(); return }
     // nothing behind an open dialog
@@ -28,13 +28,13 @@ const onKey = (e: KeyboardEvent) => {
             ' ': () => useStudio.setState({ playing: !playing }),
             arrowleft: () => seek(time - (e.altKey ? 1 / 30 : e.shiftKey ? 10 : 1), true),
             arrowright: () => seek(time + (e.altKey ? 1 / 30 : e.shiftKey ? 10 : 1), true),
-            i: () => useStudio.setState({ selection: { t0: time, t1: Math.max(time + 1, selection?.t1 ?? 0) } }),
-            o: () => useStudio.setState({ selection: { t0: Math.min(time - 1, selection?.t0 ?? time - 1), t1: time } }),
-            x: () => selection && addCut(selection),
-            s: () => { if (selection && !(tab === 'candidates' && activeId)) { addCandidate(selection); useStudio.setState({ selection: undefined }) } },
+            i: () => overview ? startHere() : editing && useStudio.setState({ selection: { t0: time, t1: Math.max(time + 1, selection?.t1 ?? 0) } }),
+            o: () => overview ? endHere() : editing && useStudio.setState({ selection: { t0: Math.min(time - 1, selection?.t0 ?? time - 1), t1: time } }),
+            x: () => overview ? explainCutting() : editing && selection && addCut(selection),
+            s: () => { if (selection && overview) addCandidate(selection) },
             delete: deleteSelected,
             backspace: deleteSelected,
-            escape: () => useStudio.setState(selection || selectedId || tool !== 'select' ? { selection: undefined, selectedId: undefined, tool: 'select' } : { started: undefined })
+            escape: () => cutEdge ? cancelCut() : useStudio.setState(selection || selectedId || tool !== 'select' ? { selection: undefined, selectedId: undefined, tool: 'select' } : { started: undefined })
         }
     if (actions[key]) { e.preventDefault(); actions[key]() }
 }

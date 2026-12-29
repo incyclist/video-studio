@@ -46,6 +46,8 @@ Colours, sizes and spacing are variables at the top of `style.css`. Use them, do
 
 - **Orange (`--accent`) means "this needs you":** the main button, the current step or tab, an open task. At most one orange
   button is visible at a time. **Blue is a video** in the timeline and on the map. Green is done, red is an error or deleting.
+- **The slope colours are those of Incyclist** (`GRADIENTS`). They only fill the area below the profile, never a button or a mark.
+- **Step 3 only defines start and end of videos**, everything else is changed in step 4, in the open video (`isEditing`).
 - The selected part of a switch uses `--bg-selected`, not orange.
 - One main button per step, in the fixed foot of the panel (`Foot`). What it does is in the button text.
 - Icons come from `Icon.tsx`. A button with only an icon needs a `title` and an `aria-label`.

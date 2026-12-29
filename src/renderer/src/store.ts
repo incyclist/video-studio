@@ -55,6 +55,10 @@ interface State {
     step: Step
     /** the candidate that is being edited */
     activeId?: string
+    /** the one that is marked in the overview */
+    chosenId?: string
+    /** those that have been open since the start of the app */
+    opened: string[]
     tool: Tool
     speed: number
     busy?: string
@@ -62,6 +66,8 @@ interface State {
     menu?: { x: number, y: number, title: string, items: MenuItem[] }
     /** ride time at which the user has started a new video that has no end yet */
     started?: number
+    /** one end of a new cut: the user still has to choose the other one */
+    cutEdge?: { edge: 't0' | 't1', time: number }
     /** the autosaved project, and earlier ones: offered as long as nothing is loaded */
     unfinished?: string
     backups: Backup[]
@@ -81,7 +87,7 @@ interface State {
 
 const initial = (): State => ({
     project: defaultProject(), recordings: [], points: [], rideName: '', media: {}, placements: [], time: 0, playing: false, skipCuts: true,
-    view: { t0: 0, t1: 1 }, tab: 'files', step: 'range', activeId: undefined, tool: 'select', speed: 1, analysing: 0, messages: [], undoStack: [], redoStack: [], file: undefined, saved: undefined, terrain: undefined, track: undefined,
+    view: { t0: 0, t1: 1 }, tab: 'files', step: 'stops', activeId: undefined, chosenId: undefined, opened: [], cutEdge: undefined, tool: 'select', speed: 1, analysing: 0, messages: [], undoStack: [], redoStack: [], file: undefined, saved: undefined, terrain: undefined, track: undefined,
     syncInfo: undefined, selection: undefined, selectedId: undefined, busy: undefined, exportProgress: undefined, exported: {}, issueId: undefined, presets: [], defaultPreset: undefined, menu: undefined, started: undefined, unfinished: undefined, backups: [], ffmpeg: undefined, ffmpegDialog: false
 })
 
@@ -186,7 +192,9 @@ export const edit = (change: Partial<Project>, group?: string) => {
     lastGroup = group
     set(s => ({ project: { ...before, ...change }, undoStack: merged ? s.undoStack : [...s.undoStack.slice(-99), before], redoStack: [], exported: {} }))
     refresh(before)
-    if (automatic && autosaveOrigin) return
+    if (!automatic || !autosaveOrigin) saveSoon()
+}
+const saveSoon = () => {
     clearTimeout(autosaveTimer)
     autosaveTimer = setTimeout(() => void writeAutosave(), 1500)
 }
@@ -200,7 +208,8 @@ const step = (from: 'undoStack' | 'redoStack', to: 'undoStack' | 'redoStack') =>
     const next = { ...target, videoFiles: project.videoFiles, gpxFile: project.gpxFile }
     set(s => ({ project: next, selectedId: undefined, exported: {}, [from]: s[from].slice(0, -1), [to]: [...s[to], project] }))
     refresh(project)
-    if (!next.candidates.some(c => c.id === get().activeId)) set({ activeId: undefined })
+    saveSoon()
+    if (!next.candidates.some(c => c.id === get().activeId)) set({ activeId: undefined, cutEdge: undefined })
     setView(get().view)
 }
 export const undo = () => step('undoStack', 'redoStack')
@@ -442,16 +451,35 @@ export const suggestAgain = async (seconds?: number) => {
     })) suggestNewCandidates(seconds)
 }
 
-export const openCandidate = (id: string, step: Step = 'range') => {
+export const openCandidate = (id: string, step?: Step) => {
     const c = get().project.candidates.find(c => c.id === id)
     if (!c) return
-    const { time } = get()
-    set({ activeId: id, tab: 'candidates', selection: undefined, selectedId: undefined, issueId: undefined, tool: 'select', playing: false })
+    const { time, selection, opened, step: last } = get()
+    set({
+        activeId: id, chosenId: id, tab: 'candidates', selectedId: undefined, issueId: undefined, tool: 'select', playing: false, opened: [...opened.filter(o => o !== id), id],
+        // what the user has marked in this video is still wanted
+        selection: selection && selection.t0 >= c.t0 && selection.t1 <= c.t1 ? selection : undefined, cutEdge: undefined
+    })
     if (time < c.t0 || time > c.t1) seek(c.t0)
-    setStep(step)
+    // start and end have just been chosen
+    setStep(step ?? (opened.includes(id) ? last : 'stops'))
     setView(viewRange())
 }
-export const closeCandidate = () => { set({ activeId: undefined, selectedId: undefined, issueId: undefined, selection: undefined, playing: false }); setView(fullRange()) }
+export const closeCandidate = () => { set({ activeId: undefined, selectedId: undefined, issueId: undefined, selection: undefined, cutEdge: undefined, playing: false }); setView(fullRange()) }
+/** the video that "Edit" means if none is open */
+export const videoToEdit = (s: State) => {
+    const { candidates } = s.project
+    return [s.activeId, s.chosenId, s.opened.at(-1)].flatMap(id => candidates.filter(c => c.id === id))[0] ?? candidates[0]
+}
+export const editVideo = () => { const c = videoToEdit(get()); if (c) openCandidate(c.id) }
+export const showOverview = () => { closeCandidate(); openTab('candidates') }
+/** in the overview: marks it and shows its start */
+export const chooseCandidate = (id: string, time?: number) => {
+    const c = get().project.candidates.find(c => c.id === id)
+    if (!c) return
+    set({ chosenId: id, playing: false })
+    seek(time ?? c.t0, true)
+}
 export const setStep = (step: Step) => {
     const { view } = get(), c = activeCandidate(), all = !!c && view.t0 <= c.t0 && view.t1 >= c.t1
     set({ step, playing: false, tool: 'select' })
@@ -465,20 +493,26 @@ export const openTab = (tab: Tab) => {
 /** with some space on both sides */
 export const showRange = ({ t0, t1 }: Interval, margin = (t1 - t0) * 0.04) => setView({ t0: t0 - margin, t1: t1 + margin })
 
-export const addCandidate = (range: Interval, open = true) => {
+/** shortest video, seconds */
+const TOO_SHORT = 10
+/** The overview stays open: maybe the user wants to create more */
+export const addCandidate = (range: Interval) => {
     const { project, rideName } = get()
-    if (range.t1 - range.t0 < 10) { notify(t('Ein Video muss mindestens 10 Sekunden lang sein.', 'A video must be at least 10 seconds long.')); return }
-    const c = newCandidate(range, `${rideName || t('Fahrt', 'Ride')} ${project.candidates.length + 1}`, countryAt(range.t0))
-    const { candidates, replaced } = replaceSuggestions(project.candidates, range)
+    if (range.t1 - range.t0 < TOO_SHORT) { notify(t('Ein Video muss mindestens 10 Sekunden lang sein.', 'A video must be at least 10 seconds long.')); return }
+    const { candidates, replaced } = replaceSuggestions(project.candidates, range), name = rideName || t('Fahrt', 'Ride')
+    // a name that is free
+    let number = project.candidates.length + 1
+    while (project.candidates.some(c => c.name === `${name} ${number}`)) number++
+    const c = newCandidate(range, `${name} ${number}`, countryAt(range.t0))
     edit({ candidates: [...candidates, c].sort(byTime) })
-    if (replaced.length) notify(t(`${replaced.map(r => `„${r.name}“`).join(', ')}: Vorschlag mit demselben Stück, wird nicht mehr exportiert.`, `${replaced.map(r => `“${r.name}”`).join(', ')}: suggestion with the same part, not exported any more.`), true)
-    if (open) openCandidate(c.id)
-    return c
+    set({ chosenId: c.id, started: undefined, selection: undefined })
+    const instead = replaced.map(r => t(`„${r.name}“`, `“${r.name}”`)).join(', ')
+    notify([t(`„${c.name}“ angelegt.`, `“${c.name}” created.`), ...replaced.length ? [replaced.length > 1 ? t(`Ersetzt die Vorschläge ${instead}.`, `Replaces the suggestions ${instead}.`) : t(`Ersetzt den Vorschlag ${instead}.`, `Replaces the suggestion ${instead}.`)] : []].join(' '), true,
+        { label: t('Bearbeiten', 'Edit'), run: () => openCandidate(c.id) })
 }
 export const updateCandidate = (id: string, change: Partial<Candidate>, group?: string) =>
     edit({ candidates: get().project.candidates.map(c => c.id === id ? { ...c, suggested: undefined, ...change } : c) }, group)
 
-const TOO_SHORT = 10
 /** Starts a new video, or moves the start of the open one */
 export const startHere = (time = get().time) => {
     const c = activeCandidate()
@@ -501,9 +535,7 @@ export const endHere = (time = get().time) => {
         notify(time < started ? t('Diese Stelle liegt vor dem Start. Bitte weiter hinten beenden.', 'This place is before the start. Please end it further on.') : t('Das Video wäre kürzer als 10 Sekunden. Bitte weiter hinten beenden.', 'The video would be shorter than 10 seconds. Please end it further on.'))
         return
     }
-    const added = addCandidate({ t0: started, t1: time }, false)
-    set({ started: undefined })
-    if (added) notify(t(`„${added.name}“ angelegt.`, `“${added.name}” created.`), true)
+    addCandidate({ t0: started, t1: time })
 }
 /** moves the start or end, everything that depends on it stays inside */
 export const setEdge = (id: string, edge: 't0' | 't1', time: number, group?: string) => {
@@ -529,13 +561,29 @@ export const chainAll = () => edit({ candidates: chain(get().project.candidates)
 export const addCut = ({ t0, t1 }: Interval) => {
     const cut: Cut = { id: newId(), t0, t1, source: 'manual', enabled: true }
     edit({ cuts: [...get().project.cuts, cut].sort(byTime) })
-    set({ selection: undefined, selectedId: cut.id })
+    set({ selection: undefined, cutEdge: undefined, selectedId: cut.id })
 }
 export const updateCut = (id: string, change: Partial<Cut>, group?: string) =>
     edit({ cuts: get().project.cuts.map(c => c.id === id ? { ...c, ...change, edited: c.edited || change.t0 !== undefined || change.t1 !== undefined } : c) }, group)
 export const toggleCut = (id: string) => {
     const cut = get().project.cuts.find(c => c.id === id)
     if (cut) updateCut(id, { enabled: !cut.enabled })
+    set({ selectedId: id })
+}
+/** Start or end of a new cut. Nothing is cut before the other one is known, their order does not matter. */
+export const cutHere = (edge: 't0' | 't1', time = get().time) => {
+    const { cutEdge } = get()
+    if (!cutEdge || cutEdge.edge === edge) { set({ cutEdge: { edge, time }, selection: undefined, selectedId: undefined }); return }
+    const range = { t0: Math.min(time, cutEdge.time), t1: Math.max(time, cutEdge.time) }
+    if (range.t1 - range.t0 < 1) { notify(t('Der Schnitt wäre kürzer als 1 Sekunde.', 'The cut would be shorter than 1 second.')); return }
+    addCut(range)
+}
+export const cancelCut = () => set({ cutEdge: undefined })
+/** moves one edge of a cut, at least one second remains */
+export const moveCut = (id: string, edge: 't0' | 't1', time: number) => {
+    const cut = get().project.cuts.find(c => c.id === id)
+    if (!cut) return
+    updateCut(id, { [edge]: edge === 't0' ? Math.min(time, cut.t1 - 1) : Math.max(time, cut.t0 + 1) })
     set({ selectedId: id })
 }
 /** undefined: decided by the distance that is skipped */
@@ -551,10 +599,28 @@ export const removeItem = (id: string) => {
     set(s => ({ selectedId: undefined, activeId: s.activeId === id ? undefined : s.activeId }))
 }
 
+/** from the list of videos */
+export const deleteCandidate = (id: string) => {
+    const before = get().project.candidates, c = before.find(c => c.id === id)
+    if (!c) return
+    removeItem(id)
+    const after = get().project.candidates
+    notify(t(`„${c.name}“ gelöscht.`, `“${c.name}” deleted.`), true, {
+        label: t('Rückgängig', 'Undo'),
+        run: () => {
+            const { candidates } = get().project
+            // the links to it as well, if nothing else has changed
+            if (!candidates.some(o => o.id === id)) edit({ candidates: candidates === after ? before : [...candidates, c].sort(byTime) })
+        }
+    })
+}
+/** cutting is only possible in the open video */
+export const explainCutting = () => notify(t('Schneiden geht unter „Bearbeiten“, im geöffneten Video.', 'You can cut in “Edit”, in the open video.'), true, videoToEdit(get()) && { label: t('Bearbeiten', 'Edit'), run: editVideo })
+
 /** by a key: easily pressed by accident */
 export const deleteSelected = () => {
     const { selectedId, project } = get(), cut = project.cuts.find(c => c.id === selectedId)
-    if (!cut) return
+    if (!cut || !isEditing()) return
     removeItem(cut.id)
     notify(t(`${cut.source === 'stop' ? 'Stopp' : 'Schnitt'} gelöscht, das Stück bleibt im Video.`, `${cut.source === 'stop' ? 'Stop' : 'Cut'} deleted, this part stays in the video.`), true, {
         label: t('Rückgängig', 'Undo'),
@@ -704,7 +770,7 @@ const confirmExport = (job: ExportJob, free: number | undefined) => {
     })
 }
 
-/** all enabled candidates, or only one */
+/** all candidates, or only one */
 export const runExport = (only?: string) => guarded(undefined, async () => {
     const { project, placements, track } = get()
     if (!track) return
@@ -740,6 +806,9 @@ export const currentSample = (track: RideTrack | undefined, time: number) => tra
 
 /** the reference point can be skipped */
 export const useCertainMatch = () => useStudio(s => isCertain(s.syncInfo, s.placements, s.track))
+
+/** a video is open: only then there is more to change than start and end of the videos */
+export const isEditing = () => get().tab === 'candidates' && !!activeCandidate()
 
 export const activeCandidate = () => {
     const { project, activeId } = get()

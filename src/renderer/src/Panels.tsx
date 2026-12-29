@@ -25,8 +25,8 @@ export const FilesPanel = () => {
         <h2>{t('GPS-Aufzeichnung', 'GPS recording')}</h2>
         {track
             ? <div className="card"><strong>{rideName}</strong><small>{km(track.stats.distance)} · {clock(track.t0)} – {clock(track.t1)}</small></div>
-            : <p className="muted">{t('Die aufgezeichnete Fahrt, als GPX aus Garmin Connect exportiert.', 'The recorded ride, exported as GPX from Garmin Connect.')}</p>}
-        <button className={track ? '' : 'primary'} onClick={chooseGpx}>{track ? t('Andere GPX-Datei …', 'Other GPX file …') : t('GPX-Datei wählen …', 'Choose GPX file …')}</button>
+            : <p className="muted">{t('Die aufgezeichnete Fahrt, als GPX oder TCX, z. B. aus Garmin Connect exportiert.', 'The recorded ride, exported as GPX or TCX, e.g. from Garmin Connect.')}</p>}
+        <button className={track ? '' : 'primary'} onClick={chooseGpx}>{track ? t('Andere GPX/TCX-Datei …', 'Other GPX/TCX file …') : t('GPX/TCX-Datei wählen …', 'Choose GPX/TCX file …')}</button>
 
         <h2>{t('Aufnahmen', 'Recordings')}</h2>
         {recordings.map((r, i) => {
@@ -56,7 +56,7 @@ export const FilesPanel = () => {
 export const SyncPanel = () => {
     const { recordings, project: { sync, cuts }, syncInfo, track, time, media, tool, placements, analysing } = useStudio()
     const noFfmpeg = useStudio(ffmpegMissing)
-    if (!track || !recordings.length) return <Info>{t('Zuerst GPX und Aufnahmen einlesen.', 'Load GPX and recordings first.')}</Info>
+    if (!track || !recordings.length) return <Info>{t('Zuerst Fahrt und Aufnahmen einlesen.', 'Load the ride and the recordings first.')}</Info>
     const outside = outsideRide(placements, track)
     const here = locate(placements, time), matching = tool === 'match'
     const chapters = recordings.flatMap(r => r.chapters)
@@ -171,7 +171,7 @@ const CandidateCard = ({ candidate: c }: { candidate: Candidate }) => {
 
 export const CandidatesPanel = () => {
     const { track, placements, activeId, started, time, project: { candidates } } = useStudio()
-    if (!track || !placements.length) return <Info>{t('Zuerst GPX und Aufnahmen einlesen.', 'Load GPX and recordings first.')}</Info>
+    if (!track || !placements.length) return <Info>{t('Zuerst Fahrt und Aufnahmen einlesen.', 'Load the ride and the recordings first.')}</Info>
     const active = candidates.find(c => c.id === activeId)
     if (active) return <CandidateEditor key={active.id} candidate={active} />
     return <>

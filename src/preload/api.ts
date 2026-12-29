@@ -16,7 +16,7 @@ export interface StudioApi {
     chooseVideos(): Promise<string[]>
     chooseVideoFolder(): Promise<string[]>
     chooseImage(): Promise<string | undefined>
-    /** replaces folders by the videos and GPX files in them */
+    /** replaces folders by the videos, GPX and TCX files in them */
     expand(paths: string[]): Promise<string[]>
     chooseGpx(): Promise<string | undefined>
     chooseFolder(): Promise<string | undefined>

@@ -11,8 +11,10 @@ const MIN_KEEP = 6
 /** larger jumps on the road (metres) end a suggested video */
 const MAX_JUMP = 150
 const MIN_LENGTH = 1000
-/** from this distance on Incyclist has to know about a cut, otherwise it would show a very high speed there */
-export const MARKER_DISTANCE = 3
+/** from this distance on Incyclist has to know about a cut. Shorter ones are spread over the seconds around it, nobody notices that. */
+export const MARKER_DISTANCE = 10
+/** The same for a stop, e.g. at a red light: what is skipped there is only the braking and the starting */
+const STOP_DISTANCE = 25
 
 export const newId = (): string => globalThis.crypto.randomUUID()
 
@@ -76,6 +78,8 @@ export interface Join extends Interval {
     distance: number
     /** written to the XML as <cut> */
     marker: boolean
+    /** what `marker` is without a decision of the user */
+    automatic: boolean
 }
 
 export const findJoins = (kept: Interval[], track: RideTrack, placements: Placement[], cuts: Cut[], markers: Record<string, boolean>): Join[] =>
@@ -84,7 +88,8 @@ export const findJoins = (kept: Interval[], track: RideTrack, placements: Placem
         const cut = cuts.find(c => c.enabled && c.t0 < t1 + 0.01 && c.t1 > t0 - 0.01)
         const key = cut?.id ?? `off:${placements.find(p => Math.abs(p.t0 - t1) < 0.01)?.rec.id ?? Math.round(t1)}`
         const distance = sampleTrack(track, t1).dist - sampleTrack(track, t0).dist
-        return { t0, t1, key, kind: cut ? 'cut' as const : 'off' as const, distance, marker: markers[key] ?? distance >= MARKER_DISTANCE }
+        const automatic = distance >= (cut?.source === 'stop' ? STOP_DISTANCE : MARKER_DISTANCE)
+        return { t0, t1, key, kind: cut ? 'cut' as const : 'off' as const, distance, automatic, marker: markers[key] ?? automatic }
     })
 
 export const newCandidate = (range: Interval, name: string, country: string): Candidate => ({

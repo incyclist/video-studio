@@ -87,7 +87,7 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     chooseVideoFolder: () => choose({ properties: ['openDirectory'] }),
     chooseImage: async () => (await choose({ properties: ['openFile'], filters: [{ name: 'JPG, PNG, WebP', extensions: ['jpg', 'jpeg', 'png', 'webp', 'JPG', 'JPEG', 'PNG', 'WEBP'] }] }))[0],
     expand: (paths: string[]) => expandFolders(paths),
-    chooseGpx: async () => (await choose({ properties: ['openFile'], filters: [{ name: 'GPX', extensions: ['gpx', 'GPX'] }] }))[0],
+    chooseGpx: async () => (await choose({ properties: ['openFile'], filters: [{ name: 'GPX, TCX', extensions: ['gpx', 'tcx', 'GPX', 'TCX'] }] }))[0],
     chooseFolder: async () => (await choose({ properties: ['openDirectory', 'createDirectory'] }))[0],
     scan: async (files: string[]) => {
         const res = await scanVideos(files)
@@ -95,7 +95,7 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
         return res
     },
     readText: (file: string) => {
-        if (!/\.gpx$/i.test(file)) throw new Error('Not a GPX file')
+        if (!/\.(gpx|tcx)$/i.test(file)) throw new Error('Not a GPX or TCX file')
         return readFile(file, 'utf8')
     },
     setMenu: (state: MenuState) => setMenu(state, action => window?.webContents.send('menu', action)),

@@ -9,7 +9,7 @@ import { BUILT_IN, readPresets, readSettings, sameSettings, STANDARD } from '../
 import { findProblems } from '../src/core/problems'
 import { cutTime, fileBase, fileBases, outputFps, toRouteGpx } from '../src/core/route'
 import { estimateSize, neededSpace, projectedSize, remainingSeconds, sumSizes } from '../src/core/size'
-import { findJoins, keptIntervals, mergeCuts, newCandidate, removedByCuts, replaceSuggestions, suggestCandidates, suggestCuts } from '../src/core/suggest'
+import { MARKER_DISTANCE, findJoins, keptIntervals, mergeCuts, newCandidate, removedByCuts, replaceSuggestions, suggestCandidates, suggestCuts } from '../src/core/suggest'
 import { autoSync, isCertain, placeRecordings, withReference } from '../src/core/sync'
 import { buildTrack, gradientAt, markClimb, nearestTime, sampleTrack } from '../src/core/track'
 import { type Correction, defaultProject, readProject, type Recording } from '../src/core/types'
@@ -77,10 +77,9 @@ describe('track', () => {
     test('speed changes evenly in a corrected range, nothing moves outside of it', () => {
         const t0 = track.t0 + 200, t1 = t0 + 60
         const even = buildTrack(points, settings.track, [{ id: '4', kind: 'speed-linear', t0, t1 }])
-        const speeds = Array.from({ length: 50 }, (_, i) => sampleTrack(even, t0 + 5 + i).speed)
-        const steps = speeds.slice(1).map((v, i) => v - speeds[i])
-        const mean = steps.reduce((s, v) => s + v, 0) / steps.length
-        expect(Math.max(...steps.map(s => Math.abs(s - mean)))).toBeLessThan(0.08)
+        // also at both ends, where the part that was not corrected begins
+        const speeds = Array.from({ length: 67 }, (_, i) => sampleTrack(even, t0 - 3 + i).speed)
+        expect(Math.max(...speeds.slice(1).map((v, i) => Math.abs(v - speeds[i])))).toBeLessThan(0.3)
         for (const t of [t0 - 20, t0, t1, t1 + 100]) expect(distanceBetween(sampleTrack(track, t), sampleTrack(even, t))).toBeLessThan(0.5)
         expect(even.stats.distance).toBeCloseTo(track.stats.distance, -1)
     })
@@ -318,6 +317,52 @@ describe('suggestions', () => {
         expect(Math.abs(route.distance / filmed - 1)).toBeLessThan(0.01)
     })
 
+    test('a stop at a red light needs no marker and does not change the speed', () => {
+        // cut from braking to being fast again, as somebody would do it
+        const cuts = suggestCuts(track, coverage, { ...settings.stops, slowSpeed: 14 })
+        const plan = planCandidate(whole, { cuts, markers: {} }, placements, track)
+        const lights = plan.joins.filter(j => j.kind === 'cut')
+        expect(lights.length).toBeGreaterThan(0)
+        expect(lights.some(j => j.distance > MARKER_DISTANCE)).toBe(true)
+        expect(lights.every(j => !j.marker)).toBe(true)
+        // the same distance in a cut of the user is a change of position
+        const mine = planCandidate(whole, { cuts: cuts.map(c => ({ ...c, source: 'manual' as const })), markers: {} }, placements, track)
+        expect(mine.joins.filter(j => j.kind === 'cut').map(j => j.marker)).toEqual(lights.map(j => j.distance >= MARKER_DISTANCE))
+
+        const route = planRoute(plan, track)!
+        const speed = (i: number) => (route.points[i + 1].distance - route.points[i].distance) / (route.points[i + 1].ms - route.points[i].ms) * 3600
+        for (const j of lights) {
+            const i = route.points.findIndex(p => p.t >= j.t1)
+            const around = Array.from({ length: 8 }, (_, k) => speed(i - 4 + k))
+            around.slice(1).forEach((v, k) => expect(Math.abs(v - around[k])).toBeLessThan(8))
+        }
+        const filmed = plan.kept.reduce((s, k) => s + sampleTrack(track, k.t1).dist - sampleTrack(track, k.t0).dist, 0)
+        expect(route.distance).toBeGreaterThan(filmed)
+    })
+
+    test('finds changes of the speed that last some seconds, and those at a cut', () => {
+        // 18 km/h, up to 48 within 7 seconds, and back: every single second would be possible
+        const kmh = (s: number) => s < 100 || s > 114 ? 18 : 18 + 30 * Math.sin(Math.PI * (s - 100) / 14)
+        let d = 0
+        const wave = Array.from({ length: 300 }, (_, s) => ({ t: 1000 + s, lat: 50 + (d += kmh(s) / 3.6) / 111195.08, lng: 8, ele: 100 }))
+        const project = defaultProject(), range = { t0: 1000, t1: 1299 }
+        const bad = buildTrack(wave, project.track), found = findProblems(bad, [range], [])
+        expect(found.map(p => p.kind)).toEqual(['speed'])
+        expect(found[0].t0).toBeLessThan(1101)
+        expect(found[0].t1).toBeGreaterThan(1113)
+        const { corrections } = solve(project, listIssues(found, project, range)[0], 'linear')
+        expect(findProblems(buildTrack(wave, project.track, corrections), [range], [])).toEqual([])
+
+        // braking to a stop: the cut begins while it is fast, and ends while it is slow
+        const [edge] = suggestCuts(track, coverage, settings.stops)
+        const late = { ...edge, t0: edge.t0 - 6, t1: edge.t1 - 2 }
+        const joins = (list: typeof cuts) => { const kept = keptIntervals(whole, coverage, list); return findProblems(track, kept, findJoins(kept, track, placements, list, {})).filter(p => p.kind === 'join') }
+        const [problem] = joins([late])
+        expect(problem.t0).toBeCloseTo(late.t1, 0)
+        const solved = solve({ ...project, cuts: [late] }, { ...problem, state: 'open', recommended: 'cut', options: ['cut', 'keep'], tried: [] }, 'cut')
+        expect(joins(solved.cuts)).toEqual([])
+    })
+
     test('finds what would look wrong, and the fixes work', () => {
         const kept = keptIntervals(whole, coverage, [])
         const slow = findProblems(track, kept, []).filter(p => p.kind === 'slow')
@@ -404,6 +449,16 @@ describe('files', () => {
         expect(gpx.points).toHaveLength(5)
         expect(() => parseGpx('<gpx><trk><trkseg><trkpt lat="1" lon="2"/><trkpt lat="1" lon="3"/></trkseg></trk></gpx>')).toThrow('timestamps')
         expect(() => parseGpx('<kml/>')).toThrow('Not a GPX')
+    })
+    test('TCX', () => {
+        const point = (p: { t: number, lat: number, lng: number, ele?: number }) => `<Trackpoint><Time>\n ${new Date(p.t * 1000).toISOString()}\n</Time><Position><LatitudeDegrees>${p.lat}</LatitudeDegrees><LongitudeDegrees>${p.lng}</LongitudeDegrees></Position>${p.ele === undefined ? '' : `<AltitudeMeters>${p.ele}</AltitudeMeters>`}</Trackpoint>`
+        const file = (activity: string) => `<?xml version="1.0"?><TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2">${activity}</TrainingCenterDatabase>`
+        const some = points.slice(0, 20), laps = [some.slice(0, 12), some.slice(12)]
+        const noPosition = '<Trackpoint><Time>2024-05-01T08:00:00Z</Time><HeartRateBpm><Value>100</Value></HeartRateBpm></Trackpoint>'
+        const tcx = parseGpx(file(`<Activities><Activity Sport="Biking">${laps.map(l => `<Lap><Track>${noPosition}${l.map(point).join('')}</Track></Lap>`).join('')}</Activity></Activities>`))
+        expect(tcx.points).toEqual(some)
+        expect(() => parseGpx(file(`<Courses><Course><Track>${some.map(point).join('')}</Track></Course></Courses>`))).toThrow('planned course')
+        expect(() => parseGpx(file('<Activities><Activity><Lap><Track/></Lap></Activity></Activities>'))).toThrow('no track')
     })
     test('names', () => {
         expect(fileBase('Köln – Straße #1')).toBe('Koeln_Strasse_1')

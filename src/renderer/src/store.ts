@@ -330,7 +330,7 @@ const loadVideos = async (files: string[]) => {
 
 const loadGpx = async (file: string) => {
     const gpx = parseGpx(await window.studio.readText(file))
-    set(s => ({ points: gpx.points, terrain: undefined, rideName: gpx.name ?? file.split(/[\\/]/).at(-1)!.replace(/\.gpx$/i, ''), project: { ...s.project, gpxFile: file } }))
+    set(s => ({ points: gpx.points, terrain: undefined, rideName: gpx.name ?? file.split(/[\\/]/).at(-1)!.replace(/\.(gpx|tcx)$/i, ''), project: { ...s.project, gpxFile: file } }))
     refresh()
 }
 
@@ -342,15 +342,15 @@ const afterLoad = async () => {
     await prepareMedia()
 }
 
-/** videos, a GPX file, or folders with them */
+/** videos, a GPX or TCX file, or folders with them */
 export const addFiles = async (paths: string[]) => {
     if (!paths.length) return
     const ok = await guarded(t('Dateien werden gelesen …', 'Reading files …'), async () => {
         const files = await window.studio.expand(paths)
-        const tracks = files.filter(f => /\.gpx$/i.test(f)), videos = files.filter(f => /\.(mp4|mov)$/i.test(f))
-        if (!files.length) throw new Error(t('Hier gibt es keine Aufnahmen (MP4, MOV) und keine GPX-Datei.', 'There are no recordings (MP4, MOV) and no GPX file here.'))
+        const tracks = files.filter(f => /\.(gpx|tcx)$/i.test(f)), videos = files.filter(f => /\.(mp4|mov)$/i.test(f))
+        if (!files.length) throw new Error(t('Hier gibt es keine Aufnahmen (MP4, MOV) und keine GPX- oder TCX-Datei.', 'There are no recordings (MP4, MOV) and no GPX or TCX file here.'))
         if (tracks.length === 1) await loadGpx(tracks[0])
-        else if (tracks.length) notify(t(`${tracks.length} GPX-Dateien gefunden: bitte die richtige einzeln auswählen.`, `${tracks.length} GPX files found: please choose the right one.`))
+        else if (tracks.length) notify(t(`${tracks.length} Fahrten (GPX, TCX) gefunden: bitte die richtige einzeln auswählen.`, `${tracks.length} rides (GPX, TCX) found: please choose the right one.`))
         if (videos.length) await loadVideos([...get().project.videoFiles, ...videos])
         return true
     })

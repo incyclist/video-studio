@@ -9,7 +9,8 @@ const SOLUTIONS: Record<ProblemKind, Solution[]> = {
     slow: ['cut'],
     // the position in between is unknown, a straight line is used already
     gps: ['keep', 'cut'],
-    jump: ['marker']
+    jump: ['marker'],
+    join: ['cut']
 }
 
 /** An entry of the task list: a problem that is there now, or one that has been dealt with */

@@ -14,6 +14,9 @@ const LEFT = 62, RIGHT = 12, TOP = 20, BOTTOM = 18, SPACE = 14
 interface Sample extends RoutePoint { kmh: number, gradient: number }
 
 /** The candidate as Incyclist will show it: over the distance, without what is cut out */
+const percent = (v: number) => num(v, v % 1 ? 1 : 0).replace('-', '−')
+const limits = (from: number, to?: number) => to === undefined ? `> ${percent(from)} %` : from === -Infinity ? `< ${percent(to)} %` : `${percent(from)} … ${percent(to)} %`
+
 export const ProfileView = ({ candidate }: { candidate: Candidate }) => {
     const { track, time } = useStudio()
     const plan = usePlan(candidate)
@@ -76,9 +79,10 @@ export const ProfileView = ({ candidate }: { candidate: Candidate }) => {
             g.fillStyle = gradientColor(b.gradient)
             g.beginPath(); g.moveTo(x(a.distance), TOP + eleH); g.lineTo(x(a.distance), eleY(a.ele)); g.lineTo(x(b.distance) + 0.6, eleY(b.ele)); g.lineTo(x(b.distance) + 0.6, TOP + eleH); g.fill()
         }
-        g.lineWidth = 2; g.lineJoin = 'round'
-        for (const [color, y] of [[C.position, (s: Sample) => eleY(s.ele)], [C.speed, (s: Sample) => kmhY(s.kmh)]] as const) {
-            g.strokeStyle = color; g.beginPath(); samples.forEach(s => g.lineTo(x(s.distance), y(s))); g.stroke()
+        g.lineJoin = 'round'
+        // the dark edge separates the white line from light grey and yellow
+        for (const [color, y, line] of [[C.app, (s: Sample) => eleY(s.ele), 5], [C.position, (s: Sample) => eleY(s.ele), 2], [C.speed, (s: Sample) => kmhY(s.kmh), 2]] as const) {
+            g.lineWidth = line; g.strokeStyle = color; g.beginPath(); samples.forEach(s => g.lineTo(x(s.distance), y(s))); g.stroke()
         }
         g.textAlign = 'left'
         for (const s of samples.filter(s => s.cut)) {
@@ -97,7 +101,7 @@ export const ProfileView = ({ candidate }: { candidate: Candidate }) => {
     return <section className="timeline profile">
         <div className="bar">
             {current && <div className="numbers"><b>{km(current.distance)}</b><b>{num(current.gradient, 1)} %</b><b>{num(current.ele)} m</b><b>{num(current.kmh, 1)} km/h</b><small>{duration(current.ms / 1000)} / {duration(plan!.route!.duration)}</small></div>}
-            <ul className="legend right" aria-label={t('Steigung', 'Gradient')}>{GRADIENTS.map(g => <li key={g.color}><i style={{ background: g.color }} />{g.label}</li>)}</ul>
+            <ul className="legend right" aria-label={t('Steigung', 'Gradient')}>{GRADIENTS.map((g, i) => <li key={g.color}><i style={{ background: g.color }} />{limits(g.from, GRADIENTS[i + 1]?.from)}</li>)}</ul>
         </div>
         <div className="canvas" data-hint={t('Klick in das Profil: dorthin springen', 'Click the profile: go there')}>
             <canvas ref={canvas} style={{ width: size.w, height: size.h }} aria-label={t('Höhenprofil und Geschwindigkeit des Videos', 'Elevation profile and speed of the video')}

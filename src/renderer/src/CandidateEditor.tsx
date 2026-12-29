@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { locate } from '../../core/job'
 import { projectedSize, remainingSeconds } from '../../core/size'
-import { newId, removedByCuts } from '../../core/suggest'
+import { type Join, newId, removedByCuts } from '../../core/suggest'
 import type { Candidate, Correction, Cut, ElevationSource, Interval, RoutePart } from '../../core/types'
 import { ExportSettingsForm } from './ExportSettings'
 import { Foot, Head } from './Frame'
@@ -37,11 +37,11 @@ const RangeStep = ({ candidate: c, plan }: Props) => {
     </>
 }
 
-const MarkerSelect = ({ id, distance }: { id: string, distance: number }) => {
+const MarkerSelect = ({ join: { key: id, automatic } }: { join: Join }) => {
     const { project: { markers } } = useStudio(), value = markers[id]
     return <label className="marker" title={t('Schreibt einen <cut> in die XML, damit Incyclist den Positionswechsel kennt', 'Writes a <cut> to the XML, so that Incyclist knows about the change of position')}>Cut-Marker
         <select value={value === undefined ? 'auto' : value ? 'yes' : 'no'} onChange={e => setMarker(id, e.target.value === 'auto' ? undefined : e.target.value === 'yes')}>
-            <option value="auto">{distance >= 3 ? t('automatisch: ja', 'automatic: yes') : t('automatisch: nein', 'automatic: no')}</option><option value="yes">{t('ja', 'yes')}</option><option value="no">{t('nein', 'no')}</option></select></label>
+            <option value="auto">{automatic ? t('automatisch: ja', 'automatic: yes') : t('automatisch: nein', 'automatic: no')}</option><option value="yes">{t('ja', 'yes')}</option><option value="no">{t('nein', 'no')}</option></select></label>
 }
 
 const StopsStep = ({ candidate: c, plan }: Props) => {
@@ -62,7 +62,7 @@ const StopsStep = ({ candidate: c, plan }: Props) => {
             <button className={`toggle ${cut.enabled ? 'on' : ''}`} aria-pressed={cut.enabled} onClick={() => toggleCut(cut.id)}>{cut.enabled ? <><Icon name="scissors" />{t('entfernt', 'removed')}</> : t('bleibt', 'kept')}</button>
             <button className="link" onClick={() => show(cut, cut.id)}>{cut.source === 'stop' ? t('Stopp', 'Stop') : t('Schnitt', 'Cut')} {km(currentSample(track, cut.t0)!.dist)}<small>{n >= 0 && `#${n + 1} · `}{sinceZero(cut.t0)} · {t('Dauer', 'length')} {duration(cut.t1 - cut.t0)}</small></button>
             {cut.source === 'manual' && <button className="close" title={t('Löschen', 'Delete')} onClick={() => removeItem(cut.id)}><Icon name="x" /></button>}
-            {cut.id === selectedId && join && <MarkerSelect id={cut.id} distance={join.distance} />}
+            {cut.id === selectedId && join && <MarkerSelect join={join} />}
         </div>
     }
     return <>
@@ -78,7 +78,7 @@ const StopsStep = ({ candidate: c, plan }: Props) => {
         {shown.length > 1 && <div className="row gap"><button onClick={() => many(true)}>{t('Alle gezeigten entfernen', 'Remove all shown')}</button><button onClick={() => many(false)}>{t('Alle behalten', 'Keep all')}</button></div>}
         {!shown.length && <p className="muted">{t('Keine Stopps.', 'No stops.')}</p>}
         {off.length > 0 && <><h3>{t('Kamera war aus', 'Camera was off')}</h3>
-            {off.map(j => <div className="item stop" key={j.key}><button className="link" onClick={() => show(j)}>{t('Sprung um', 'Jump of')} {num(j.distance)} m<small>{sinceZero(j.t0)} · {t('Pause', 'break')} {duration(j.t1 - j.t0)}</small></button><MarkerSelect id={j.key} distance={j.distance} /></div>)}</>}
+            {off.map(j => <div className="item stop" key={j.key}><button className="link" onClick={() => show(j)}>{t('Sprung um', 'Jump of')} {num(j.distance)} m<small>{sinceZero(j.t0)} · {t('Pause', 'break')} {duration(j.t1 - j.t0)}</small></button><MarkerSelect join={j} /></div>)}</>}
         <h3>{t('Eigener Schnitt', 'Your own cut')}</h3>
         <p className="muted">{t('Bereich in der Zeitleiste aufziehen und „Herausschneiden“ wählen.', 'Drag a range in the timeline and choose “Cut out”.')}</p>
         <details><summary>{t('Stopps neu suchen', 'Search stops again')}</summary>
@@ -100,7 +100,7 @@ const TrackStep = ({ candidate: c }: Props) => {
         set({ eleSource })
     }
     const names: Record<Correction['kind'], string> = {
-        move: t('Position verschoben', 'Position moved'), straight: t('GPS begradigt', 'GPS straightened'), 'speed-linear': t('Geschwindigkeit linear', 'Linear speed'),
+        move: t('Position verschoben', 'Position moved'), straight: t('GPS begradigt', 'GPS straightened'), 'speed-linear': t('Geschwindigkeit ausgeglichen', 'Speed evened out'),
         'climb-start': t('Steigung beginnt', 'Climb starts'), 'climb-end': t('Steigung endet', 'Climb ends'),
         'ele-linear': t('Steigung konstant', 'Constant gradient'), 'ele-shift': t('Höhe geändert', 'Elevation changed'), 'ele-smooth': t('Profil geglättet', 'Profile smoothed'), 'ele-limit': t('Steigung begrenzt', 'Gradient limited')
     }
@@ -116,7 +116,7 @@ const TrackStep = ({ candidate: c }: Props) => {
         {selection ? <p>{duration(selection.t1 - selection.t0)} · {km(currentSample(track, selection.t1)!.dist - currentSample(track, selection.t0)!.dist)}</p> : <Info>{t('Bereich in der Zeitleiste aufziehen (oder I / O drücken).', 'Drag a range in the timeline (or press I / O).')}</Info>}
         <div className="tools">
             <small>{t('Geschwindigkeit', 'Speed')}</small>
-            {tool_(t('Linear von Start bis Ende', 'Linear from start to end'), t('Verschiebt die Punkte entlang der Strecke, bis sich die Geschwindigkeit gleichmäßig ändert', 'Moves the points along the road until the speed changes evenly'), r => addCorrection({ kind: 'speed-linear', ...r }))}
+            {tool_(t('Ausgleichen', 'Even out'), t('Verschiebt die Punkte entlang der Strecke, bis sich die Geschwindigkeit gleichmäßig ändert', 'Moves the points along the road until the speed changes evenly'), r => addCorrection({ kind: 'speed-linear', ...r }))}
             <small>{t('Höhenprofil', 'Elevation profile')}</small>
             {tool_(t('Glätten', 'Smooth'), t('Mehrmals anwenden für mehr Wirkung', 'Apply several times for more effect'), r => addCorrection({ kind: 'ele-smooth', ...r, length: 200 }))}
             {tool_(t('Konstante Steigung', 'Constant gradient'), t('z.B. für Tunnel und Brücken', 'e.g. for tunnels and bridges'), r => addCorrection({ kind: 'ele-linear', ...r }))}

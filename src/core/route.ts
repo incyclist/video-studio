@@ -74,13 +74,45 @@ export const planPieces = (kept: Interval[], placements: Placement[], fps: Fps, 
     return pieces
 }
 
+/** m/s that nobody notices */
+const SPREAD_SPEED = 0.8
+const MIN_SPREAD = 10
+
+/**
+ * Without a marker Incyclist takes the metres that are skipped as ridden within one second. They are spread over the seconds
+ * around `index`, the first point behind the cut, so that the speed hardly changes.
+ */
+const spreadJump = (points: RoutePoint[], index: number) => {
+    const step = (i: number) => distanceBetween(points[i - 1], points[i])
+    const seconds = (i: number, k: number) => Math.abs(points[k].ms - points[i].ms) / 1000
+    if (index < 2 || index > points.length - 2) return
+    const speed = Math.min(step(index - 1) / seconds(index - 2, index - 1), step(index + 1) / seconds(index, index + 1))
+    const extra = step(index) - speed * seconds(index - 1, index)
+    if (extra < 1) return
+    const wanted = Math.max(MIN_SPREAD, extra / SPREAD_SPEED / 2)
+    let a = index - 1, b = index
+    while (a > 0 && !points[a].cut && seconds(a, index) < wanted) a--
+    while (b < points.length - 1 && !points[b + 1].cut && seconds(b, index) < wanted) b++
+    const part = points.slice(a, b + 1).map(p => ({ ...p })), along = [0]
+    for (let i = 1; i < part.length; i++) along.push(along[i - 1] + distanceBetween(part[i - 1], part[i]))
+    const total = part.at(-1)!.ms - part[0].ms
+    let k = 0
+    for (let i = 1; i < part.length - 1; i++) {
+        const s = along[i] - (a + i >= index ? extra : 0) + extra * (part[i].ms - part[0].ms) / total
+        while (k < part.length - 2 && along[k + 1] < s) k++
+        const u = along[k + 1] > along[k] ? (s - along[k]) / (along[k + 1] - along[k]) : 0
+        const between = (key: 'lat' | 'lng' | 'ele') => part[k][key] + (part[k + 1][key] - part[k][key]) * u
+        Object.assign(points[a + i], { lat: between('lat'), lng: between('lng'), ele: between('ele') })
+    }
+}
+
 /**
  * One point per second of the video. Incyclist takes distances and speeds from these points, so they have to follow its rules:
  * a cut must be at the time of a point, and the distance across a cut results from the speed behind it.
  */
 export const buildRoute = (pieces: Piece[], track: RideTrack, fps: Fps): Route => {
     const rate = fps.num / fps.den
-    const points: RoutePoint[] = []
+    const points: RoutePoint[] = [], unmarked: number[] = []
     let frames = 0
 
     pieces.forEach((piece, index) => {
@@ -97,8 +129,11 @@ export const buildRoute = (pieces: Piece[], track: RideTrack, fps: Fps): Route =
             // standing at the end of a piece: the last point has to be there, otherwise the time until the cut would count as riding
             else if (i === times.length - 1 && points.length > 1 && !previous!.cut) points[points.length - 1] = { ...point, cut: false }
         })
+        const first = points.findIndex(p => p.ms >= Math.round(start * 1000))
+        if (index && !piece.marker && first > 0) unmarked.push(first)
         frames += piece.frames
     })
+    unmarked.forEach(i => spreadJump(points, i))
 
     const seconds = (a: RoutePoint, b: RoutePoint) => (b.ms - a.ms) / 1000
     let ascent = 0

@@ -34,6 +34,7 @@ const drawMark = (g: CanvasRenderingContext2D, state: Issue['state'], x: number,
 
 /** the current position: a line with a handle */
 export const drawPosition = (g: CanvasRenderingContext2D, x: number, height: number) => {
+    g.fillStyle = C.app; g.fillRect(x - 2.25, 14, 4.5, height - 14)
     g.fillStyle = C.position
     g.beginPath(); g.moveTo(x - 6, 0); g.lineTo(x + 6, 0); g.lineTo(x + 6, 8); g.lineTo(x, 14); g.lineTo(x - 6, 8); g.fill()
     g.fillRect(x - 0.75, 8, 1.5, height - 8)
@@ -204,7 +205,8 @@ export const Timeline = () => {
             const every = Math.max(1, Math.floor(points.length * (view.t1 - view.t0) / (range.t1 - range.t0) / size.w / 2))
             points.forEach((p, i) => { if (i % every === 0 && p.ele !== undefined && p.t >= view.t0 && p.t <= view.t1) g.lineTo(x(p.t), y(p.ele)) })
             g.strokeStyle = C.muted; g.lineWidth = 1; g.setLineDash([3, 3]); g.stroke(); g.setLineDash([])
-            // the cleaned profile on top
+            // the cleaned profile on top, with a dark edge: white alone cannot be seen on light grey and yellow
+            chart(track.ele, 1, low - pad, high + pad, eleY, eleH, C.app, 4.5)
             chart(track.ele, 1, low - pad, high + pad, eleY, eleH, C.position, 1.75)
         }
         for (const c of cuts) {

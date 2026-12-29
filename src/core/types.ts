@@ -105,7 +105,7 @@ export type Correction =
     | { id: string, kind: 'move', t: number, radius: number, east: number, north: number }
     /** replaces the positions in the range by a straight line */
     | { id: string, kind: 'straight', t0: number, t1: number }
-    /** moves the points along the road until the speed changes evenly from the start to the end */
+    /** moves the points along the road until the speed changes gently from the start to the end */
     | { id: string, kind: 'speed-linear', t0: number, t1: number }
     /** a climb starts/ends at `t`, but the recording has that at `from` */
     | { id: string, kind: 'climb-start' | 'climb-end', t: number, from: number }
@@ -156,7 +156,7 @@ export interface ExportSettings {
     cropTo16x9: boolean
 }
 
-export type ProblemKind = 'gradient' | 'speed' | 'slow' | 'gps' | 'jump'
+export type ProblemKind = 'gradient' | 'speed' | 'slow' | 'gps' | 'jump' | 'join'
 export type Solution = 'smooth' | 'limit' | 'constant' | 'linear' | 'cut' | 'marker' | 'keep'
 
 /** What the user has done about a problem */

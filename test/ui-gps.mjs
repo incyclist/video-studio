@@ -21,7 +21,7 @@ await withApp(async ({ page, temp, shot, check, answer, tab, button, project }) 
         const file = path.join(temp, name)
         writeFileSync(file, `<gpx version="1.1"><trk><name>${name}</name><trkseg>${points.join('')}</trkseg></trk></gpx>`)
         await answer([file])
-        await button('GPX-Datei').click()
+        await button('GPX/TCX-Datei').click()
         await page.locator('.panel .card strong', { hasText: name }).first().waitFor()
     }
     await answer([sample]); await button('Einzelne Dateien').click()

@@ -1,6 +1,6 @@
 import { intersect } from './intervals'
-import { type Join, MARKER_DISTANCE } from './suggest'
-import { gradientAt, type RideTrack } from './track'
+import type { Join } from './suggest'
+import { gradientAt, type RideTrack, sampleTrack } from './track'
 import type { Interval, ProblemKind } from './types'
 
 export interface Problem extends Interval {
@@ -18,6 +18,12 @@ export interface Problem extends Interval {
 const GRADIENT_SPIKE = 7
 /** m/s²: nobody accelerates or brakes like this */
 const MAX_ACCELERATION = 2, MAX_BRAKING = 3.5
+/** km/h within `WINDOW` seconds: errors of the GPS are often spread over some seconds. Incyclist plays the video faster or slower there. */
+const WINDOW = 3, MAX_FASTER = 12, MAX_SLOWER = 20
+/** km/h: difference between the speeds before and after a cut */
+const MAX_JOIN = 8
+/** seconds: how far a cut is extended at most to have a similar speed on both sides */
+const MAX_LONGER = 30
 /** Incyclist does not play videos of slower rides (km/h) */
 const MIN_SPEED = 5
 /** seconds before and after a problem that a correction needs. Closer ones are one problem, so that two never overlap. */
@@ -54,8 +60,18 @@ export const findProblems = (track: RideTrack, kept: Interval[], joins: Join[]):
     }
 
     const acceleration = (i: number) => (speed[Math.min(n - 1, i + 1)] - speed[Math.max(0, i - 1)]) / 2
-    for (const [a, b] of runs(n, i => !!visible[i] && (acceleration(i) > MAX_ACCELERATION || acceleration(i) < -MAX_BRAKING), 2 * SPEED_MARGIN))
-        problems.push({ ...range(a, b, SPEED_MARGIN), kind: 'speed', value: strongest(a, b, i => speed[i] * 3.6) })
+    const change = (i: number) => (speed[Math.min(n - 1, i + WINDOW)] - speed[i]) * 3.6
+    const jumps = (i: number) => acceleration(i) > MAX_ACCELERATION || acceleration(i) < -MAX_BRAKING
+        || (!!visible[Math.min(n - 1, i + WINDOW)] && (change(i) > MAX_FASTER || change(i) < -MAX_SLOWER))
+    for (const [a, b] of runs(n, i => !!visible[i] && jumps(i), 2 * SPEED_MARGIN))
+    {
+        // a position that is wrong for some seconds: too fast and then too slow, so the correction needs both
+        const to = Math.min(n - 1, b + WINDOW), from = speed[Math.max(0, a - 1)]
+        let end = to
+        while (end < n - 1 && end - to < MAX_LONGER && speed[end] - from > MAX_FASTER / 2 / 3.6) end++
+        if (end - to >= MAX_LONGER) end = b
+        problems.push({ ...range(a, Math.max(b, end), SPEED_MARGIN), kind: 'speed', value: strongest(a, to, i => speed[i] * 3.6) })
+    }
 
     for (const [a, b] of runs(n, i => !!visible[i] && speed[i] * 3.6 < MIN_SPEED, 3)) {
         if (b - a < 3) continue
@@ -63,7 +79,16 @@ export const findProblems = (track: RideTrack, kept: Interval[], joins: Join[]):
     }
 
     for (const gap of track.gaps.filter(g => intersect(kept, g).length)) problems.push({ ...gap, kind: 'gps', value: gap.t1 - gap.t0 })
-    for (const j of joins.filter(j => !j.marker && j.distance >= MARKER_DISTANCE)) problems.push({ t0: j.t0, t1: j.t1, kind: 'jump', value: j.distance, marker: j.key })
+    for (const j of joins) {
+        const before = sampleTrack(track, j.t0).speed, after = sampleTrack(track, j.t1).speed
+        if (Math.abs(after - before) * 3.6 <= MAX_JOIN) continue
+        // the slower side is still braking or starting: cut until it is about as fast as the other one
+        const step = after < before ? 1 : -1, slow = after < before ? j.t1 : j.t0, wanted = Math.max(before, after) - MAX_JOIN / 2 / 3.6
+        let s = 1
+        while (s < MAX_LONGER && sampleTrack(track, slow + s * step).speed < wanted) s++
+        problems.push({ t0: Math.min(slow, slow + s * step), t1: Math.max(slow, slow + s * step), kind: 'join', value: Math.abs(after - before) * 3.6 })
+    }
+    for (const j of joins.filter(j => !j.marker && j.automatic)) problems.push({ t0: j.t0, t1: j.t1, kind: 'jump', value: j.distance, marker: j.key })
 
     return problems.sort((a, b) => a.t0 - b.t0).map(p => ({ ...p, id: `${p.kind}-${Math.round(p.t0)}` }))
 }

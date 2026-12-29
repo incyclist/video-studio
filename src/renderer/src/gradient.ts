@@ -1,12 +1,13 @@
-/** Flat is neutral, uphill gets brighter violet, downhill brighter teal. Orange is kept for what needs a decision */
+/** The same colours and limits as in Incyclist */
 export const GRADIENTS = [
-    { from: -Infinity, color: '#5fd0be', label: '< −6 %' },
-    { from: -6, color: '#2f8479', label: '−6 … −2 %' },
-    { from: -2, color: '#4e5862', label: '±2 %' },
-    { from: 2, color: '#6a5699', label: '2 … 5 %' },
-    { from: 5, color: '#8e72cc', label: '5 … 8 %' },
-    { from: 8, color: '#b79deb', label: '8 … 12 %' },
-    { from: 12, color: '#e3d6fb', label: '> 12 %' }
+    { from: -Infinity, color: '#d3d3d3' },
+    { from: -0.5, color: '#7f7f7f' },
+    { from: 1, color: '#338cff' },
+    { from: 2, color: '#59bf59' },
+    { from: 3, color: '#ffcc3f' },
+    { from: 5, color: '#ff5733' },
+    { from: 7.5, color: '#ff330c' },
+    { from: 10, color: '#900c3f' }
 ]
 export const gradientColor = (percent: number) => GRADIENTS.findLast(g => percent >= g.from)!.color
 

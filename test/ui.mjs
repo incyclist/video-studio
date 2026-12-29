@@ -162,9 +162,9 @@ await withApp(async ({ page, temp, out, shot, check, canvas, answer, decide, que
     const issue = await page.locator('.task.open .link small').first().innerText()
     const chips = await canvas()
     let hit
-    for (let x = 4; x < chips.width && !hit; x += 6) { await page.mouse.move(chips.x + x, chips.y + 98); if (/Empfehlung/.test(await page.locator('.tip').innerText().catch(() => ''))) hit = x }
+    for (let x = 4; x < chips.width && !hit; x += 6) { await page.mouse.move(chips.x + x, chips.y + 78); if (/Empfehlung/.test(await page.locator('.tip').innerText().catch(() => ''))) hit = x }
     check(!!hit, `task is marked in the timeline (${issue})`)
-    await page.mouse.click(chips.x + hit + 2, chips.y + 98, { button: 'right' })
+    await page.mouse.click(chips.x + hit + 2, chips.y + 78, { button: 'right' })
     await shot('9d-task-menu')
     await page.getByRole('menuitem').filter({ hasText: 'empfohlen' }).click()
     const applied = (await project()).decisions

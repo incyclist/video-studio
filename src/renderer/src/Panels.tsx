@@ -39,7 +39,7 @@ export const FilesPanel = () => {
         })}
         {!recordings.length && <p className="muted">{t('Am einfachsten den Ordner der Kamera wählen (z.B. DCIM/100GOPRO). Geteilte Aufnahmen (GH01…, GH02…) werden zusammengesetzt, LRV-Dateien als schnelle Vorschau benutzt.', 'The easiest way is to choose the folder of the camera (e.g. DCIM/100GOPRO). Split recordings (GH01…, GH02…) are joined, LRV files are used as fast preview.')}</p>}
         <div className="row wrap">
-            <button className={recordings.length ? '' : 'primary'} onClick={folder}>{t('Ordner wählen …', 'Choose folder …')}</button>
+            <button className={track && !recordings.length ? 'primary' : ''} onClick={folder}>{t('Ordner wählen …', 'Choose folder …')}</button>
             <button onClick={videos}>{t('Einzelne Dateien …', 'Single files …')}</button>
         </div>
         {!ready && <p className="muted gap">{t('Dateien und Ordner können auch in das Fenster gezogen werden.', 'You can also drop files and folders onto the window.')}</p>}
@@ -82,7 +82,7 @@ export const SyncPanel = () => {
         <h3>{t('Referenzpunkt setzen', 'Set a reference point')}</h3>
         <ol className="steps">
             <li className={matching ? 'done' : ''}>{t('In der Aufnahme zu einer Stelle gehen, die du genau wiedererkennst: Kreuzung, Brücke, Anhalten oder Losfahren.', 'Go to a place in the recording that you recognise exactly: a junction, a bridge, stopping or starting.')}</li>
-            <li className={matching ? 'done' : ''}><button className={matching ? 'active' : 'primary'} disabled={!here} onClick={() => useStudio.setState({ tool: matching ? 'select' : 'match', playing: false })}>{matching ? t('Abbrechen', 'Cancel') : t('Dieses Bild zuordnen', 'Match this picture')}</button>
+            <li className={matching ? 'done' : ''}><button className={matching ? 'active' : ''} disabled={!here} onClick={() => useStudio.setState({ tool: matching ? 'select' : 'match', playing: false })}>{matching ? t('Abbrechen', 'Cancel') : t('Dieses Bild zuordnen', 'Match this picture')}</button>
                 {!here && <small>{t('Hier gibt es keine Aufnahme.', 'There is no recording here.')}</small>}</li>
             <li className={matching ? 'current' : ''}>{t('Die gleiche Stelle auf der Karte anklicken, oder unten in der Geschwindigkeitskurve (z.B. wo sie auf 0 fällt).', 'Click the same place on the map, or in the speed curve below (e.g. where it drops to 0).')}</li>
         </ol>
@@ -141,7 +141,7 @@ const NewCandidate = () => {
             <label className="field">{t('Von', 'From')}<select value={from} onChange={e => setFrom(e.target.value)}><option value="">{t('Anfang der Fahrt', 'Start of the ride')}</option>{stops.map(c => <option key={c.id} value={c.id}>{stopLabel(c)}</option>)}</select></label>
             <label className="field">{t('Bis', 'To')}<select value={to} onChange={e => setTo(e.target.value)}><option value="">{t('Ende der Fahrt', 'End of the ride')}</option>{stops.map(c => <option key={c.id} value={c.id}>{stopLabel(c)}</option>)}</select></label>
         </>}
-        <div className="row"><button className="primary" disabled={!valid} onClick={() => addCandidate(range!)}>{t('Video anlegen', 'Create video')}</button>
+        <div className="row"><button disabled={!valid} onClick={() => addCandidate(range!)}>{t('Video anlegen', 'Create video')}</button>
             {range && valid && <small>{duration(range.t1 - range.t0)} · {km((currentSample(track, range.t1)?.dist ?? 0) - (currentSample(track, range.t0)?.dist ?? 0))}</small>}</div>
     </div>
 }

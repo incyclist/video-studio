@@ -61,6 +61,6 @@ export const ContextMenu = ({ x, y, title, items }: { x: number, y: number, titl
     const vertical = y > window.innerHeight / 2 ? { bottom: window.innerHeight - y } : { top: y }
     return <div className="menu" role="menu" ref={box} style={{ left: Math.min(x, window.innerWidth - 290), ...vertical }} onKeyDown={key}>
         <strong>{title}</strong>
-        {items.map(i => <button key={i.label} role="menuitem" disabled={i.disabled} onClick={() => { close(); i.run() }}>{i.label}{i.hint && <small>{i.hint}</small>}</button>)}
+        {items.map(i => <button key={i.label} role="menuitem" className={i.separate ? 'separate' : ''} disabled={i.disabled} onClick={() => { close(); i.run() }}>{i.label}{i.hint && <small>{i.hint}</small>}</button>)}
     </div>
 }

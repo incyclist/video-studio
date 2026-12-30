@@ -44,6 +44,9 @@ Then build on Windows without a release: `gh workflow run release.yml --repo inc
 with `-f mac=true` also for Mac.
 Do this when something changed that depends on the system: programs that are started, paths, packaging, the workflow.
 
+The tests of a pull request do not run on Windows. Start a trial build of the branch and wait for it, it creates no release:
+`gh workflow run release.yml --repo incyclist/video-studio --ref chore/release-<version>`
+
 ## 4. Tag (maintainer)
 
 After the merge, hand over: `git switch main && git pull && git tag v<version> && git push origin v<version>`

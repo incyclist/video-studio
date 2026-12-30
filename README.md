@@ -38,12 +38,23 @@ The dialog can also search again or use an installed program that you choose, an
    - **Texts** – what riders read at a place for 5 seconds, for example which castle is on the left: press `T` or right-click the place. In any language, as many as you like;
      riders with another language see the English text. Drag the mark in the timeline to move it. The *licence text* appears at the beginning of all videos and is kept for new projects.
    - **Details** – title, country (detected), description, segments, preview image (384×216, from the film or an imported JPG, PNG or WebP) and *Next-Video*.
+   - **Privacy** – only if you have turned it on, see [Blurring faces](#blurring-faces).
    - **Export** – plays the result without the cuts, with elevation profile, gradient and speed, and exports it, or all videos together. There are presets for the video format
      (H.264 or H.265, resolution, frame rate, quality or bitrate, software or graphics card). Your own can be saved and used for new projects.
      Before it starts you see the estimated size and the free space. *Only XML and GPX* leaves out the video: create it later with another export into the same folder.
      If there is already a video with this name, you can keep it. It is not changed, only the files next to it are written. The app compares its length with the route.
      Later you can change title, texts, cut markers, preview image or profile and press *Update the exported route*: the exported video stays as it is.
      It is encoded again only if start, end, cuts, reference point or video format have changed.
+
+### Blurring faces
+
+For videos that you share with others. *Edit → Blur faces …* in the menu downloads an add-on once (about 40 MB) and adds the tab *Privacy* to step 4.
+There you see how long a search takes on your computer, about as long as the video, longer where many people are, and start it. You can go on working, stop it and continue later.
+Only what ends up in the video is searched. Heads with a visible face are followed and blurred in the preview, in the export and in the preview image from the film.
+The results are saved in the project. If you change start, end or cuts, only the rest has to be searched. One switch turns the blur on or off for the whole project.
+
+**Faces can be missed**, for example small, dark or half hidden ones. Watch the video before you share it: you are responsible for what you publish.
+The search runs on your computer, the recordings are not changed or uploaded. Imported preview images are not blurred.
 
 **Improve an existing route:** *Open Incyclist route (XML)* on the start screen or in the *File* menu, or drop the XML file onto the window. Texts, details, preview image,
 elevation profile and the match of picture and place can be changed without encoding the video again. New cuts, another start or end, or another video format need a new export
@@ -61,7 +72,7 @@ Windows: *More info → Run anyway*. Linux: make the AppImage executable. At eve
 updates its entry in the app menu (`~/.local/share/applications/incyclist-video-studio.desktop`), so that it has an icon and can be pinned to the dock.
 To remove the app, delete the AppImage: the entry disappears from the menu.
 
-Recordings and videos never leave the computer. The map loads tiles from OpenStreetMap, matching to the road loads the roads of the area from there (only when you use it), and the terrain model (only if selected) from the AWS Terrain Tiles.
+Recordings and videos never leave the computer. The add-on that finds faces is loaded from the releases of this project (only if you turn it on). The map loads tiles from OpenStreetMap, matching to the road loads the roads of the area from there (only when you use it), and the terrain model (only if selected) from the AWS Terrain Tiles.
 
 ## Good to know
 
@@ -84,11 +95,17 @@ npm install
 npm run testdata   # simulated ride with known truth: videos + bad GPX, in testdata/
 npm run dev
 npm test           # includes a complete export that is loaded with the parser of incyclist-services
-npm run build && node test/ui.mjs && node test/ui-videos.mjs && node test/ui-gps.mjs   # drive the real app
+npm run build && node test/ui.mjs && node test/ui-videos.mjs && node test/ui-gps.mjs && node test/ui-privacy.mjs   # drive the real app
 npm run dist       # installer for this computer
 ```
+
+The add-on that finds faces is not part of the installers. `node scripts/make-addon.mjs` (on Linux) builds it into `dist/addon` and writes the checksums into
+`src/core/addonFiles.json`. The files have to be in the release `privacy-<version>` before an app with these checksums is published. To try them before that, unpack one
+and start the app with `PRIVACY_ADDON=<folder>`.
 
 `src/core` has the calculations without any dependency on Electron or the DOM, `src/main` files, ffmpeg and export, `src/renderer` the React user interface.
 Optional: put the samples of [gpmf-parser](https://github.com/gopro/gpmf-parser/tree/main/samples) into `testdata/gopro` to test with real GoPro files.
 
 License: MIT. [ffmpeg](https://ffmpeg.org) is a separate program with its own license. It is not part of the installers.
+The add-on contains [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT), the face model [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (MIT) and the
+person model [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) (Apache 2.0), each with its license.

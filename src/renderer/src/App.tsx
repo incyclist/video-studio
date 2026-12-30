@@ -8,8 +8,9 @@ import { MapView } from './MapView'
 import { ContextMenu } from './Menu'
 import { CandidatesPanel, FilesPanel, SyncPanel } from './Panels'
 import { Player } from './Player'
+import { PrivacyDialog } from './Privacy'
 import { ProfileView } from './ProfileView'
-import { addCandidate, addCut, addFiles, addTextHere, cancelCut, closeFfmpegSetup, deleteSelected, dismiss, endHere, explainCutting, isEditing, listenToMain, loadFfmpeg, loadPresets, loadUnfinished, newProject, openFfmpegSetup, openProject, openRoute, redo, saveProject, seek, setFfmpeg, startHere, type Tab, undo, useStudio } from './store'
+import { addCandidate, addCut, addFiles, addTextHere, cancelCut, closeFfmpegSetup, deleteSelected, dismiss, endHere, explainCutting, isEditing, listenToMain, loadAddon, loadFfmpeg, loadPresets, loadUnfinished, newProject, openAddonDialog, openFfmpegSetup, openProject, openRoute, redo, saveProject, seek, setFfmpeg, startHere, type Tab, undo, useStudio } from './store'
 import { Timeline } from './Timeline'
 
 const PANELS: Record<Tab, () => React.ReactNode> = { files: FilesPanel, sync: SyncPanel, candidates: CandidatesPanel }
@@ -45,7 +46,7 @@ const isText = (e: Element | null) => !!e?.matches('input:not([type=checkbox]):n
 const inText = (command: 'undo' | 'redo', run: () => void) => () => { if (isText(document.activeElement)) document.execCommand(command); else run() }
 
 export const App = () => {
-    const { tab, busy, cancel, messages, project, undoStack, redoStack, recordings, track, step, activeId, menu, exportProgress, ffmpeg, ffmpegDialog } = useStudio()
+    const { tab, busy, cancel, messages, project, undoStack, redoStack, recordings, track, step, activeId, menu, exportProgress, ffmpeg, ffmpegDialog, addon, addonDialog } = useStudio()
     const [lang, showLang] = useState(getLang()), name = useProjectName(), save = useStudio(canSave)
     const [head, setHead] = useState<HTMLElement | null>(null), [foot, setFoot] = useState<HTMLElement | null>(null)
     const Panel = PANELS[tab]
@@ -54,7 +55,7 @@ export const App = () => {
     useEffect(() => {
         const off = listenToMain()
         const actions: Record<MenuAction, () => unknown> = {
-            new: newProject, open: openProject, import: () => openRoute(), save: saveProject, undo: inText('undo', undo), redo: inText('redo', redo), ffmpeg: openFfmpegSetup,
+            new: newProject, open: openProject, import: () => openRoute(), save: saveProject, undo: inText('undo', undo), redo: inText('redo', redo), ffmpeg: openFfmpegSetup, privacy: openAddonDialog,
             de: () => { setLang('de'); showLang('de') }, en: () => { setLang('en'); showLang('en') }
         }
         const offMenu = window.studio.onMenu(action => void actions[action]())
@@ -62,15 +63,18 @@ export const App = () => {
         void loadPresets()
         void loadUnfinished()
         void loadFfmpeg()
+        void loadAddon()
         return () => { off(); offMenu(); window.removeEventListener('keydown', onKey) }
     }, [])
 
     const disabled: MenuAction[] = [
-        ...empty || blocked ? ['new' as const] : [], ...blocked ? ['open' as const, 'import' as const] : [], ...save ? [] : ['save' as const], ...ffmpegDialog ? ['ffmpeg' as const] : [],
+        ...empty || blocked ? ['new' as const] : [], ...blocked ? ['open' as const, 'import' as const] : [], ...save ? [] : ['save' as const], ...ffmpegDialog ? ['ffmpeg' as const] : [], ...ffmpegDialog || addonDialog || !addon ? ['privacy' as const] : [],
         // on macOS also used for text fields
         ...undoStack.length || window.studio.system.platform === 'darwin' ? [] : ['undo' as const], ...redoStack.length || window.studio.system.platform === 'darwin' ? [] : ['redo' as const]
     ]
-    useEffect(() => { void window.studio.setMenu({ lang, disabled }) }, [lang, disabled.join()])
+    // there is nothing for this computer
+    const hidden: MenuAction[] = addon?.state === 'unavailable' ? ['privacy'] : []
+    useEffect(() => { void window.studio.setMenu({ lang, disabled, hidden }) }, [lang, disabled.join(), hidden.join()])
     useEffect(() => { document.documentElement.lang = lang }, [lang])
     useEffect(() => { document.title = `${empty ? '' : `${name || t('Neues Projekt', 'New project')} · `}Incyclist Video Studio` }, [name, empty, lang])
 
@@ -96,6 +100,7 @@ export const App = () => {
         {ffmpegDialog && <FfmpegDialog appName="Video Studio" system={window.studio.system} current={ffmpeg!} onChange={setFfmpeg} onClose={closeFfmpegSetup}
             reason={t('Video Studio braucht es für die Vorschau, den automatischen Abgleich und den Export.', 'Video Studio needs it for the preview, the automatic matching and the export.')}
             doneText={recordings.length ? t('Die Vorschau deiner Aufnahmen wird jetzt erstellt.', 'The preview of your recordings is being created now.') : undefined} />}
+        {addonDialog && <PrivacyDialog />}
         {busy && <div className="busy"><p>{busy}{cancel && <button onClick={cancel}>{t('Abbrechen', 'Cancel')}</button>}</p></div>}
         {menu && <ContextMenu key={`${menu.x}-${menu.y}-${menu.title}`} {...menu} />}
         <div className="messages" role="alert">{messages.map(m => <p key={m.id} className={m.good ? 'good' : 'bad'}><Icon name={m.good ? 'circle-check' : 'circle-x'} /><span>{m.text}</span>{m.action && <button onClick={() => { m.action!.run(); dismiss(m.id) }}>{m.action.label}</button>}<button className="close static" aria-label={t('Schließen', 'Close')} onClick={() => dismiss(m.id)}><Icon name="x" /></button></p>)}</div>

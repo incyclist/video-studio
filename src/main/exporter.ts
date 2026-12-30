@@ -1,11 +1,13 @@
 import { copyFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { exportedFiles, isEncoded } from '../core/job'
+import type { HeadTrack } from '../core/heads'
 import { encodedPieces } from '../core/reuse'
 import { buildRoute, type Fps, type Piece, pointAtRideTime, toRouteGpx, toRouteXml } from '../core/route'
 import type { RideTrack } from '../core/track'
 import { placeTexts } from '../core/texts'
 import type { Candidate, ExportSettings, InfoText, Interval, Licence, RoutePart } from '../core/types'
+import { createBlur } from './blur'
 import { CancelledError, runDecoding, runFfmpeg } from './ffmpeg'
 import { readVideoInfo } from './media'
 import { PREVIEW_CROP, previewPicture } from './picture'
@@ -29,7 +31,7 @@ export interface ExportItem {
     fps: Fps
     pieces: Piece[]
     /** video or image file */
-    preview: { path: string, time: number }
+    preview: { path: string, time: number, blurs?: HeadTrack[] }
     parts: RoutePart[]
     /** of the video in the ride */
     range: Interval
@@ -98,6 +100,12 @@ const filters = (s: ExportSettings) => [
     `scale=-2:'${s.height ? `min(${s.height},ih)` : 'trunc(ih/2)*2'}':flags=lanczos:out_range=tv`, 'setsar=1', 'format=yuv420p'
 ]
 
+/** what `filters` makes of the height */
+const writtenHeight = ({ width, height }: { width: number, height: number }, s: ExportSettings) => {
+    const used = s.cropTo16x9 ? Math.min(height, width * 9 / 16) : height
+    return s.height ? Math.min(s.height, used) : used
+}
+
 /** `onRoute`: a route is complete. It stays, also if the export is cancelled later */
 export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportProgress) => void, signal?: AbortSignal, onRoute?: (r: ExportedRoute) => void): Promise<ExportedRoute[]> => {
     const { settings, track } = job
@@ -115,7 +123,7 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
     // the preview images as well: an image file can be missing or damaged
     const pictures: Buffer[] = []
     for (const item of job.items) {
-        try { pictures.push(await previewPicture(item.preview.path, item.preview.time, signal)) }
+        try { pictures.push(await previewPicture(item.preview.path, item.preview.time, signal, item.preview.blurs)) }
         catch (err) { throw signal?.aborted ? new CancelledError() : new Error(`"${item.title}": ${(err as Error).message}`) }
     }
     const encoder = job.items.some(isEncoded) ? await chooseEncoder(settings, signal) : []
@@ -148,12 +156,16 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
 
             for (const [i, piece] of encode ? item.pieces.entries() : []) {
                 const file = path.join(temp, `${index}-${i}.mp4`)
-                const codec = (await readVideoInfo(piece.path)).video?.codec
-                await runDecoding(codec, decoder => ['-y', ...decoder, '-ss', piece.start.toFixed(4), '-i', piece.path, '-map', '0:v:0', '-an', '-dn', '-sn', '-map_metadata', '-1',
-                    '-vf', [`fps=${fps.num}/${fps.den}`, ...filters(settings)].join(','), '-frames:v', String(piece.frames), ...encoder,
+                const source = (await readVideoInfo(piece.path)).video
+                const blur = piece.blurs && source && createBlur(piece.blurs, { ...source, crop: settings.cropTo16x9 }, writtenHeight(source, settings), piece.start, fps, piece.frames)
+                // the first picture is number 0, also if it begins a moment later
+                const chain = [`fps=${fps.num}/${fps.den}${blur ? ':start_time=0' : ''}`, ...filters(settings)].join(',')
+                await runDecoding(source?.codec, decoder => ['-y', ...decoder, '-ss', piece.start.toFixed(4), '-i', piece.path,
+                    ...blur ? [...blur.input, '-filter_complex', `[0:v:0]${chain}[in];${blur.graph}`, '-map', '[out]'] : ['-map', '0:v:0', '-vf', chain], '-an', '-dn', '-sn', '-map_metadata', '-1',
+                    '-frames:v', String(piece.frames), ...encoder,
                     // short distance between key frames: Incyclist jumps within the video. No B-frames: the pieces are joined without gaps
                     '-g', String(Math.round(frameRate)), '-bf', '0', '-video_track_timescale', String(fps.num), file],
-                    { signal, onProgress: (s, size) => {
+                    { signal, input: blur && blur.frames, onProgress: (s, size) => {
                         const progress = Math.min(1, (done + s * frameRate) / total)
                         onProgress({ item: index, step: 'video', progress, overall: (before + progress * total) / all, bytes: bytes + size })
                     } })

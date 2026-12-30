@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process'
 import os from 'node:os'
+import { Readable } from 'node:stream'
 
 let binary: string | undefined
 export const setFfmpegPath = (path: string) => { binary = path }
+export const ffmpegPath = () => { if (!binary) throw new Error('ffmpeg is missing'); return binary }
 
 export class CancelledError extends Error { constructor() { super('cancelled') } }
 class StalledError extends Error { constructor() { super('ffmpeg: no progress') } }
@@ -12,16 +14,18 @@ interface RunOptions {
     /** seconds and bytes of output written so far */
     onProgress?: (seconds: number, bytes: number) => void
     onData?: (chunk: Buffer) => void
+    /** what ffmpeg reads from pipe:0 */
+    input?: () => AsyncIterable<Buffer>
     /** give up if the output does not grow for this time (ms) */
     stallTimeout?: number
 }
 
-export const runFfmpeg = (args: string[], { signal, onProgress, onData, stallTimeout }: RunOptions = {}): Promise<void> =>
+export const runFfmpeg = (args: string[], { signal, onProgress, onData, input, stallTimeout }: RunOptions = {}): Promise<void> =>
     new Promise((resolve, reject) => {
         if (signal?.aborted) return reject(new CancelledError())
         if (!binary) return reject(new Error('ffmpeg is missing'))
         const p = spawn(binary, ['-hide_banner', '-nostdin', '-v', 'error', '-stats_period', '0.5', '-progress', 'pipe:2', ...args],
-            { stdio: ['ignore', onData ? 'pipe' : 'ignore', 'pipe'], windowsHide: true })
+            { stdio: [input ? 'pipe' : 'ignore', onData ? 'pipe' : 'ignore', 'pipe'], windowsHide: true })
         // the computer should stay usable while a video is processed
         try { if (p.pid) os.setPriority(p.pid, os.constants.priority.PRIORITY_BELOW_NORMAL) } catch { /* not allowed: does not matter */ }
 
@@ -38,6 +42,13 @@ export const runFfmpeg = (args: string[], { signal, onProgress, onData, stallTim
         watch()
         signal?.addEventListener('abort', abort, { once: true })
         if (onData) p.stdout?.on('data', onData)
+        if (input && p.stdin) {
+            const source = Readable.from(input(), { objectMode: false })
+            // ffmpeg closes it as soon as it has enough
+            p.stdin.on('error', () => source.destroy())
+            p.on('close', () => source.destroy())
+            source.pipe(p.stdin)
+        }
         p.stderr!.setEncoding('utf8').on('data', (text: string) => {
             const lines = (rest + text).split(/\r?\n/)
             rest = lines.pop() ?? ''

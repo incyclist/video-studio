@@ -18,6 +18,9 @@ exact command, and wait. Push a tag yourself only if the maintainer asks for it 
 3. Settings: `gh api repos/incyclist/video-studio/environments --jq '.environments[].name'` must show `windows-signing` for a
    stable release, and `mac-signing` if Mac is released. A missing environment is created by GitHub **without protection** when the
    workflow runs, so report it before the tag. A pre-release needs none of them.
+4. The add-on for blurring faces: the release `privacy-<version>` with the version of `src/core/addonFiles.json` is published, not only a
+   draft, and is **not** marked as latest release. Compare the checksums: download the files and run `sha256sum`. If it is missing, turning
+   the function on fails for every user. `node scripts/make-addon.mjs` builds the files, the maintainer publishes them.
 
 ## 2. Version
 

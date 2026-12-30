@@ -5,7 +5,7 @@ import { GOOD_MATCH } from '../../core/sync'
 import { getLang, num, t } from './i18n'
 import { Icon, type IconName } from './Icon'
 import logo from './logo.svg'
-import { addFiles, ffmpegMissing, openFfmpegSetup, openProject, openRoute, openTab, editVideo, redo, restoreUnfinished, saveProject, showOverview, undo, useCertainMatch, useStudio } from './store'
+import { addFiles, ffmpegMissing, searchPosition, openFfmpegSetup, openProject, openRoute, openTab, editVideo, redo, restoreUnfinished, saveProject, showOverview, undo, useCertainMatch, useStudio } from './store'
 
 export const chooseGpx = async () => { const f = await window.studio.chooseGpx(); if (f) await addFiles([f]) }
 export const chooseVideos = async () => addFiles(await window.studio.chooseVideos())
@@ -50,7 +50,7 @@ export const Toolbar = ({ empty }: { empty: boolean }) => {
 /** Left: explains what is under the mouse (`data-hint`), right: work in the background */
 export const StatusBar = () => {
     const [hint, setHint] = useState<string>()
-    const { recordings, media, exportProgress } = useStudio(), noFfmpeg = useStudio(ffmpegMissing)
+    const { recordings, media, exportProgress, search, addonLoad, addon } = useStudio(), noFfmpeg = useStudio(ffmpegMissing)
     useEffect(() => {
         const over = (e: Event) => setHint((e.target as Element).closest?.<HTMLElement>('[data-hint]')?.dataset.hint)
         window.addEventListener('pointerover', over)
@@ -60,7 +60,10 @@ export const StatusBar = () => {
     useEffect(() => setHint(undefined), [getLang()])
     const files = recordings.flatMap(r => r.chapters).map(c => media[c.path]).filter(m => !m?.error)
     const preview = files.length ? files.reduce((s, m) => s + (m?.progress ?? 0), 0) / files.length : 1
-    const work: [string, number] | undefined = exportProgress ? [t('Export läuft', 'Exporting'), exportProgress.overall] : preview < 1 && !noFfmpeg ? [t('Vorschau wird erstellt', 'Creating the preview'), preview] : undefined
+    const position = search && searchPosition(search)
+    const work: [string, number] | undefined = exportProgress ? [t('Export läuft', 'Exporting'), exportProgress.overall] : preview < 1 && !noFfmpeg ? [t('Vorschau wird erstellt', 'Creating the preview'), preview]
+        : position ? [t('Gesichter werden gesucht', 'Finding faces'), position.done / Math.max(1, position.total)]
+            : addonLoad !== undefined ? [t('Zusatz wird geladen', 'Downloading the add-on'), typeof addonLoad === 'number' && addon?.state === 'off' ? addonLoad / (addon.size || 1) : 1] : undefined
     return <footer><span>{hint}</span>{work && <span className="work">{work[0]}<progress value={work[1]} />{num(work[1] * 100)} %</span>}</footer>
 }
 

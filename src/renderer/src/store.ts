@@ -2,10 +2,12 @@ import { iso1A2Code } from '@rapideditor/country-coder'
 import { create } from 'zustand'
 import { lacksH265 } from '../../core/ffmpegGuide'
 import { parseGpx } from '../../core/gpx'
-import { createExportJob, exportedFiles, isEncoded, planCandidate } from '../../core/job'
+import type { AddonProblem, AddonState } from '../../core/addon'
+import { createExportJob, exportedFiles, isEncoded, planCandidate, visibleParts } from '../../core/job'
 import { type Issue, listIssues, reopen, solve } from '../../core/issues'
 import { type Preset, readPresets, sameSettings, STANDARD } from '../../core/presets'
 import { estimateSize, neededSpace, sumSizes } from '../../core/size'
+import { divide, type FilePart, lengthOf, missingParts, type PrivacyState, privacyState, withFinds } from '../../core/privacy'
 import { type ExportState, exportState, inFolder, recordedVideo, videoKey } from '../../core/reuse'
 import { importedRecordings, projectOfRoute } from '../../core/routeImport'
 import { chain, mergeCuts, newCandidate, newId, replaceSuggestions, suggestCandidates, suggestCuts } from '../../core/suggest'
@@ -19,16 +21,20 @@ import type { ExportedRoute, ExportItem, ExportJob, ExportProgress } from '../..
 import type { FfmpegState } from '../../main/ffmpegSetup'
 import { mediaUrl, type StudioApi } from '../../preload/api'
 import { duration, fileSize, getLang, km, num, sizeRange, t } from './i18n'
+import { blurs, keptText, privacyText } from './privacyTexts'
 
 declare global { interface Window { studio: StudioApi } }
 
 export type Tool = 'select' | 'move' | 'match'
 export type Tab = 'files' | 'sync' | 'candidates'
 /** what is done with the open candidate */
-export type Step = 'range' | 'stops' | 'tasks' | 'track' | 'texts' | 'meta' | 'test'
+export type Step = 'range' | 'stops' | 'tasks' | 'track' | 'texts' | 'meta' | 'privacy' | 'test'
 
 export interface MenuItem { label: string, hint?: string, disabled?: boolean, separate?: boolean, run: () => void }
 export interface Message { id: string, text: string, good?: boolean, action?: { label: string, run: () => void } }
+
+/** The search for faces while it runs. `ids`: the videos, `at`: seconds in the file that is searched, `waiting`: for the export */
+export interface Search { ids: string[], part?: FilePart, at: number, total: number, missing: number, waiting: boolean, /** of what has been searched, ms and s */ spent: number, done: number }
 
 interface State {
     project: Project
@@ -80,7 +86,7 @@ interface State {
     /** `since`: start of the export, ms */
     exportProgress?: ExportProgress & { total: number, since: number }
     /** by id of the candidate */
-    exported: Record<string, ExportedRoute>
+    exported: Record<string, ExportedRoute & { blurs?: number }>
     /** export settings of the user, for all projects */
     presets: Preset[]
     defaultPreset?: string
@@ -96,12 +102,24 @@ interface State {
     /** undefined: not looked for yet */
     ffmpeg?: FfmpegState
     ffmpegDialog: boolean
+    /** what finds faces, undefined: not known yet */
+    addon?: AddonState
+    addonDialog: boolean
+    /** bytes, or the last step */
+    addonLoad?: number | 'checking'
+    addonProblem?: AddonProblem
+    search?: Search
+    /** the last search was interrupted by an error */
+    searchFailed?: boolean
+    /** could not be searched, also not with a second attempt */
+    unreadable: FilePart[]
 }
 
 const initial = (): State => ({
     project: defaultProject(), recordings: [], points: [], rideName: '', media: {}, placements: [], time: 0, playing: false, skipCuts: true,
     view: { t0: 0, t1: 1 }, tab: 'files', step: 'stops', activeId: undefined, chosenId: undefined, opened: [], cutEdge: undefined, textId: undefined, draft: undefined, textLang: undefined, defaultLicence: undefined, tool: 'select', speed: 1, analysing: 0, messages: [], undoStack: [], redoStack: [], file: undefined, saved: undefined, terrain: undefined, track: undefined,
-    syncInfo: undefined, selection: undefined, selectedId: undefined, busy: undefined, cancel: undefined, exportProgress: undefined, exported: {}, issueId: undefined, presets: [], defaultPreset: undefined, menu: undefined, started: undefined, unfinished: undefined, backups: [], ffmpeg: undefined, ffmpegDialog: false
+    syncInfo: undefined, selection: undefined, selectedId: undefined, busy: undefined, cancel: undefined, exportProgress: undefined, exported: {}, issueId: undefined, presets: [], defaultPreset: undefined, menu: undefined, started: undefined, unfinished: undefined, backups: [], ffmpeg: undefined, ffmpegDialog: false,
+    addon: undefined, addonDialog: false, addonLoad: undefined, addonProblem: undefined, search: undefined, searchFailed: undefined, unreadable: []
 })
 
 export const useStudio = create<State>(initial)
@@ -218,7 +236,11 @@ const step = (from: 'undoStack' | 'redoStack', to: 'undoStack' | 'redoStack') =>
     if (!target) return
     lastGroup = undefined
     // the list of files is not part of undo
-    const next = { ...target, videoFiles: project.videoFiles, gpxFile: project.gpxFile, exports: project.exports }
+    const next = {
+        ...target, videoFiles: project.videoFiles, gpxFile: project.gpxFile, exports: project.exports,
+        // a search takes long: only the switch is undone, never what was found
+        privacy: project.privacy && { ...project.privacy, blur: target.privacy?.blur ?? project.privacy.blur }
+    }
     set(s => ({ project: next, selectedId: undefined, exported: {}, [from]: s[from].slice(0, -1), [to]: [...s[to], project] }))
     refresh(project)
     saveSoon()
@@ -882,8 +904,9 @@ const startProject = async (project: Project, origin: Origin | undefined, file?:
     lastGroup = undefined
     needsSync = false
     autosaveOrigin = origin
-    const { busy, presets, defaultPreset, defaultLicence, ffmpeg, ffmpegDialog } = get()
-    set({ ...initial(), project, file, busy, presets, defaultPreset, defaultLicence, ffmpeg, ffmpegDialog })
+    stopSearch()
+    const { busy, presets, defaultPreset, defaultLicence, ffmpeg, ffmpegDialog, addon, addonDialog, addonLoad, addonProblem } = get()
+    set({ ...initial(), project, file, busy, presets, defaultPreset, defaultLicence, ffmpeg, ffmpegDialog, addon, addonDialog, addonLoad, addonProblem })
 }
 /** for the start screen */
 export const loadUnfinished = async () => {
@@ -983,6 +1006,12 @@ const findVideos = async (job: ExportJob) => (await Promise.all(job.items.filter
 }))).flat()
 type FoundVideo = Awaited<ReturnType<typeof findVideos>>[number]
 
+/** about the videos of this export, undefined: the user does not use it */
+const privacyLine = (items: ExportItem[]) => {
+    const s = get()
+    return hasPrivacy(s) ? privacyText(items.map(i => privacyOf(s.project.candidates.find(c => c.id === i.id)!)), s.search && searchPosition(s.search)) : undefined
+}
+
 const aboutFound = (found: FoundVideo[], several: boolean) => found.map(({ name, wanted, length, fits, recording }) => {
     const text = length === undefined ? t('Das Video konnte nicht gelesen werden.', 'The video could not be read.')
         : fits ? t(`Die Länge passt (${duration(length)}). Ob die Schnitte gleich sind, lässt sich nicht prüfen.`, `The length fits (${duration(length)}). Whether it has the same cuts cannot be checked.`)
@@ -1016,6 +1045,7 @@ const confirmExport = async (job: ExportJob, found: FoundVideo[], free: number |
         return job
     }
 
+    const line = privacyLine(encoded), previews = hasPrivacy(get()) && job.items.some(i => i.preview.blurs)
     const n = videos.length, total = duration(videos.reduce((s, v) => s + v.seconds, 0)), rest = n - found.length
     const effort = [
         `${n === 1 ? t('1 Video', '1 video') : t(`${n} Videos`, `${n} videos`)}, ${t('zusammen', 'total')} ${total}`,
@@ -1023,7 +1053,8 @@ const confirmExport = async (job: ExportJob, found: FoundVideo[], free: number |
         ...ready ? [ready === 1 ? t('1 weiteres Video ist schon fertig, es wird nicht neu berechnet', '1 more video is ready, it is not encoded again') : t(`${ready} weitere Videos sind schon fertig, sie werden nicht neu berechnet`, `${ready} more videos are ready, they are not encoded again`)] : [],
         `${t('Während des Exports nötig', 'Needed during the export')}: ${t('bis zu', 'up to')} ${fileSize(needed)}`,
         ...free === undefined ? [] : [`${t('Frei', 'Free')}: ${fileSize(free)}`],
-        `${t('Ordner', 'Folder')}: ${job.dir}`
+        `${t('Ordner', 'Folder')}: ${job.dir}`,
+        ...line ? [line] : []
     ]
     const overwritten = replaced.length ? ['', `${t('Diese Dateien werden ersetzt', 'These files are replaced')}: ${replaced.join(', ')}`] : []
     const working = t('Du kannst währenddessen weiterarbeiten, andere Programme haben Vorrang.', 'You can go on working meanwhile, other programs have priority.')
@@ -1033,7 +1064,7 @@ const confirmExport = async (job: ExportJob, found: FoundVideo[], free: number |
     if (!found.length) {
         const answer = await window.studio.choose({
             warning: short, preferred: short ? 2 : 0, message: short ? noSpace : n === 1 ? t('1 Video exportieren?', 'Export 1 video?') : t(`${n} Videos exportieren?`, `Export ${n} videos?`),
-            detail: [...effort, ...overwritten, '', working, t('„Nur XML und GPX“ lässt das Video weg, zum Beispiel um es später zu erstellen.', '“Only XML and GPX” leaves out the video, for example to create it later.')].join('\n'),
+            detail: [...effort, ...overwritten, '', working, t('„Nur XML und GPX“ lässt das Video weg, zum Beispiel um es später zu erstellen.', '“Only XML and GPX” leaves out the video, for example to create it later.') + (previews ? ` ${t('Das Vorschaubild ist unkenntlich gemacht.', 'The preview image is blurred.')}` : '')].join('\n'),
             buttons: [short ? t('Trotzdem exportieren', 'Export anyway') : t('Export starten', 'Start the export'), t('Nur XML und GPX', 'Only XML and GPX'), cancel]
         })
         return answer === 0 ? job : answer === 1 ? choose(() => 'none') : undefined
@@ -1050,6 +1081,7 @@ const confirmExport = async (job: ExportJob, found: FoundVideo[], free: number |
         detail: [
             ...aboutFound(found, !one), '',
             `${keep}: ${t('Das vorhandene Video bleibt unverändert, nur XML, GPX und Vorschaubild werden geschrieben.', 'the existing video stays as it is, only XML, GPX and preview image are written.')}`,
+            ...hasPrivacy(get()) && !found.every(f => f.own) ? [keptText()] : [],
             ...replaceable ? [`${again}: ${t('Das vorhandene Video wird überschrieben.', 'the existing video is overwritten.')}`] : [], ...overwritten,
             ...replaceable || rest ? ['', ...short ? [noSpace] : [], ...effort, working] : []
         ].join('\n')
@@ -1097,14 +1129,17 @@ export const runExport = (only?: string, save = false) => guarded(undefined, asy
     if (!job) return
     if (job.items.some(isEncoded) && project.exportSettings.codec === 'h265' && lacksH265(ffmpeg)) throw new Error(t('Dieses ffmpeg kann kein H.265 schreiben. Bitte H.264 in den Exporteinstellungen wählen.', 'This ffmpeg cannot write H.265. Please choose H.264 in the export settings.'))
     set({ exportProgress: { item: 0, step: 'video', progress: 0, overall: 0, bytes: 0, total: job.items.length, since: Date.now() }, playing: false })
+    // it goes on afterwards
+    if (get().search) void window.studio.stopSearch()
     // at once for every video: the finished ones are not encoded again after the others were cancelled
+    const visible = hasPrivacy(get()), blurred = Object.fromEntries(job.items.map(i => [i.id, privacyOf(project.candidates.find(c => c.id === i.id)!).blurred]))
     remember = route => {
         const { id, video, dir, base, key, frames, size, missing } = route, kept = job.items.find(i => i.id === id)?.video === 'keep', record = { dir, base, key: key!, frames, size }
         // a video that does not fit is not taken for the video of this route
         const known = !missing && (!kept || found.some(f => f.id === id && f.fits))
         // the path protects a kept video: it is not renamed together with the route
         const exports = known ? { [id]: !kept && recordedVideo(record) === video ? record : { ...record, video } } : {}
-        set(s => ({ exported: { ...s.exported, [id]: route }, project: { ...s.project, exports: { ...s.project.exports, ...exports } } }))
+        set(s => ({ exported: { ...s.exported, [id]: { ...route, blurs: visible && !missing && !kept ? blurred[id] : undefined } }, project: { ...s.project, exports: { ...s.project.exports, ...exports } } }))
         saveSoon()
     }
     try {
@@ -1123,9 +1158,131 @@ export const listenToMain = () => {
     const offs = [
         window.studio.onProxyProgress((file, progress) => set(s => s.media[file] ? { media: { ...s.media, [file]: { ...s.media[file], progress } } } : {})),
         window.studio.onExportProgress(p => set(s => s.exportProgress ? { exportProgress: { ...s.exportProgress, ...p } } : {})),
-        window.studio.onExported(route => remember?.(route))
+        window.studio.onExported(route => remember?.(route)),
+        window.studio.onAddonProgress(bytes => { const { addon, addonLoad } = get(); if (addonLoad !== undefined) set({ addonLoad: addon?.state === 'off' && bytes >= addon.size ? 'checking' : bytes }) }),
+        window.studio.onSearchProgress(at => set(s => s.search?.part ? { search: { ...s.search, at } } : {}))
     ]
     return () => offs.forEach(off => off())
+}
+
+// ---- privacy ------------------------------------------------------------------------------------------------
+
+export const loadAddon = async () => { const addon = await window.studio.addon(); set({ addon }) }
+export const openAddonDialog = () => { if (get().addon) set({ addonDialog: true, addonProblem: undefined }) }
+export const closeAddonDialog = () => set({ addonDialog: false, addonProblem: undefined })
+/** Its files are loaded, checked and used. The user can close the dialog meanwhile. */
+export const installAddon = async () => {
+    set({ addonLoad: 0, addonProblem: undefined })
+    try {
+        const { addon, problem } = await window.studio.installAddon(), waiting = get().addonDialog
+        set({ addonLoad: undefined })
+        // the reason is in the dialog
+        if (problem) { set({ addonProblem: problem, addonDialog: true }); return }
+        if (!addon) return
+        set({ addon, addonDialog: false })
+        if (waiting && isEditing()) setStep('privacy')
+        else notify(t('Bereit. Unter „Bearbeiten“ gibt es jetzt den Reiter „Privatsphäre“.', 'Ready. “Edit” now has the tab “Privacy”.'), true)
+    }
+    catch (err) { set({ addonLoad: undefined }); notify(cleanError(err)) }
+}
+export const cancelAddon = () => { void window.studio.cancelAddon(); set({ addonDialog: false }) }
+
+const blursOf = ({ privacy }: Project) => privacy?.blur ? privacy.finds.filter(f => !f.off).length : 0
+/** The tab is there if the user wants it. A project that blurs something never does it without showing it. */
+export const hasPrivacy = (s: State) => s.addon?.state === 'on' || blursOf(s.project) > 0
+
+export const removeAddon = async () => {
+    const n = blursOf(get().project)
+    if (n && !await window.studio.ask({
+        message: n === 1 ? t('In diesem Projekt bleibt 1 Stelle unkenntlich.', '1 blur stays in this project.') : t(`In diesem Projekt bleiben ${n} Stellen unkenntlich.`, `${n} blurs stay in this project.`),
+        detail: t('Der Reiter „Privatsphäre“ bleibt darum hier sichtbar. Dort kannst du das Unkenntlichmachen ausschalten.', 'That is why the tab “Privacy” stays visible here. You can switch the blur off there.'), yes: t('Deaktivieren', 'Turn off'), no: t('Abbrechen', 'Cancel')
+    })) return
+    stopSearch()
+    await guarded(undefined, async () => {
+        const addon = await window.studio.removeAddon()
+        set({ addon, addonDialog: false })
+        if (get().step === 'privacy' && !hasPrivacy(get())) setStep('meta')
+        notify(t('Deaktiviert. Gefundene Stellen bleiben in den Projekten gespeichert.', 'Turned off. The blurs stay saved in the projects.'), true)
+    })
+}
+
+const partsOfVideos = (ids: string[]) => {
+    const { project, placements, track } = get()
+    return track ? project.candidates.filter(c => ids.includes(c.id)).flatMap(c => visibleParts(c, project, placements, track)) : []
+}
+export const privacyOf = (c: Candidate): PrivacyState => privacyState(get().project.privacy, partsOfVideos([c.id]))
+/** seconds that have been searched, of all */
+export const searchPosition = ({ part, at, total, missing }: Search) => ({ done: Math.max(0, total - missing + (part ? Math.max(0, at - part.from) : 0)), total })
+
+/** switch of the whole project */
+export const setBlur = (blur: boolean) => { const { privacy } = get().project; if (privacy) edit({ privacy: { ...privacy, blur } }) }
+const setPrivacy = (change: (p: NonNullable<Project['privacy']>) => NonNullable<Project['privacy']>) => {
+    // not part of undo
+    set(s => ({ project: { ...s.project, privacy: change(s.project.privacy ?? { blur: true, finds: [], searched: [] }) } }))
+    saveSoon()
+}
+
+/** changes with every search: what is still running for an earlier one is ignored */
+let searchRun = 0
+/** a second error in the same part: the search goes on behind it */
+const failed = new Set<string>()
+export const stopSearch = () => {
+    if (!get().search) return
+    searchRun++
+    set({ search: undefined })
+    void window.studio.stopSearch()
+}
+/** `again`: also what has been searched already. What was found before stays until its part has been searched again. */
+export const startSearch = async (ids: string[], again = false) => {
+    const { addon, search } = get()
+    if (search) return
+    if (addon?.state !== 'on') { openAddonDialog(); return }
+    if ((await loadFfmpeg()).state !== 'ok') { openFfmpegSetup(); return }
+    const run = ++searchRun, model = addon.version, current = () => run === searchRun, started = get().project.privacy?.searched ?? []
+    let fresh: FilePart[] = [], spent = 0, done = 0
+    if (!again) setPrivacy(p => ({ ...p, unfinished: true }))
+    set({ searchFailed: undefined, unreadable: [] })
+    /** the user can change the videos meanwhile */
+    const rest = () => { const wanted = partsOfVideos(ids); return { wanted, parts: missingParts(wanted, [...again ? fresh : get().project.privacy?.searched ?? [], ...get().unreadable]) } }
+    for (;;) {
+        const { wanted, parts } = rest(), [part] = divide(parts), waiting = !!get().exportProgress
+        if (!part) break
+        set({ search: { ids, part: waiting ? undefined : part, at: part.from, total: lengthOf(missingParts(wanted, [])), missing: lengthOf(parts), waiting, spent, done } })
+        // the export has priority
+        if (waiting) {
+            await new Promise<void>(resolve => { const off = useStudio.subscribe(s => { if (!s.exportProgress || !current()) { off(); resolve() } }) })
+            if (!current()) return
+            continue
+        }
+        const since = Date.now()
+        try {
+            const heads = await window.studio.searchFaces(part)
+            if (!current()) return
+            // interrupted by an export
+            if (!heads) continue
+            const found = heads.map(h => ({ ...h, id: newId(), file: part.file, kind: 'face' as const }))
+            setPrivacy(p => withFinds(p, { ...part, model }, found))
+            fresh = [...fresh, part]
+            spent += Date.now() - since
+            done += part.to - part.from
+        }
+        catch (err) {
+            if (!current()) return
+            console.warn('search failed', err)
+            const key = `${part.file}:${part.from}`
+            if (!failed.has(key)) { failed.add(key); searchRun++; set({ search: undefined, searchFailed: true }); return }
+            set(s => ({ unreadable: [...s.unreadable, part] }))
+        }
+    }
+    const { unreadable, project: { privacy } } = get()
+    set({ search: undefined })
+    setPrivacy(p => ({ ...p, unfinished: undefined }))
+    // a short one says little about the speed
+    if (done > 60) { await window.studio.setSearchRate(spent / 1000 / done); await loadAddon() }
+    if (unreadable.length && !privacy?.searched.length && !started.length) return
+    const { found, blurred, blur } = privacyState(get().project.privacy, partsOfVideos(ids))
+    notify(!found ? t('Suche fertig: keine Gesichter gefunden. Bitte sieh das Video vor dem Teilen trotzdem einmal an.', 'Search finished: no faces found. Please still watch the video once before you share it.')
+        : blur ? `${t('Suche fertig', 'Search finished')}: ${blurs(blurred)}.` : t(`${found} Stellen gefunden, sie bleiben sichtbar.`, `${found} places found, they stay visible.`), true, { label: t('Ansehen', 'Show'), run: () => openCandidate(ids.find(id => get().project.candidates.some(c => c.id === id)) ?? '', 'privacy') })
 }
 
 export const currentSample = (track: RideTrack | undefined, time: number) => track ? sampleTrack(track, time) : undefined

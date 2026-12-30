@@ -483,7 +483,7 @@ await withApp(async ({ app, page, temp, out, shot, check, canvas, answer, decide
     await button('Undo').click()
     await button('Update the exported route').waitFor()
     // the autosaved project does not need the original files
-    await page.waitForTimeout(1700)
+    for (let i = 0; i < 10 && !(await project()).videoFiles[0].startsWith(route); i++);
     rmSync(path.join(route, 'DE_Lahn_und_Ohm.gpx'))
     await page.reload()
     await page.getByRole('button', { name: /Continue|Fortsetzen/ }).click()

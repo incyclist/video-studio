@@ -229,8 +229,11 @@ export const ExportButton = ({ only }: { only?: string }) => {
 export const ExportResult = ({ only }: { only?: string }) => {
     const { exportProgress, exported } = useStudio(), done = Object.values(exported).filter(e => !only || e.id === only)
     if (exportProgress || !done.length) return null
-    return <><Info kind="good">{t('Fertig! In Incyclist den Ordner importieren.', 'Done! Import the folder in Incyclist.')}</Info>
+    return <>{done.some(e => e.missing)
+        ? <Info>{t('XML, GPX und Vorschaubild sind geschrieben. Das Video fehlt noch: Importiere den Ordner erst danach in Incyclist.', 'XML, GPX and preview image are written. The video is still missing: import the folder in Incyclist only after that.')}</Info>
+        : <Info kind="good">{t('Fertig! In Incyclist den Ordner importieren.', 'Done! Import the folder in Incyclist.')}</Info>}
         {done.map(e => <div className="card" key={e.xml}><strong>{e.title}</strong><small>{km(e.distance)} · {num(e.ascent)} {t('hm', 'm up')} · {duration(e.duration)}</small>
+            {e.missing && <small>{t('Es fehlt', 'Missing')}: {e.base}.mp4</small>}
             <button onClick={() => window.studio.reveal(e.xml)}>{t('Im Ordner zeigen', 'Show in folder')}</button></div>)}</>
 }
 

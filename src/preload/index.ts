@@ -10,12 +10,13 @@ const listen = (channel: string) => (fn: (...args: any[]) => void) => {
 
 const api = {
     ...Object.fromEntries(['chooseVideos', 'chooseVideoFolder', 'chooseImage', 'expand', 'chooseGpx', 'chooseFolder', 'scan', 'readText', 'setMenu', 'ffmpeg', 'chooseFfmpeg', 'selectFfmpeg', 'proxy', 'motion', 'thumbnail', 'terrain', 'roads', 'cancelRoads', 'saveProject',
-        'openProject', 'openRoute', 'autosave', 'loadAutosave', 'listBackups', 'loadBackup', 'freeSpace', 'fileSize', 'ask', 'savePresets', 'loadPresets', 'export', 'cancelExport', 'reveal'].map(name => [name, call(name)])),
+        'openProject', 'openRoute', 'autosave', 'loadAutosave', 'listBackups', 'loadBackup', 'freeSpace', 'fileSize', 'videoLength', 'ask', 'choose', 'savePresets', 'loadPresets', 'export', 'cancelExport', 'reveal'].map(name => [name, call(name)])),
     system: { platform: process.platform, arch: process.arch },
     pathOf: (file: File) => webUtils.getPathForFile(file),
     onMenu: listen('menu'),
     onProxyProgress: listen('proxy-progress'),
-    onExportProgress: listen('export-progress')
+    onExportProgress: listen('export-progress'),
+    onExported: listen('exported')
 } as unknown as StudioApi
 
 contextBridge.exposeInMainWorld('studio', api)

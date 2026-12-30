@@ -17,6 +17,10 @@ export const locate = (placements: Placement[], t: number) => {
     return undefined
 }
 
+export const exportedFiles = (base: string) => [`${base}.xml`, `${base}.gpx`, `${base}.mp4`, `${base}_preview.jpg`]
+/** the video has to be computed, that can take hours */
+export const isEncoded = (item: ExportItem) => !item.reuse && item.video !== 'keep' && item.video !== 'none'
+
 export interface CandidatePlan { kept: Interval[], joins: Join[], pieces: Piece[], fps: Fps }
 
 /** What of the ride gets into the video of a candidate. The preview in the editor uses the same plan as the export. */
@@ -53,5 +57,5 @@ export const createExportJob = (project: Project, placements: Placement[], track
         }
     }
     const items = all.filter(c => only ? c.id === only : c.enabled).map(item)
-    return { dir: dir ?? items[0].dir!, track, settings: project.exportSettings, items }
+    return { dir: dir ?? items[0].dir!, track, settings: project.exportSettings, items, recordings: placements.flatMap(p => p.rec.chapters.map(c => c.path)) }
 }

@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs'
-import { access, readFile, stat, statfs, writeFile } from 'node:fs/promises'
+import { readFile, stat, statfs, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
@@ -11,15 +11,15 @@ import { MAC_PRIVACY_SETTINGS } from '../core/ffmpegGuide'
 import type { MatchRequest } from '../core/match'
 import { CancelledError, setFfmpegPath } from './ffmpeg'
 import { FfmpegSetup, programFolder, usualPlaces } from './ffmpegSetup'
-import { exportCandidates, exportedFiles, type ExportJob } from './exporter'
+import { exportCandidates, type ExportJob } from './exporter'
 import { registerAppImage } from './linuxEntry'
 import { type MenuState, setMenu } from './menu'
-import { createProxy, expandFolders, measureMotion, scanVideos } from './media'
+import { createProxy, expandFolders, measureMotion, readVideoInfo, scanVideos } from './media'
 import { previewPicture } from './picture'
 import { readRouteFiles } from './routeFiles'
 import { findRoads } from './roads'
 import { terrainElevations } from './terrain'
-import type { Question } from '../preload/api'
+import type { Choice, Question } from '../preload/api'
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'media', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } }])
 
@@ -37,7 +37,6 @@ const ffmpegSetup = () => (setup ??= new FfmpegSetup(app.getPath('userData'), se
 /** the user interface may ask for a video before ffmpeg has been found */
 const withFfmpeg = <A extends unknown[], R>(fn: (...args: A) => R) => async (...args: A) => { await ffmpegSetup().state(); return fn(...args) }
 const autosave = () => (autosaved ??= new Autosave(userFile()))
-const exists = (file: string) => access(file).then(() => true, () => false)
 
 const serveMedia = async (request: Request): Promise<Response> => {
     const file = decodeURIComponent(new URL(request.url).pathname.slice(1))
@@ -69,22 +68,8 @@ const thumbnail = async (file: string, time: number) => `data:image/jpeg;base64,
 
 const startExport = async (job: ExportJob) => {
     if (exporting) throw new Error('An export is already running')
-    const filesOf = (dir: string | undefined, base: string) => exportedFiles(base).map(f => path.join(dir ?? job.dir, f))
-    // an update replaces its own files
-    const own = job.items.flatMap(i => i.reuse?.move ? filesOf(i.dir, i.reuse.base) : [])
-    const files = job.items.flatMap(i => filesOf(i.dir, i.base)).filter(f => !own.includes(f))
-    const present = (await Promise.all(files.map(async f => await exists(f) ? path.basename(f) : ''))).filter(Boolean)
-    if (present.length) {
-        const german = app.getLocale().startsWith('de')
-        const { response } = await dialog.showMessageBox(window!, {
-            type: 'warning', cancelId: 1, defaultId: 1,
-            message: german ? 'Vorhandene Dateien überschreiben?' : 'Overwrite existing files?', detail: present.join('\n'),
-            buttons: german ? ['Überschreiben', 'Abbrechen'] : ['Overwrite', 'Cancel']
-        })
-        if (response !== 0) return undefined
-    }
     exporting = new AbortController()
-    try { return await exportCandidates(job, p => window?.webContents.send('export-progress', p), exporting.signal) }
+    try { return await exportCandidates(job, p => window?.webContents.send('export-progress', p), exporting.signal, r => window?.webContents.send('exported', r)) }
     catch (err) {
         if (err instanceof CancelledError) return undefined
         throw err
@@ -149,6 +134,8 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     loadPresets: () => readFile(userFile('presets.json'), 'utf8').catch(() => undefined),
     freeSpace: async (dir: string) => { const { bavail, bsize } = await statfs(dir); return bavail * bsize },
     fileSize: (file: string) => stat(file).then(s => s.size, () => undefined),
+    videoLength: (file: string) => readVideoInfo(file).then(i => i.video?.duration, () => undefined),
+    choose: async (q: Choice) => (await dialog.showMessageBox(window!, { type: q.warning ? 'warning' : 'question', message: q.message, detail: q.detail, buttons: q.buttons, defaultId: q.preferred, cancelId: q.buttons.length - 1 })).response,
     ask: async (q: Question) => (await dialog.showMessageBox(window!, { type: q.warning ? 'warning' : 'question', message: q.message, detail: q.detail, buttons: [q.yes, q.no], defaultId: q.warning ? 1 : 0, cancelId: 1 })).response === 0,
     export: withFfmpeg(startExport),
     cancelExport: () => exporting?.abort(),

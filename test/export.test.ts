@@ -130,7 +130,38 @@ describe('export formats', () => {
     test('a recording is never overwritten', async () => {
         const job = two('source', clip)
         await expect(exportCandidates({ ...job, dir: path.dirname(clip), items: [{ ...job.items[0], base: path.basename(clip, '.mp4') }] }, () => {})).rejects.toThrow('another folder')
+        // nor one that is not in this video
+        const other = file('other.mp4')
+        writeFileSync(other, 'recording')
+        await expect(exportCandidates({ ...job, dir, recordings: [clip, other], items: [{ ...job.items[0], base: 'other', video: 'replace' }] }, () => {})).rejects.toThrow('another folder')
+        expect(readFileSync(other, 'utf8')).toBe('recording')
     })
+
+    test('without the video, and next to a video that is there already', async () => {
+        const job = two('without', clip), [one] = job.items, video = path.join(job.dir, 'one.mp4')
+        const [first] = await exportCandidates({ ...job, items: [{ ...one, video: 'none' }] }, () => {})
+        expect(first).toMatchObject({ missing: true, size: 0, duration: 3 })
+        expect(readdirSync(job.dir).sort()).toEqual(['one.gpx', 'one.xml', 'one_preview.jpg'])
+        const xml = readFileSync(first.xml, 'utf8'), gpx = readFileSync(path.join(job.dir, 'one.gpx'), 'utf8')
+        expect(xml).toContain('<video-file-path>one.mp4<')
+
+        writeFileSync(video, 'made with another program')
+        const [kept] = await exportCandidates({ ...job, items: [{ ...one, video: 'keep' }] }, () => {})
+        expect([kept.missing, kept.size, readFileSync(video, 'utf8')]).toEqual([undefined, 25, 'made with another program'])
+        await expect(exportCandidates({ ...job, items: [one] }, () => {})).rejects.toThrow('exists already')
+
+        // the video that is made later belongs to the same route
+        await exportCandidates({ ...job, items: [{ ...one, video: 'replace' }] }, () => {})
+        expect((await readVideoInfo(video)).video!.frames).toBe(90)
+        expect([readFileSync(first.xml, 'utf8'), readFileSync(path.join(job.dir, 'one.gpx'), 'utf8')]).toEqual([xml, gpx])
+    }, 60_000)
+
+    test('a finished video is known, also if the next one is cancelled', async () => {
+        const abort = new AbortController(), done: string[] = []
+        await expect(exportCandidates(two('half', clip), () => {}, abort.signal, r => { done.push(r.id); abort.abort() })).rejects.toThrow('cancelled')
+        expect(done).toEqual(['one'])
+        expect(readdirSync(file('half')).sort()).toEqual(['one.gpx', 'one.mp4', 'one.xml', 'one_preview.jpg'])
+    }, 60_000)
 
     test('can be cancelled before the first video', async () => {
         const abort = new AbortController()

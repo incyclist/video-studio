@@ -11,6 +11,9 @@ export interface ScanReply { recordings: Recording[], errors: { file: string, me
 
 export interface Question { message: string, detail?: string, yes: string, no: string, warning?: boolean }
 
+/** The last button cancels. `preferred`: index of the button for the enter key */
+export interface Choice { message: string, detail?: string, buttons: string[], preferred: number, warning?: boolean }
+
 /** Functions of the main process that the user interface can call */
 export interface StudioApi {
     /** `process.platform` and `process.arch` */
@@ -61,13 +64,19 @@ export interface StudioApi {
     freeSpace(dir: string): Promise<number>
     /** bytes, undefined: there is no such file */
     fileSize(file: string): Promise<number | undefined>
+    /** seconds, undefined: it cannot be read */
+    videoLength(file: string): Promise<number | undefined>
     ask(question: Question): Promise<boolean>
+    /** returns the index of the button */
+    choose(question: Choice): Promise<number>
     /** undefined: cancelled */
     export(job: ExportJob): Promise<ExportedRoute[] | undefined>
     cancelExport(): Promise<void>
     reveal(file: string): Promise<void>
     onProxyProgress(fn: (file: string, progress: number) => void): () => void
     onExportProgress(fn: (p: ExportProgress) => void): () => void
+    /** one route of the running export is complete */
+    onExported(fn: (r: ExportedRoute) => void): () => void
 }
 
 export const mediaUrl = (file: string) => `media://file/${encodeURIComponent(file)}`

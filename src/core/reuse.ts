@@ -25,4 +25,5 @@ export type ExportState = 'new' | 'changed' | 'ready'
 export const exportState = (record: ExportRecord | undefined, key: string, present: boolean): ExportState =>
     !record || !present ? 'new' : record.key === key ? 'ready' : 'changed'
 
-export const recordedVideo = (r: ExportRecord): string => r.video ?? `${r.dir}${r.dir.includes('\\') ? '\\' : '/'}${r.base}.mp4`
+export const inFolder = (dir: string, name: string) => `${dir}${dir.includes('\\') ? '\\' : '/'}${name}`
+export const recordedVideo = (r: ExportRecord): string => r.video ?? inFolder(r.dir, `${r.base}.mp4`)

@@ -26,7 +26,7 @@ const ImportedPanel = () => {
         {noFfmpeg && <FfmpegNotice text={t('ffmpeg fehlt noch. Vorschau und Export warten darauf.', 'ffmpeg is still missing. Preview and export are waiting for it.')} />}
         <h2>{t('Incyclist-Route', 'Incyclist route')}</h2>
         <div className="card"><strong>{imported!.name}</strong>
-            {track && <small>{km(track.stats.distance)} · {duration(sum(imported!.chunks.map(c => c.duration)))}{cuts > 0 && ` · ${cuts} ${cuts === 1 ? t('Schnitt', 'cut') : t('Schnitte', 'cuts')}`}</small>}
+            {track && <small>{km(sum(imported!.chunks.map(c => currentSample(track, c.t0 + c.duration)!.dist - currentSample(track, c.t0)!.dist)))} · {duration(sum(imported!.chunks.map(c => c.duration)))}{cuts > 0 && ` · ${cuts} ${cuts === 1 ? t('Schnitt', 'cut') : t('Schnitte', 'cuts')}`}</small>}
             {c && <small>{c.width}×{c.height} · {num(c.fps)} fps</small>}
             {c && progress < 1 && !noFfmpeg && <progress value={progress} title={t('Vorschau wird erstellt', 'Creating the preview')} />}</div>
         {!c && <Info kind="warn">{t('Das Video wurde nicht gefunden.', 'The video was not found.')}</Info>}
@@ -43,7 +43,7 @@ export const FilesPanel = () => {
         {noFfmpeg && <FfmpegNotice text={t('ffmpeg fehlt noch. Vorschau, automatischer Abgleich und Export warten darauf.', 'ffmpeg is still missing. Preview, automatic matching and export are waiting for it.')} />}
         <h2>{t('GPS-Aufzeichnung', 'GPS recording')}</h2>
         {track
-            ? <div className="card"><strong>{rideName}</strong><small>{km(track.stats.distance)} · {clock(track.t0)} – {clock(track.t1)}</small></div>
+            ? <div className="card"><strong>{rideName}</strong><small>{t('Ganze Aufzeichnung', 'Whole recording')}: {km(track.stats.distance)} · {clock(track.t0)} – {clock(track.t1)}</small></div>
             : <p className="muted">{t('Die aufgezeichnete Fahrt, als GPX oder TCX, z. B. aus Garmin Connect exportiert.', 'The recorded ride, exported as GPX or TCX, e.g. from Garmin Connect.')}</p>}
         <button className={track ? '' : 'primary'} onClick={chooseGpx}>{track ? t('Andere GPX/TCX-Datei …', 'Other GPX/TCX file …') : t('GPX/TCX-Datei wählen …', 'Choose GPX/TCX file …')}</button>
 
@@ -143,7 +143,7 @@ const CandidateCard = ({ candidate: c }: { candidate: Candidate }) => {
             <span><strong>{c.name}</strong>
                 <small>{duration(c.t0 - start)} – {duration(c.t1 - start)}</small>
                 {plan?.route ? <small>{km(plan.route.distance)} · {num(plan.route.ascent)} {t('hm', 'm up')}</small> : track && <small className="warn">{t('Nichts gefilmt', 'Nothing filmed')}</small>}
-                {exported[c.id] ? <small><b className="ok"><Icon name="check" size={12} /> {t('exportiert', 'exported')}</b></small> : <small>{removed ? `${removed} ${removed === 1 ? t('Schnitt', 'cut') : t('Schnitte', 'cuts')}` : t('ohne Schnitt', 'no cuts')}{texts > 0 && ` · ${texts} ${texts === 1 ? t('Infotext', 'info text') : t('Infotexte', 'info texts')}`}</small>}
+                {exported[c.id]?.missing ? <small>{t('Video fehlt noch', 'Video still missing')}</small> : exported[c.id] ? <small><b className="ok"><Icon name="check" size={12} /> {t('exportiert', 'exported')}</b></small> : <small>{removed ? `${removed} ${removed === 1 ? t('Schnitt', 'cut') : t('Schnitte', 'cuts')}` : t('ohne Schnitt', 'no cuts')}{texts > 0 && ` · ${texts} ${texts === 1 ? t('Infotext', 'info text') : t('Infotexte', 'info texts')}`}</small>}
                 {lost && <small className="warn">{t('Vorschaubild fehlt', 'Preview image is missing')}</small>}</span>
         </button>
         <button className="close" title={t('Löschen', 'Delete')} onClick={() => deleteCandidate(c.id)}><Icon name="x" /></button>

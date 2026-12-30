@@ -1,5 +1,4 @@
 /** Making faces unrecognizable: what is searched, what is found, the blur in the export and the add-on. All pictures are generated */
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
@@ -134,7 +133,7 @@ describe('in the picture', () => {
     const detail = (line: Buffer, x: number, radius: number) => { let sum = 0; for (let i = Math.round(x - radius); i < x + radius; i++) sum += Math.abs(line[i] - line[i + 2]); return sum / (2 * radius) }
 
     test('the search follows it', async () => {
-        const heads = await search({ ffmpeg: ffmpeg as unknown as string, addon: makeFakeAddon(file('fake')), file: clip, from: 0, to: 4, width: 1280, height: 720, fps: 30, hardware: false }, () => {})
+        const heads = await search({ ffmpeg: ffmpeg as unknown as string, addon: makeFakeAddon(file('fake')), runtime: file('fake'), file: clip, from: 0, to: 4, width: 1280, height: 720, fps: 30, hardware: false }, () => {})
         expect(heads).toHaveLength(1)
         for (const at of [0, 0.55, 2, 3.33, 3.95]) expect(headAt(heads[0], at)!.x, `at ${at} s`).toBeCloseTo(X(at), 2)
     }, 60_000)
@@ -173,24 +172,20 @@ describe('in the picture', () => {
 })
 
 describe('add-on', () => {
-    const archive = file('addon.tgz'), folder = file('user')
-    let content: Buffer, info: { size: number, sha256: string, name: string, url: string }
-    beforeAll(() => {
-        execFileSync('tar', ['czf', archive, '-C', makeFakeAddon(file('pack')), '.'])
-        content = readFileSync(archive)
-        info = { size: content.length, sha256: createHash('sha256').update(content).digest('hex'), name: 'addon.tgz', url: 'https://example.org/addon.tgz' }
-    })
-    const create = (reply: () => Promise<Response>, measure = async (_: string) => 1.5, about = info) => new Addon(folder, measure, reply, about)
-    const good = async () => new Response(new Uint8Array(content))
+    const folder = file('user'), content = ['first model', 'and the second one'].map(text => Buffer.from(text))
+    const files = content.map((c, i) => ({ name: `${i}.onnx`, url: `https://example.org/${i}.onnx`, size: c.length, sha256: createHash('sha256').update(c).digest('hex') })), size = files[0].size + files[1].size
+    const create = (reply: (url: string) => Promise<Response>, measure = async (_: string) => 1.5, available = true) => new Addon(folder, measure, reply, () => available, undefined, files)
+    const good = async (url: string) => new Response(new Uint8Array(content[files.findIndex(f => f.url === url)]))
     const install = (addon: Addon, signal = new AbortController().signal) => addon.install(() => {}, signal)
     const left = () => existsSync(path.join(folder, 'privacy')) ? readdirSync(path.join(folder, 'privacy')).sort() : []
 
     test('nothing is left after a problem', async () => {
         await expect(install(create(async () => { throw new Error('net::ERR_INTERNET_DISCONNECTED') }))).rejects.toMatchObject({ problem: 'offline' })
         await expect(install(create(async () => new Response('', { status: 404 })))).rejects.toMatchObject({ problem: 'server' })
-        await expect(install(create(async () => new Response(new Uint8Array(content.length))))).rejects.toMatchObject({ problem: 'damaged' })
-        await expect(install(create(async () => new Response(new Uint8Array(content.length + 1))))).rejects.toMatchObject({ problem: 'damaged' })
-        await expect(install(create(good, async () => 1, { ...info, size: 1e15 }))).rejects.toMatchObject({ problem: 'space' })
+        // the first one is fine
+        await expect(install(create(async url => url === files[0].url ? good(url) : new Response('', { status: 404 })))).rejects.toMatchObject({ problem: 'server' })
+        await expect(install(create(async () => new Response(new Uint8Array(files[0].size))))).rejects.toMatchObject({ problem: 'damaged' })
+        await expect(install(create(async () => new Response(new Uint8Array(files[0].size + 1))))).rejects.toMatchObject({ problem: 'damaged' })
         await expect(install(create(good, async () => { throw new Error('blocked') }))).rejects.toMatchObject({ problem: 'start' })
         const cancelled = new AbortController()
         cancelled.abort()
@@ -200,16 +195,17 @@ describe('add-on', () => {
     test('download, next start of the app, removal', async () => {
         const measured: string[] = [], sizes: number[] = []
         const addon = create(good, async folder => { measured.push(folder); return 1.5 })
-        expect(await addon.state()).toEqual({ state: 'off', size: info.size })
+        expect(await addon.state()).toEqual({ state: 'off', size })
         expect(await addon.install(n => sizes.push(n), new AbortController().signal)).toEqual({ state: 'on', version: ADDON_VERSION, rate: 1.5 })
-        expect(sizes.at(-1)).toBe(info.size)
+        expect(sizes.at(-1)).toBe(size)
         expect(measured).toHaveLength(1)
-        expect(existsSync(path.join(addon.folder, 'node_modules', 'onnxruntime-node', 'index.js'))).toBe(true)
+        expect(existsSync(path.join(addon.folder, '1.onnx'))).toBe(true)
+        expect(await create(good, undefined, false).state()).toEqual({ state: 'unavailable' })
         expect(left()).toEqual(['addon', 'addon.json'])
         await addon.setRate(2)
         const next = create(good)
         expect(await next.state()).toEqual({ state: 'on', version: ADDON_VERSION, rate: 2 })
-        expect(await next.remove()).toEqual({ state: 'off', size: info.size })
+        expect(await next.remove()).toEqual({ state: 'off', size })
         expect(left()).toEqual([])
     })
 })

@@ -48,7 +48,7 @@ The dialog can also search again or use an installed program that you choose, an
 
 ### Blurring faces
 
-For videos that you share with others. *Edit → Blur faces …* in the menu downloads an add-on once (about 40 MB) and adds the tab *Privacy* to step 4.
+For videos that you share with others. *Edit → Blur faces …* in the menu downloads an add-on from GitHub once (20 MB, no account needed) and adds the tab *Privacy* to step 4.
 There you see how long a search takes on your computer, about as long as the video, longer where many people are, and start it. You can go on working, stop it and continue later.
 Only what ends up in the video is searched. Heads with a visible face are followed and blurred in the preview, in the export and in the preview image from the film.
 The results are saved in the project. If you change start, end or cuts, only the rest has to be searched. One switch turns the blur on or off for the whole project.
@@ -72,7 +72,7 @@ Windows: *More info → Run anyway*. Linux: make the AppImage executable. At eve
 updates its entry in the app menu (`~/.local/share/applications/incyclist-video-studio.desktop`), so that it has an icon and can be pinned to the dock.
 To remove the app, delete the AppImage: the entry disappears from the menu.
 
-Recordings and videos never leave the computer. The add-on that finds faces is loaded from the releases of this project (only if you turn it on). The map loads tiles from OpenStreetMap, matching to the road loads the roads of the area from there (only when you use it), and the terrain model (only if selected) from the AWS Terrain Tiles.
+Recordings and videos never leave the computer. The models that find faces are loaded from the GitHub pages of their makers (only if you turn it on). The map loads tiles from OpenStreetMap, matching to the road loads the roads of the area from there (only when you use it), and the terrain model (only if selected) from the AWS Terrain Tiles.
 
 ## Good to know
 
@@ -99,13 +99,13 @@ npm run build && node test/ui.mjs && node test/ui-videos.mjs && node test/ui-gps
 npm run dist       # installer for this computer
 ```
 
-The add-on that finds faces is not part of the installers. `node scripts/make-addon.mjs` (on Linux) builds it into `dist/addon` and writes the checksums into
-`src/core/addonFiles.json`. The files have to be in the release `privacy-<version>` before an app with these checksums is published. To try them before that, unpack one
-and start the app with `PRIVACY_ADDON=<folder>`.
+The models that find faces are not part of the installers, the app loads them from their makers (`src/core/addon.ts`). ONNX Runtime, which runs them, is part of the
+installers. To use it with `npm run dev`, load it once with `node scripts/runtime.mjs`.
+`node scripts/check-models.mjs` checks that the models can still be loaded, and whether there are newer versions or known vulnerabilities.
 
 `src/core` has the calculations without any dependency on Electron or the DOM, `src/main` files, ffmpeg and export, `src/renderer` the React user interface.
 Optional: put the samples of [gpmf-parser](https://github.com/gopro/gpmf-parser/tree/main/samples) into `testdata/gopro` to test with real GoPro files.
 
 License: MIT. [ffmpeg](https://ffmpeg.org) is a separate program with its own license. It is not part of the installers.
-The add-on contains [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT), the face model [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (MIT) and the
-person model [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) (Apache 2.0), each with its license.
+The installers contain [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT) with its license. The models are not part of this project, users load them from their makers:
+[YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (MIT) finds faces, [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) (Apache 2.0) finds people.

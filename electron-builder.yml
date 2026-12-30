@@ -3,6 +3,12 @@ productName: Incyclist Video Studio
 artifactName: Incyclist-Video-Studio-${version}-${os}-${arch}.${ext}
 directories: { output: dist, buildResources: build }
 files: [out/**, package.json]
+# runs the models that find faces, only the part for this system
+beforePack: ./scripts/runtime.mjs
+extraResources:
+  - { from: 'dist/runtime/${platform}-${arch}', to: runtime }
+  # left out by the line above because of its name
+  - { from: 'dist/runtime/${platform}-${arch}/node_modules', to: runtime/node_modules }
 electronLanguages: [de, en, en-US, en-GB]
 npmRebuild: false
 mac:

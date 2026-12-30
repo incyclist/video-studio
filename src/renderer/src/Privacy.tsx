@@ -14,7 +14,7 @@ const responsible = () => t('Es können Gesichter übersehen werden. Für das, w
 
 const problemText = (problem: AddonProblem) => ({
     offline: t('Keine Verbindung zum Internet.', 'No internet connection.'), server: t('Der Server antwortet nicht. Bitte später noch einmal versuchen.', 'The server does not answer. Please try again later.'),
-    space: t('Auf dem Laufwerk ist zu wenig Platz (200 MB nötig).', 'Not enough space on the drive (200 MB needed).'), damaged: t('Die Datei ist beschädigt angekommen.', 'The file was damaged on the way.'),
+    space: t('Auf dem Laufwerk ist zu wenig Platz (50 MB nötig).', 'Not enough space on the drive (50 MB needed).'), damaged: t('Die Datei ist beschädigt angekommen.', 'The file was damaged on the way.'),
     start: t('Ein Virenscanner kann der Grund sein.', 'A virus scanner may be the reason.')
 })[problem]
 
@@ -44,7 +44,7 @@ export const PrivacyDialog = () => {
         return [title, <>
             <p>{t('Für Videos, die du mit anderen teilst. Video Studio sucht Gesichter und macht sie in Vorschau und Export unkenntlich.', 'For videos that you share with others. Video Studio finds faces and blurs them in the preview and in the export.')}</p>
             <div className="info message"><Icon name="info" /><div>{responsible()}</div></div>
-            <p className="muted">{t(`Dafür wird einmal ein Zusatz geladen (${fileSize(size)}). Danach geht es ohne Internet. Deine Aufnahmen bleiben auf diesem Computer und werden nicht verändert.`, `An add-on is downloaded once (${fileSize(size)}). After that it works without internet. Your recordings stay on this computer and are not changed.`)}</p>
+            <p className="muted">{t(`Dafür wird einmal ein Zusatz von GitHub geladen (${fileSize(size)}, ohne Anmeldung). Danach geht es ohne Internet. Deine Aufnahmen bleiben auf diesem Computer und werden nicht verändert.`, `An add-on is downloaded once from GitHub (${fileSize(size)}, no account needed). After that it works without internet. Your recordings stay on this computer and are not changed.`)}</p>
             {row(<button key="c" onClick={closeAddonDialog}>{t('Abbrechen', 'Cancel')}</button>, install(t('Laden und aktivieren', 'Download and turn on')))}
         </>]
     }

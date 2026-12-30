@@ -5,7 +5,7 @@ import { measure, type MeasureTask, search, type SearchReply, type SearchTask } 
 const send = (reply: SearchReply) => process.send?.(reply)
 process.once('message', (task: SearchTask | MeasureTask) => {
     try { os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL) } catch { /* not allowed: does not matter */ }
-    const result = 'measure' in task ? measure(task.addon).then(rate => send({ type: 'measured', rate })) : search(task, at => send({ type: 'progress', at })).then(heads => send({ type: 'done', heads }))
+    const result = 'measure' in task ? measure(task).then(rate => send({ type: 'measured', rate })) : search(task, at => send({ type: 'progress', at })).then(heads => send({ type: 'done', heads }))
     result.catch(err => send({ type: 'error', message: err instanceof Error ? err.message : String(err) }))
 })
 // the app has ended

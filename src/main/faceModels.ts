@@ -5,18 +5,19 @@ import os from 'node:os'
 import path from 'node:path'
 import { type Box, FOLLOW_RATE, HeadFinder, type HeadTrack, pictureTime, readFaces, readPeople, SEARCH_HEIGHT, SEARCH_RATE, TILE, withoutDoubles } from '../core/heads'
 
-export interface SearchTask { ffmpeg: string, addon: string, file: string, from: number, to: number, width: number, height: number, fps: number, hardware: boolean }
+/** `addon`: folder with the models, `runtime`: folder with the program that runs them */
+export interface SearchTask { ffmpeg: string, addon: string, runtime: string, file: string, from: number, to: number, width: number, height: number, fps: number, hardware: boolean }
 /** only starts the models and takes the time */
-export interface MeasureTask { measure: true, addon: string }
+export interface MeasureTask { measure: true, addon: string, runtime: string }
 export type SearchReply = { type: 'measured', rate: number } | { type: 'progress', at: number } | { type: 'done', heads: HeadTrack[] } | { type: 'error', message: string }
 
 interface Tensor { data: Float32Array, dims: readonly number[] }
 interface Session { inputMetadata: readonly { shape?: readonly (number | string)[] }[], inputNames: string[], outputNames: string[], run(feeds: Record<string, unknown>): Promise<Record<string, Tensor>> }
 
-const load = async (addon: string) => {
-    const ort = createRequire(path.join(addon, 'package.json'))('onnxruntime-node')
+const load = async ({ addon, runtime }: { addon: string, runtime: string }) => {
+    const ort = createRequire(path.join(runtime, 'package.json'))('onnxruntime-node')
     const options = { executionProviders: ['cpu'], intraOpNumThreads: Math.max(1, Math.round(os.cpus().length / 2)), logSeverityLevel: 3 }
-    const open = (name: string): Promise<Session> => ort.InferenceSession.create(path.join(addon, 'models', name), options)
+    const open = (name: string): Promise<Session> => ort.InferenceSession.create(path.join(addon, name), options)
     return { ort, faces: await open('faces.onnx'), people: await open('people.onnx') }
 }
 type Models = Awaited<ReturnType<typeof load>>
@@ -51,7 +52,7 @@ const findPeople = async ({ ort, people }: Models, image: Buffer, width: number,
 
 export const search = async (task: SearchTask, onProgress: (at: number) => void): Promise<HeadTrack[]> => {
     const height = SEARCH_HEIGHT, width = Math.round(task.width / task.height * height / 2) * 2, bytes = width * height * 3
-    const models = await load(task.addon), finder = new HeadFinder(width, height)
+    const models = await load(task), finder = new HeadFinder(width, height)
     const size = Number(models.people.inputMetadata[0]?.shape?.[2]) || 640
     const p = spawn(task.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', ...task.hardware ? ['-hwaccel', 'auto'] : [], '-ss', task.from.toFixed(6), '-i', task.file, '-t', (task.to - task.from).toFixed(4), '-map', '0:v:0',
         '-vf', `fps=${FOLLOW_RATE}:round=up:start_time=0,scale=${width}:${height}:flags=area,setsar=1`, '-pix_fmt', 'bgr24', '-f', 'rawvideo', 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
@@ -82,8 +83,8 @@ export const search = async (task: SearchTask, onProgress: (at: number) => void)
 }
 
 /** seconds of computing for each second of a recording, with somebody in every second picture */
-export const measure = async (addon: string) => {
-    const models = await load(addon), width = 1920, image = Buffer.alloc(width * SEARCH_HEIGHT * 3, 90), size = Number(models.people.inputMetadata[0]?.shape?.[2]) || 640
+export const measure = async (task: MeasureTask) => {
+    const models = await load(task), width = 1920, image = Buffer.alloc(width * SEARCH_HEIGHT * 3, 90), size = Number(models.people.inputMetadata[0]?.shape?.[2]) || 640
     const time = async (fn: () => Promise<unknown>) => {
         // the first time is slower
         await fn()

@@ -4,16 +4,15 @@ import { mkdir, mkdtemp, readFile, rename, rm, stat, statfs, writeFile } from 'n
 import path from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { ADDON_VERSION, addonFor, type AddonProblem, type AddonState } from '../core/addon'
+import { ADDON_FILES, ADDON_VERSION, type AddonProblem, type AddonState } from '../core/addon'
 import { CancelledError } from './ffmpeg'
-import { unpack } from './ffmpegSetup'
 
 export class AddonError extends Error { constructor(readonly problem: AddonProblem, cause?: unknown) { super(`ADDON_${problem.toUpperCase()}`, { cause }) } }
 
 interface Installed { version: string, rate: number }
 
-/** unpacked, and the download next to it */
-const SPACE = 5
+/** bytes that must be free, more than the files need */
+const SPACE = 50e6
 
 export const sha256 = async (file: string) => {
     const hash = createHash('sha256')
@@ -21,13 +20,16 @@ export const sha256 = async (file: string) => {
     return hash.digest('hex')
 }
 
-/** Downloads, checks and removes the add-on. `dir`: folder of the app, `measure`: starts it once and returns how fast it is on this computer, `fixed`: use this folder instead of a download, e.g. in tests */
+/**
+ * Downloads, checks and removes the models. `dir`: folder of the app, `measure`: uses them once and returns how fast they are on this computer,
+ * `available`: the program that runs them exists for this computer, `fixed`: use this folder instead of a download, e.g. in tests
+ */
 export class Addon {
     private readonly root: string
     private current: Installed | undefined | null = null
 
     constructor(dir: string, private readonly measure: (folder: string) => Promise<number>, private readonly fetchFile: (url: string, signal: AbortSignal) => Promise<Response>,
-        private readonly file = addonFor(process.platform, process.arch), private readonly fixed?: string) { this.root = path.join(dir, 'privacy') }
+        private readonly available: () => boolean = () => true, private readonly fixed?: string, private readonly files = ADDON_FILES) { this.root = path.join(dir, 'privacy') }
 
     get folder() { return this.fixed ?? path.join(this.root, 'addon') }
     private get info() { return path.join(this.root, 'addon.json') }
@@ -35,15 +37,15 @@ export class Addon {
     private async installed(): Promise<Installed | undefined> {
         if (this.current === null) {
             const saved = await readFile(this.info, 'utf8').then(text => JSON.parse(text) as Installed, () => undefined)
-            this.current = saved?.version && await stat(path.join(this.folder, 'package.json')).then(() => true, () => false) ? saved : undefined
+            this.current = saved?.version && await stat(path.join(this.folder, this.files[0].name)).then(() => true, () => false) ? saved : undefined
         }
         return this.current
     }
 
     async state(): Promise<AddonState> {
+        if (!this.available()) return { state: 'unavailable' }
         const found = await this.installed()
-        if (found) return { state: 'on', ...found }
-        return this.file || this.fixed ? { state: 'off', size: this.file?.size ?? 0 } : { state: 'unavailable' }
+        return found ? { state: 'on', ...found } : { state: 'off', size: this.files.reduce((sum, f) => sum + f.size, 0) }
     }
 
     /** the speed of the last search is a better estimate than the first one */
@@ -55,26 +57,25 @@ export class Addon {
     }
 
     async install(onProgress: (bytes: number) => void, signal: AbortSignal): Promise<AddonState> {
-        const { file } = this
         await mkdir(this.root, { recursive: true })
         if (this.fixed) return this.use(await this.measure(this.fixed))
-        if (!file) return this.state()
-        const temp = await mkdtemp(path.join(this.root, 'download-'))
+        const temp = await mkdtemp(path.join(this.root, 'download-')), content = path.join(temp, 'addon')
         const stop = () => { if (signal.aborted) throw new CancelledError() }
         try {
             const { bavail, bsize } = await statfs(temp)
-            if (bavail * bsize < file.size * SPACE) throw new AddonError('space')
-            const archive = path.join(temp, file.name), content = path.join(temp, 'addon')
-            const res = await this.fetchFile(file.url, signal).catch(err => { stop(); throw new AddonError('offline', err) })
-            if (!res.ok || !res.body) throw new AddonError('server')
-            let bytes = 0
-            const count = new Transform({ transform(chunk: Buffer, _, done) { bytes += chunk.length; onProgress(bytes); done(bytes > file.size ? new AddonError('damaged') : null, chunk) } })
-            await pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), count, createWriteStream(archive), { signal })
-                .catch(err => { stop(); throw err instanceof AddonError ? err : new AddonError(err?.code === 'ENOSPC' ? 'space' : 'offline', err) })
-            if (await sha256(archive) !== file.sha256) throw new AddonError('damaged')
-            stop()
+            if (bavail * bsize < SPACE) throw new AddonError('space')
             await mkdir(content)
-            if (!await unpack(archive, content)) throw new AddonError('damaged')
+            let bytes = 0
+            for (const { name, url, size, sha256: wanted } of this.files) {
+                const target = path.join(content, name), most = bytes + size
+                const res = await this.fetchFile(url, signal).catch(err => { stop(); throw new AddonError('offline', err) })
+                if (!res.ok || !res.body) throw new AddonError('server')
+                const count = new Transform({ transform(chunk: Buffer, _, done) { bytes += chunk.length; onProgress(bytes); done(bytes > most ? new AddonError('damaged') : null, chunk) } })
+                await pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), count, createWriteStream(target), { signal })
+                    .catch(err => { stop(); throw err instanceof AddonError ? err : new AddonError(err?.code === 'ENOSPC' ? 'space' : 'offline', err) })
+                if (await sha256(target) !== wanted) throw new AddonError('damaged')
+                stop()
+            }
             const rate = await this.measure(content).catch(err => { throw new AddonError('start', err) })
             stop()
             // what was there before is only replaced by something that works

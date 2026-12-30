@@ -40,19 +40,19 @@ const work = (worker: string, task: SearchTask | MeasureTask, signal?: AbortSign
     child.send(task)
 })
 
-/** Starts the add-on and returns how many seconds it needs for each second of a recording */
-export const measureSearch = async (addon: string, worker: string): Promise<number> => {
-    const reply = await work(worker, { measure: true, addon })
+/** Uses the models once and returns how many seconds it needs for each second of a recording */
+export const measureSearch = async (addon: string, runtime: string, worker: string): Promise<number> => {
+    const reply = await work(worker, { measure: true, addon, runtime })
     if (reply.type !== 'measured') throw new Error('Unexpected reply')
     return reply.rate
 }
 
 /** Searches one part of a recording. `worker`: the program that runs in a process of its own */
-export const searchHeads = async (part: FilePart, { ffmpeg, addon, worker, signal, onProgress }: { ffmpeg: string, addon: string, worker: string, signal?: AbortSignal, onProgress?: (at: number) => void }): Promise<HeadTrack[]> => {
+export const searchHeads = async (part: FilePart, { ffmpeg, addon, runtime, worker, signal, onProgress }: { ffmpeg: string, addon: string, runtime: string, worker: string, signal?: AbortSignal, onProgress?: (at: number) => void }): Promise<HeadTrack[]> => {
     const { video } = await readVideoInfo(part.file)
     if (!video) throw new Error('No video')
     const run = async (hardware: boolean) => {
-        const task: SearchTask = { ffmpeg, addon, file: part.file, from: Math.max(0, part.from - AROUND), to: Math.min(video.duration, part.to + AROUND), width: video.width, height: video.height, fps: video.fps, hardware }
+        const task: SearchTask = { ffmpeg, addon, runtime, file: part.file, from: Math.max(0, part.from - AROUND), to: Math.min(video.duration, part.to + AROUND), width: video.width, height: video.height, fps: video.fps, hardware }
         const reply = await work(worker, task, signal, at => onProgress?.(Math.min(part.to, Math.max(part.from, at))))
         return reply.type === 'done' ? reply.heads : []
     }

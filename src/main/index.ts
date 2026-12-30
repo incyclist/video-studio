@@ -1,4 +1,4 @@
-import { createReadStream } from 'node:fs'
+import { createReadStream, existsSync } from 'node:fs'
 import { readFile, stat, statfs, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -41,8 +41,10 @@ let setup: FfmpegSetup | undefined
 const ffmpegSetup = () => (setup ??= new FfmpegSetup(app.getPath('userData'), setFfmpegPath,
     [...usualPlaces(), ...app.isPackaged ? [] : [path.join(app.getAppPath(), 'node_modules', 'ffmpeg-static', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')]], process.env.FFMPEG_PATH))
 let faceAddon: Addon | undefined
-/** finds faces, only downloaded if the user wants it */
-const addon = () => (faceAddon ??= new Addon(app.getPath('userData'), folder => measureSearch(folder, workerFile()), (url, signal) => net.fetch(url, { signal }), undefined, process.env.PRIVACY_ADDON))
+/** Runs the models. It is part of the installers, during development `node scripts/runtime.mjs` creates it. Tests have their own */
+const runtimeFolder = process.env.PRIVACY_ADDON ?? (app.isPackaged ? path.join(process.resourcesPath, 'runtime') : path.join(app.getAppPath(), 'dist', 'runtime', `${process.platform}-${process.arch}`))
+/** the models that find faces, only downloaded if the user wants them */
+const addon = () => (faceAddon ??= new Addon(app.getPath('userData'), folder => measureSearch(folder, runtimeFolder, workerFile()), (url, signal) => net.fetch(url, { signal }), () => existsSync(path.join(runtimeFolder, 'package.json')), process.env.PRIVACY_ADDON))
 /** the user interface may ask for a video before ffmpeg has been found */
 const withFfmpeg = <A extends unknown[], R>(fn: (...args: A) => R) => async (...args: A) => { await ffmpegSetup().state(); return fn(...args) }
 const autosave = () => (autosaved ??= new Autosave(userFile()))
@@ -93,7 +95,7 @@ const installAddon = async (): Promise<AddonReply> => {
 const searchFaces = async (part: FilePart) => {
     searching?.abort()
     const mine = searching = new AbortController()
-    try { return await searchHeads(part, { ffmpeg: ffmpegPath(), addon: addon().folder, worker: workerFile(), signal: mine.signal, onProgress: at => window?.webContents.send('search-progress', at) }) }
+    try { return await searchHeads(part, { ffmpeg: ffmpegPath(), addon: addon().folder, runtime: runtimeFolder, worker: workerFile(), signal: mine.signal, onProgress: at => window?.webContents.send('search-progress', at) }) }
     catch (err) {
         if (err instanceof CancelledError) return undefined
         throw err

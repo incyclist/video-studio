@@ -1,4 +1,4 @@
-// An add-on without real models: it finds a head where the picture is magenta, or somebody who comes and goes if `always`
+// Models that are none, and a program that pretends to run them: it finds a head where the picture is magenta, or somebody who comes and goes if `always`
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -49,9 +49,9 @@ exports.InferenceSession = { create: async file => {
 export const makeFakeAddon = (dir, always = false) => {
     const runtime = path.join(dir, 'node_modules', 'onnxruntime-node')
     mkdirSync(runtime, { recursive: true })
-    mkdirSync(path.join(dir, 'models'), { recursive: true })
     writeFileSync(path.join(dir, 'package.json'), '{"private":true}')
     writeFileSync(path.join(runtime, 'package.json'), '{"name":"onnxruntime-node","main":"index.js"}')
     writeFileSync(path.join(runtime, 'index.js'), RUNTIME(always))
+    for (const name of ['faces.onnx', 'people.onnx']) writeFileSync(path.join(dir, name), name)
     return dir
 }

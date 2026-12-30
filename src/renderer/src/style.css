@@ -251,7 +251,7 @@ td:first-child { text-align: left; }
 .tip { position: absolute; bottom: 6px; background: #000c; padding: 2px 8px; border-radius: 4px; font-size: 12px; pointer-events: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 .busy { position: fixed; inset: 0; display: grid; place-content: center; background: #0008; z-index: 2000; }
-.busy p { background: var(--bg-raised); padding: 14px 24px; border-radius: 8px; }
+.busy p { display: flex; align-items: center; gap: 16px; background: var(--bg-raised); padding: 14px 24px; border-radius: 8px; }
 /* above the timeline and the buttons of the player */
 .messages { position: fixed; left: 14px; bottom: calc(var(--status) + var(--timeline) + 104px); width: min(420px, calc(100% - 28px)); z-index: 1400; }
 .empty .messages { bottom: calc(var(--status) + 14px); }

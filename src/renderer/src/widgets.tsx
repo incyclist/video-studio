@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { locate, planCandidate, planRoute } from '../../core/job'
 import { listIssues } from '../../core/issues'
+import { roadProblems } from '../../core/roadMatch'
 import { findProblems } from '../../core/problems'
 import type { Candidate, Interval } from '../../core/types'
 import { duration, num, parseDuration } from './i18n'
@@ -34,7 +35,7 @@ export const usePlan = (range: Interval | undefined) => {
     }, [track, placements, cuts, markers, fps, range?.t0, range?.t1])
     return useMemo(() => {
         if (!plan || !range) return undefined
-        const issues = listIssues(plan.problems, { corrections, cuts, markers, decisions }, range)
+        const issues = listIssues([...plan.problems, ...roadProblems(corrections, plan.kept)], { corrections, cuts, markers, decisions }, range)
         return { ...plan, issues, open: issues.filter(i => i.state === 'open') }
     }, [plan, corrections, cuts, markers, decisions, range?.t0, range?.t1])
 }

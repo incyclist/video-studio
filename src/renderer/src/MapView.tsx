@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { LocalPlane } from '../../core/geo'
 import { intersect } from '../../core/intervals'
 import { keptIntervals } from '../../core/suggest'
+import { isRoad } from '../../core/roadMatch'
 import { nearestTime, type RideTrack } from '../../core/track'
 import type { Cut, Interval } from '../../core/types'
 import { COLORS as C } from './gradient'
@@ -27,7 +28,7 @@ const line = (track: RideTrack, { t0, t1 }: Interval): L.LatLngTuple[] => {
 }
 
 export const MapView = () => {
-    const { track, points, placements, project, time, tool, tab, activeId, chosenId, selection, started, step, textId } = useStudio()
+    const { track, points, placements, project, time, tool, tab, activeId, chosenId, selection, started, step, textId, issueId } = useStudio()
     const box = useRef<HTMLDivElement>(null)
     const map = useRef<L.Map>(undefined)
     const layers = useRef<L.LayerGroup>(undefined)
@@ -36,6 +37,8 @@ export const MapView = () => {
     const [radius, setRadius] = useState(10)
     const [showRaw, setShowRaw] = useState(true)
     const editing = tab === 'candidates' && !!activeCandidate(), overview = tab === 'candidates' && !editing
+    // an uncertain place that is selected in the list of tasks
+    const otherRoad = editing && step === 'tasks' ? project.corrections.filter(isRoad).flatMap(c => c.uncertain).find(u => `road-${Math.round(u.t0)}` === issueId)?.line : undefined
     const radiusRef = useRef(radius)
     radiusRef.current = radius
 
@@ -61,7 +64,7 @@ export const MapView = () => {
         })
         m.on('contextmenu', e => {
             const { track, time } = useStudio.getState()
-            if (track) openPlaceMenu(e.originalEvent, nearestTime(track, e.latlng.lat, e.latlng.lng, time))
+            if (track) openPlaceMenu(e.originalEvent, nearestTime(track, e.latlng.lat, e.latlng.lng, time), false, e.latlng)
         })
         const observer = new ResizeObserver(() => m.invalidateSize())
         observer.observe(box.current!)
@@ -80,7 +83,8 @@ export const MapView = () => {
         for (const k of intersect(keptIntervals({ t0: track.t0, t1: track.t1 }, placements, []), scope ?? { t0: track.t0, t1: track.t1 })) add(k, { color: C.ride, weight: 4 })
         for (const c of project.candidates.filter(c => !scope || c === scope)) for (const k of keptIntervals(c, placements, scope ? project.cuts : [])) add(k, { color: C.video, weight: overview && c.id === chosenId ? 8 : 5 })
         // on top of the tracks: it shows where they differ
-        if (showRaw && !overview) L.polyline(points.filter(p => visible({ t0: p.t, t1: p.t })).map(p => [p.lat, p.lng] as L.LatLngTuple), { color: C.app, weight: 1.5, dashArray: '3 4', interactive: false }).addTo(group)
+        if (showRaw && !overview && !otherRoad) L.polyline(points.filter(p => visible({ t0: p.t, t1: p.t })).map(p => [p.lat, p.lng] as L.LatLngTuple), { color: C.app, weight: 2.5, dashArray: '3 4', interactive: false }).addTo(group)
+        if (otherRoad) L.polyline(otherRoad, { color: C.focus, weight: 5, dashArray: '6 7', interactive: false }).addTo(group)
         if (selection) add(selection, { color: C.focus, weight: 7, opacity: 0.8 })
         for (const c of project.cuts.filter(visible)) {
             const s = currentSample(track, (c.t0 + c.t1) / 2)!
@@ -103,7 +107,10 @@ export const MapView = () => {
             L.marker([s.lat, s.lng], { title: firstLine(x.text), icon: L.divIcon({ className: `text-mark ${x.id === textId ? 'selected' : ''}`, iconSize: [22, 18], html: '<svg viewBox="0 0 22 18"><path d="M5 5.5h12M5 9h12M5 12.5h8" /></svg>' }) })
                 .on('click', () => openText(x.id)).on('contextmenu', e => openTextMenu(e.originalEvent, x.id, firstLine(x.text))).addTo(group)
         }
-    }, [track, points, placements, project.infoTexts, step, textId, project.candidates, project.cuts, project.sync.references, selection, showRaw, tab, activeId, chosenId])
+    }, [track, points, placements, project.infoTexts, step, textId, project.candidates, project.cuts, project.sync.references, selection, showRaw, tab, activeId, chosenId, otherRoad])
+
+    // both roads have to be visible
+    useEffect(() => { if (otherRoad) map.current!.fitBounds(L.latLngBounds(otherRoad), { padding: [60, 60], maxZoom: 18, animate: false }) }, [otherRoad])
 
     // the video that has no end yet, up to the current picture
     const running = started !== undefined && tab === 'candidates' && !activeId && time > started ? Math.floor(time) : undefined
@@ -142,7 +149,7 @@ export const MapView = () => {
     }, [tool, track, time])
 
     return <section className="map">
-        <div ref={box} className={`leaflet ${tool}`} data-hint={tool === 'select' ? editing ? t('Klick: dorthin springen · Rechtsklick: Schnitt beginnen oder beenden', 'Click: go there · Right-click: start or end a cut') : t('Klick: dorthin springen · Rechtsklick: Video starten oder beenden', 'Click: go there · Right-click: start or end a video') : undefined} />
+        <div ref={box} className={`leaflet ${tool}`} data-hint={tool === 'select' ? editing ? step === 'track' || step === 'tasks' ? t('Klick: dorthin springen · Rechtsklick auf eine Straße: Strecke dort entlang führen', 'Click: go there · Right-click a road: route along it') : t('Klick: dorthin springen · Rechtsklick: Schnitt beginnen oder beenden', 'Click: go there · Right-click: start or end a cut') : t('Klick: dorthin springen · Rechtsklick: Video starten oder beenden', 'Click: go there · Right-click: start or end a video') : undefined} />
         {track && !overview && <div className="map-tools">
             <label><input type="checkbox" checked={showRaw} onChange={e => setShowRaw(e.target.checked)} />{t('GPS-Rohdaten', 'Raw GPS data')}</label>
             {tool === 'move' && <label>{t('Wirkung', 'Range')} ±{radius} s<input type="range" min={3} max={60} value={radius} onChange={e => setRadius(Number(e.target.value))} /></label>}

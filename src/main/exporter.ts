@@ -34,6 +34,8 @@ export interface ExportItem {
     texts: InfoText[]
     localized?: Candidate['localized']
     licence?: Licence
+    /** the track was matched to the roads of OpenStreetMap */
+    roads?: boolean
 }
 
 export interface ExportJob {
@@ -176,7 +178,7 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
                 await rename(joined, video)
             }
             await writeFile(preview, pictures[index])
-            await writeFile(gpx, toRouteGpx(item.title, route))
+            await writeFile(gpx, toRouteGpx(item.title, route, item.roads))
             await writeFile(xml, toRouteXml({
                 ...item, preview: path.basename(preview), video: path.relative(dirOf(item), video).replaceAll('\\', '/'),
                 parts: item.parts.map(p => ({ name: p.name, start: pointAtRideTime(route, p.t0).distance, end: pointAtRideTime(route, p.t1).distance })).filter(p => p.end > p.start),

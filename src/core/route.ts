@@ -229,12 +229,13 @@ export const toRouteXml = (d: RouteDescription, route: Route, fps: Fps): string 
 }
 
 /** The time in the GPX file is the time within the video, a new track segment starts at every cut */
-export const toRouteGpx = (title: string, route: Route): string => {
+/** `roads`: the positions come from OpenStreetMap */
+export const toRouteGpx = (title: string, route: Route, roads = false): string => {
     const start = Math.floor(route.points[0].t) * 1000
     return [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<gpx version="1.1" creator="Incyclist Video Studio" xmlns="http://www.topografix.com/GPX/1/1">',
-        `<metadata><name>${escapeXml(title)}</name></metadata>`,
+        `<metadata><name>${escapeXml(title)}</name>${roads ? '<copyright author="OpenStreetMap contributors"><license>https://www.openstreetmap.org/copyright</license></copyright>' : ''}</metadata>`,
         `<trk><name>${escapeXml(title)}</name><trkseg>`,
         ...route.points.map(p => `${p.cut ? '</trkseg><trkseg>\n' : ''}<trkpt lat="${p.lat.toFixed(8)}" lon="${p.lng.toFixed(8)}"><ele>${p.ele.toFixed(3)}</ele><time>${new Date(start + p.ms).toISOString()}</time></trkpt>`),
         '</trkseg></trk>', '</gpx>', ''

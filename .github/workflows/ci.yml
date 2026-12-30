@@ -48,6 +48,7 @@ jobs:
       - run: npx electron-vite build
       - run: xvfb-run -a --server-args="-screen 0 1600x1000x24" node test/ui.mjs shots/ui
       - run: xvfb-run -a --server-args="-screen 0 1600x1000x24" node test/ui-videos.mjs shots/ui-videos
+      - run: xvfb-run -a --server-args="-screen 0 1600x1000x24" node test/ui-roads.mjs shots/ui-roads
         if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

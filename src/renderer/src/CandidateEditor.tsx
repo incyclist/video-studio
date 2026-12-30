@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { locate } from '../../core/job'
 import { projectedSize, remainingSeconds } from '../../core/size'
+import { isRoad } from '../../core/roadMatch'
 import { type Join, newId, removedByCuts } from '../../core/suggest'
 import type { Candidate, Correction, Cut, ElevationSource, Interval, RoutePart } from '../../core/types'
 import { ExportSettingsForm } from './ExportSettings'
@@ -8,7 +9,7 @@ import { Foot, Head } from './Frame'
 import { clock, duration, fileSize, km, num, roughly, t } from './i18n'
 import { Icon, type IconName } from './Icon'
 import {
-    addCorrection, chainAll, countryAt, currentSample, edit, endGroup, exportStates, loadFfmpeg, loadTerrain, markClimbHere, notify, openCandidate, openFfmpegSetup, removeItem, runExport, seek, setEdge, setMarker, setStep, showOverview, showRange, sinceZero, splitCandidate, type Step,
+    addCorrection, chainAll, countryAt, currentSample, edit, endGroup, exportStates, loadFfmpeg, loadTerrain, markClimbHere, matchToRoad, notify, openCandidate, openFfmpegSetup, removeItem, removeRoadChoice, runExport, seek, setEdge, setMarker, setStep, showOverview, showRange, sinceZero, splitCandidate, type Step,
     suggestNewCuts, toggleCut, updateCandidate, useStudio
 } from './store'
 import { TasksStep } from './Tasks'
@@ -104,6 +105,7 @@ const TrackStep = ({ candidate: c }: Props) => {
         set({ eleSource })
     }
     const names: Record<Correction['kind'], string> = {
+        road: t('An Straße angepasst', 'Matched to road'), gps: t('GPS behalten', 'Keep GPS'),
         move: t('Position verschoben', 'Position moved'), straight: t('GPS begradigt', 'GPS straightened'), 'speed-linear': t('Geschwindigkeit ausgeglichen', 'Speed evened out'),
         'climb-start': t('Steigung beginnt', 'Climb starts'), 'climb-end': t('Steigung endet', 'Climb ends'),
         'ele-linear': t('Steigung konstant', 'Constant gradient'), 'ele-shift': t('Höhe geändert', 'Elevation changed'), 'ele-smooth': t('Profil geglättet', 'Profile smoothed'), 'ele-limit': t('Steigung begrenzt', 'Gradient limited')
@@ -111,7 +113,12 @@ const TrackStep = ({ candidate: c }: Props) => {
     const time = (x: Correction) => 't' in x ? x.t : x.t0
     const corrections = project.corrections.filter(x => time(x) >= c.t0 - 60 && time(x) <= c.t1 + 60)
     const tool_ = (label: string, hint: string, apply: (r: Interval) => void) => <button disabled={!selection} title={hint} onClick={() => apply(selection!)}>{label}</button>
+    const hasRoad = !!selection && corrections.some(x => isRoad(x) && x.parts.some(p => p.at[0][0] < selection.t1 && p.at.at(-1)![0] > selection.t0))
     return <>
+        <h3>{t('Strecke auf die Straße legen', 'Put the track on the road')}</h3>
+        <p className="muted">{t('Verschiebt die GPS-Punkte auf die gefahrene Straße. Das Abspieltempo bleibt gleich. Lädt Straßen von OpenStreetMap (Internet nötig).', 'Moves the GPS points onto the road that was ridden. The playback speed stays the same. Loads roads from OpenStreetMap (needs internet).')}</p>
+        <button onClick={() => void matchToRoad()}>{selection ? t('Bereich an Straße anpassen', 'Match range to road') : t('Ganzes Video an Straße anpassen', 'Match whole video to road')}</button>
+
         <h3>{t('Steigung an das Bild anpassen', 'Match a climb with the picture')}</h3>
         <p className="muted">{t('Im Video zum Anfang oder Ende einer Steigung gehen und markieren. Das Profil wird so verschoben, dass die Steigung genau zwischen den Punkten liegt.', 'Go to the start or end of a climb in the video and mark it. The profile is moved so that the climb lies exactly between the points.')}</p>
         <div className="row wrap"><button onClick={() => markClimbHere('start')}>◢ {t('Steigung beginnt hier', 'Climb starts here')}</button><button onClick={() => markClimbHere('end')}>{t('Steigung endet hier', 'Climb ends here')} ◣</button></div>
@@ -128,10 +135,12 @@ const TrackStep = ({ candidate: c }: Props) => {
             <span className="row">{tool_(t('Mitte anheben um', 'Raise the middle by'), t('Negativ: absenken', 'Negative: lower'), r => addCorrection({ kind: 'ele-shift', ...r, delta }))}<input type="number" value={delta} aria-label={t('Meter', 'metres')} onChange={e => setDelta(Number(e.target.value))} /> m</span>
             <small>{t('Position', 'Position')}</small>
             {tool_(t('GPS begradigen', 'Straighten GPS'), t('Ersetzt die Positionen durch eine gerade Linie', 'Replaces the positions by a straight line'), r => addCorrection({ kind: 'straight', ...r }))}
+            <button disabled={!hasRoad} title={t('Nimmt hier wieder die GPS-Linie statt der Straße', 'Uses the GPS line here again instead of the road')} onClick={() => addCorrection({ kind: 'gps', ...selection! })}>{t('GPS behalten', 'Keep GPS')}</button>
             <button className={tool === 'move' ? 'active' : ''} onClick={() => useStudio.setState({ tool: tool === 'move' ? 'select' : 'move', playing: false })}>{t('Punkt auf der Karte verschieben', 'Move a point on the map')}</button>
         </div>
         {corrections.length > 0 && <><h3>{t('Korrekturen', 'Corrections')} ({corrections.length})</h3>
-            {corrections.map(x => <div className="item" key={x.id}><button className="link" onClick={() => { seek(time(x)); showRange('t' in x ? { t0: x.t, t1: x.t } : x, 60) }}>{names[x.kind]}<small>{sinceZero(time(x))}{x.kind === 'ele-shift' && ` · ${num(x.delta)} m`}{x.kind === 'ele-limit' && ` · ${num(x.max)} %`}</small></button><button className="close" title={t('Entfernen', 'Remove')} onClick={() => removeItem(x.id)}><Icon name="x" /></button></div>)}</>}
+            {corrections.map(x => <div className="item" key={x.id}><button className="link" onClick={() => { seek(time(x)); showRange('t' in x ? { t0: x.t, t1: x.t } : x, 60) }}>{names[x.kind]}<small>{sinceZero(isRoad(x) ? Math.max(c.t0, x.t0) : time(x))}{isRoad(x) && x.missing >= 50 && ` · ${km(x.missing)} GPS`}{x.kind === 'ele-shift' && ` · ${num(x.delta)} m`}{x.kind === 'ele-limit' && ` · ${num(x.max)} %`}</small></button><button className="close" title={t('Entfernen', 'Remove')} onClick={() => removeItem(x.id)}><Icon name="x" /></button></div>)}
+            {corrections.filter(isRoad).flatMap(x => x.choices).filter(x => x.t >= c.t0 && x.t <= c.t1).map(x => <div className="item" key={x.id}><button className="link" onClick={() => { seek(x.t); showRange({ t0: x.t, t1: x.t }, 60) }}>{t('Andere Straße gewählt', 'Other road chosen')}<small>{sinceZero(x.t)}</small></button><button className="close" title={t('Entfernen', 'Remove')} onClick={() => void removeRoadChoice(x.id)}><Icon name="x" /></button></div>)}</>}
 
         <details><summary>{t('Glättung der ganzen Fahrt', 'Smoothing of the whole ride')}</summary>
             <table><thead><tr><th /><th>{t('Aufzeichnung', 'Recording')}</th><th>{t('Bereinigt', 'Cleaned')}</th></tr></thead><tbody>

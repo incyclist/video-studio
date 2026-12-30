@@ -10,7 +10,8 @@ const SOLUTIONS: Record<ProblemKind, Solution[]> = {
     // the position in between is unknown, a straight line is used already
     gps: ['keep', 'cut'],
     jump: ['marker'],
-    join: ['cut']
+    join: ['cut'],
+    road: ['keep', 'other', 'gps']
 }
 
 /** An entry of the task list: a problem that is there now, or one that has been dealt with */
@@ -28,8 +29,8 @@ type Changes = Pick<Project, 'corrections' | 'cuts' | 'markers' | 'decisions'>
 const overlaps = (a: Interval, b: Interval) => a.t0 < b.t1 && a.t1 > b.t0
 const isKept = (d: Decision) => d.solutions.at(-1) === 'keep'
 /** a decision is void as soon as the user removes what it has created, e.g. in the list of corrections or with undo */
-const isValid = (d: Decision, p: Changes) => isKept(d)
-    || d.created.some(id => p.corrections.some(c => c.id === id) || p.cuts.some(c => c.id === id && c.enabled) || p.markers[id])
+const isValid = (d: Decision, p: Changes) => isKept(d) && (d.kind !== 'road' || p.corrections.some(c => c.kind === 'road' && overlaps(c, d)))
+    || d.created.some(id => p.corrections.some(c => c.id === id || (c.kind === 'road' && c.choices.some(x => x.id === id))) || p.cuts.some(c => c.id === id && c.enabled) || p.markers[id])
 
 /** Combines what is found now with what the user has decided */
 export const listIssues = (found: Problem[], project: Changes, range: Interval): Issue[] => {
@@ -37,7 +38,7 @@ export const listIssues = (found: Problem[], project: Changes, range: Interval):
     const same = (d: Decision, p: Problem) => d.kind === p.kind && overlaps(d, p)
     const issue = (p: Problem, state: Issue['state'], decision?: Decision): Issue => {
         const tried = decision?.solutions ?? [], all = SOLUTIONS[p.kind]
-        return { ...p, state, tried, decision, recommended: all.find(s => !tried.includes(s)) ?? 'keep', options: [...all.filter(s => s !== 'keep'), 'keep'] }
+        return { ...p, state, tried, decision, recommended: all.find(s => !tried.includes(s)) ?? 'keep', options: [...all.filter(s => s !== 'keep' && (s !== 'other' || p.road)), 'keep'] }
     }
     return [
         ...found.flatMap(p => {
@@ -45,7 +46,7 @@ export const listIssues = (found: Problem[], project: Changes, range: Interval):
             return decision && isKept(decision) ? [] : [issue(p, 'open', decision)]
         }),
         ...decisions.filter(d => isKept(d) || !found.some(p => same(d, p)))
-            .map(d => issue({ id: d.id, kind: d.kind, t0: d.t0, t1: d.t1, value: d.value }, isKept(d) ? 'kept' : 'solved', d))
+            .map(d => issue({ id: d.id, kind: d.kind, t0: d.t0, t1: d.t1, value: d.value, road: found.find(p => same(d, p))?.road }, isKept(d) ? 'kept' : 'solved', d))
     ].sort((a, b) => a.t0 - b.t0)
 }
 
@@ -67,7 +68,8 @@ export const solve = (project: Changes, issue: Issue, solution: Solution): Chang
     const id = newId(), range = { t0: issue.t0, t1: issue.t1 }
     const correction = ({
         smooth: { id, kind: 'ele-smooth', ...range, length: 200 }, limit: { id, kind: 'ele-limit', ...range, max: issue.limit ?? 10 },
-        constant: { id, kind: 'ele-linear', ...range }, linear: { id, kind: 'speed-linear', ...range }
+        constant: { id, kind: 'ele-linear', ...range }, linear: { id, kind: 'speed-linear', ...range },
+        gps: { id, kind: 'gps', ...range }
     } as Partial<Record<Solution, Correction>>)[solution]
     const created = solution === 'keep' ? [] : [solution === 'marker' ? issue.marker! : id]
     const decision: Decision = {

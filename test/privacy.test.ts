@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { ADDON_VERSION } from '../src/core/addon'
 import { type Box, clipTrack, HeadFinder, headAt } from '../src/core/heads'
 import { STANDARD } from '../src/core/presets'
-import { blursIn, divide, type Find, lengthOf, missingParts, privacyState, withFinds } from '../src/core/privacy'
+import { bestMoment, blursIn, divide, type Find, lengthOf, missingParts, privacyState, span, withBox, withCorrections, withEdge, withFinds } from '../src/core/privacy'
 import { videoKey } from '../src/core/reuse'
 import { outputFps, type Piece } from '../src/core/route'
 import { buildTrack } from '../src/core/track'
@@ -16,9 +16,10 @@ import { defaultProject, type Privacy, readProject } from '../src/core/types'
 import { Addon } from '../src/main/addon'
 import { exportCandidates } from '../src/main/exporter'
 import { search } from '../src/main/faceModels'
+import { followBox } from '../src/main/followBox'
 import { runFfmpeg, setFfmpegPath } from '../src/main/ffmpeg'
 import { readVideoInfo } from '../src/main/media'
-import { previewPicture } from '../src/main/picture'
+import { detailPicture, previewPicture } from '../src/main/picture'
 import { makeFakeAddon } from './fakeAddon.mjs'
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'incyclist-privacy-')), file = (name: string) => path.join(dir, name)
@@ -115,6 +116,76 @@ describe('parts', () => {
     })
 })
 
+describe('corrections', () => {
+    type Path = Find['path']
+    const find = (id: string, from: number, to: number, more: Partial<Find> = {}, x = 0.5): Find => ({ id, file: 'a', kind: 'face', path: [[from, x, 0.5, 0.1], [to, x, 0.5, 0.1]], ...more })
+    const empty: Privacy = { blur: true, finds: [], searched: [] }, ids = (p: Privacy) => p.finds.map(f => f.id)
+
+    test('a new search keeps them', () => {
+        const again = (finds: Find[], found: Find[]) => withFinds({ ...empty, finds }, { file: 'a', from: 0, to: 20, model: '2' }, found)
+        // taken away: the same place stays away, another person at the same time does not
+        const away = again([find('off', 2, 4, { off: true }), find('old', 6, 7)], [find('same', 2.1, 4.2), find('other', 2, 4, {}, 0.8), find('new', 6, 7)])
+        expect(ids(away).sort()).toEqual(['new', 'off', 'other'])
+        expect(away.finds.find(f => f.id === 'off')!.off).toBe(true)
+        // only a short part of it was taken away
+        expect(ids(again([find('off', 2, 4, { off: true })], [find('long', 2, 12)]))).toContain('long')
+        expect(ids(again([find('short', 2, 3, { changed: true })], [find('same', 2, 5)]))).toEqual(['short'])
+        // by hand: only what lies completely below it is not needed
+        const hand = find('hand', 2, 6, { kind: 'manual', path: [[2, 0.5, 0.5, 0.3], [6, 0.5, 0.5, 0.3]] })
+        expect(ids(again([hand], [find('inside', 3, 5), find('longer', 3, 7)]))).toEqual(['hand', 'longer'])
+    })
+    test('who is taken away stays away when the search goes on in the next part', () => {
+        const next = (off: Partial<Find>) => withFinds({ ...empty, finds: [find('x', 8, 10, off)] }, { file: 'a', from: 10, to: 20, model: '1' }, [find('y', 10, 11)]).finds
+        expect(next({ off: true })).toMatchObject([{ id: 'x', off: true, path: [[8], [10], [11]].map(([at]) => expect.arrayContaining([at])) }])
+        expect(next({ changed: true }).map(f => f.id)).toEqual(['x', 'y'])
+    })
+    test('a box is one more fixed point', () => {
+        const line = (from: number, to: number, x: (t: number) => number): Path => Array.from({ length: Math.round((to - from) * 10) + 1 }, (_, i) => { const at = Number((from + i / 10).toFixed(3)); return [at, x(at), 0.5, 0.1] })
+        const limits = { from: 0, to: 20 }, first = withBox({ id: 'm', file: 'a', kind: 'manual', path: [] }, [5, 0.5, 0.5, 0.1], { before: line(4, 4.9, () => 0.5).reverse(), after: line(5.1, 7, () => 0.5) }, limits)
+        // stays a little longer
+        expect(span(first)).toEqual([3.7, 7.3])
+        expect(first.points).toEqual([5])
+        // at 7 s it was wrong: there it is at 0.7, and it can be followed up to 9 s, but back only to 6.5 s
+        const second = withBox(first, [7, 0.7, 0.5, 0.1], { before: line(6.5, 6.9, () => 0.7).reverse(), after: line(7.1, 9, () => 0.7) }, limits)
+        const x = (at: number) => headAt(second, at)!.x
+        expect(second.points).toEqual([5, 7])
+        expect(span(second)).toEqual([3.7, 9.3])
+        expect([x(4.5), x(5), x(6), x(7), x(8.5)].map(v => Number(v.toFixed(2)))).toEqual([0.5, 0.5, 0.6, 0.7, 0.7])
+        expect(second.path.every(([at], i) => !i || at > second.path[i - 1][0])).toBe(true)
+        // a face that was found keeps its beginning and end
+        const face = withBox(find('f', 0, 10), [5, 0.6, 0.5, 0.2], { before: [], after: [] }, { from: 4.99, to: 5.02 })
+        expect(face.path[0]).toEqual([0, 0.5, 0.5, 0.1])
+        expect(face.path.at(-1)).toEqual([10, 0.5, 0.5, 0.1])
+        expect(headAt(face, 5)).toEqual({ x: 0.6, y: 0.5, size: 0.2 })
+        expect(face.changed).toBe(true)
+    })
+    test('without following it is only this picture', () => {
+        const { path } = withBox({ id: 'm', file: 'a', kind: 'manual', path: [] }, [5, 0.5, 0.5, 0.1], { before: [], after: [] }, { from: 4.99, to: 5.023 })
+        expect(headAt({ path }, 5)).toEqual({ x: 0.5, y: 0.5, size: 0.1 })
+        expect([headAt({ path }, 4.98), headAt({ path }, 5.034)]).toEqual([undefined, undefined])
+    })
+    test('another beginning and end', () => {
+        const f = find('x', 2, 4, { points: [2.5, 3.5] })
+        expect(withEdge(f, 'from', 3)).toMatchObject({ from: 3, changed: true, points: [3.5], path: [[3, 0.5, 0.5, 0.1], [4, 0.5, 0.5, 0.1]] })
+        expect(span(withEdge(f, 'to', 6))).toEqual([2, 6])
+        // something always remains
+        expect(span(withEdge(f, 'to', 1))[1]).toBeGreaterThan(2)
+        expect(bestMoment({ ...f, path: [[2, 0.5, 0.5, 0.1], [3, 0.9, 0.5, 0.3], [4, 1.1, 0.5, 0.5]] }, [{ file: 'a', from: 0, to: 9 }])).toBe(3)
+    })
+    test('undo changes what the user did, never what was found', () => {
+        const before: Privacy = { ...empty, finds: [find('x', 1, 2)] }, hand = find('hand', 5, 6, { kind: 'manual' })
+        const now: Privacy = { ...empty, searched: [{ file: 'a', from: 0, to: 20, model: '1' }], finds: [find('x', 1, 2.5, { off: true }), hand, find('later', 8, 9)] }
+        const undone = withCorrections(now, before)!
+        expect(ids(undone)).toEqual(['x', 'later'])
+        // found further meanwhile: that stays
+        expect(undone.finds[0]).toMatchObject({ off: undefined, path: [[1], [2.5]].map(([at]) => expect.arrayContaining([at])) })
+        expect(undone.searched).toEqual(now.searched)
+        expect(ids(withCorrections(undone, now)!)).toEqual(['x', 'hand', 'later'])
+        expect(withCorrections({ ...empty, finds: [hand] }, undefined)).toBeUndefined()
+        expect(withCorrections(undefined, now)).toBe(now)
+    })
+})
+
 describe('in the picture', () => {
     // fine stripes, and a magenta "head" with a black line through it that moves from left to right within 4 s
     const clip = file('clip.mp4'), X = (at: number) => (200 + at * 200) / 1280
@@ -137,6 +208,26 @@ describe('in the picture', () => {
         expect(heads).toHaveLength(1)
         for (const at of [0, 0.55, 2, 3.33, 3.95]) expect(headAt(heads[0], at)!.x, `at ${at} s`).toBeCloseTo(X(at), 2)
     }, 60_000)
+
+    test('a box of the user is followed in both directions, until it is gone', async () => {
+        const gone = file('gone.mp4')
+        await runFfmpeg(['-y', '-f', 'lavfi', '-i', "color=gray:s=1280x720:r=30:d=4,geq=lum='120+60*sin(X/23)*sin(Y/31)':cb=128:cr=128", '-f', 'lavfi', '-i', 'testsrc=s=60x60:r=30:d=4', '-filter_complex', "[0:v][1:v]overlay=x='170+200*t':y=220:enable='lt(t,3)'", '-pix_fmt', 'yuv420p', '-crf', '12', gone])
+        const progress: number[] = [], base = { ffmpeg: ffmpeg as unknown as string, width: 1280, height: 720, fps: 30, hardware: false, follow: true as const }
+        const { before, after, lostBefore, lostAfter } = await followBox({ ...base, file: gone, from: 0.5, to: 4, box: [2, X(2), 250 / 720, 60 / 720] }, at => progress.push(at))
+        expect([lostBefore, lostAfter]).toEqual([false, true])
+        expect(before.at(-1)![0]).toBeCloseTo(0.5, 1)
+        expect(after.at(-1)![0]).toBeGreaterThan(2.9)
+        expect(after.at(-1)![0]).toBeLessThan(3.1)
+        for (const [at, x, y, size] of [...before, ...after].filter(p => p[0] < 2.96)) {
+            expect(Math.abs(x - X(at)) * 1280, `x at ${at} s`).toBeLessThan(8)
+            expect(Math.abs(y * 720 - 250), `y at ${at} s`).toBeLessThan(8)
+            expect(size * 720, `size at ${at} s`).toBeGreaterThan(45)
+        }
+        expect(progress.length).toBeGreaterThan(2)
+        expect((await detailPicture(gone, [2, X(2), 250 / 720, 60 / 720])).subarray(0, 2).toString('hex')).toBe('ffd8')
+        // at the edge of the picture as well
+        expect((await detailPicture(gone, [2, 0, 1, 0.05])).length).toBeGreaterThan(500)
+    }, 90_000)
 
     test('one longer picture does not change the frame rate', async () => {
         const gap = file('gap.mp4')

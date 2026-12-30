@@ -9,17 +9,17 @@ import linuxIcon from '../../build/icons/512x512.png?asset'
 import { Addon, AddonError } from './addon'
 import { Autosave, type Origin } from './autosave'
 import { MAC_PRIVACY_SETTINGS } from '../core/ffmpegGuide'
-import type { HeadTrack } from '../core/heads'
+import type { HeadTrack, PathPoint } from '../core/heads'
 import type { MatchRequest } from '../core/match'
 import type { FilePart } from '../core/privacy'
-import { measureSearch, searchHeads, workerFile } from './faceSearch'
+import { followBox, measureSearch, searchHeads, workerFile } from './faceSearch'
 import { CancelledError, ffmpegPath, setFfmpegPath } from './ffmpeg'
 import { FfmpegSetup, programFolder, usualPlaces } from './ffmpegSetup'
 import { exportCandidates, type ExportJob } from './exporter'
 import { registerAppImage } from './linuxEntry'
 import { type MenuState, setMenu } from './menu'
 import { createProxy, expandFolders, measureMotion, readVideoInfo, scanVideos } from './media'
-import { previewPicture } from './picture'
+import { detailPicture, previewPicture } from './picture'
 import { readRouteFiles } from './routeFiles'
 import { findRoads } from './roads'
 import { terrainElevations } from './terrain'
@@ -32,6 +32,7 @@ let exporting: AbortController | undefined
 let matching: AbortController | undefined
 let searching: AbortController | undefined
 let installing: AbortController | undefined
+let following: AbortController | undefined
 /** the user interface can only play files that have been opened by the user */
 const playable = new Set<string>()
 const userFile = (...parts: string[]) => path.join(app.getPath('userData'), ...parts)
@@ -75,7 +76,9 @@ const choose = async (options: Electron.OpenDialogOptions) => {
 const VIDEO_FILTER = { name: 'Video', extensions: ['mp4', 'mov', 'MP4', 'MOV'] }
 const PROJECT_FILTER = { name: 'Incyclist Video Studio', extensions: ['ivsproj'] }
 
-const thumbnail = async (file: string, time: number, blurs?: HeadTrack[]) => `data:image/jpeg;base64,${(await previewPicture(file, time, undefined, blurs)).toString('base64')}`
+const thumbnail = async (file: string, time: number, blurs?: HeadTrack[]) => jpeg(await previewPicture(file, time, undefined, blurs))
+
+const jpeg = (data: Buffer) => `data:image/jpeg;base64,${data.toString('base64')}`
 
 const installAddon = async (): Promise<AddonReply> => {
     installing?.abort()
@@ -101,6 +104,17 @@ const searchFaces = async (part: FilePart) => {
         throw err
     }
     finally { if (searching === mine) searching = undefined }
+}
+
+const follow = async (task: FilePart & { box: PathPoint }) => {
+    following?.abort()
+    const mine = following = new AbortController()
+    try { return await followBox(task, { ffmpeg: ffmpegPath(), worker: workerFile(), signal: mine.signal }) }
+    catch (err) {
+        if (err instanceof CancelledError) return undefined
+        throw err
+    }
+    finally { if (following === mine) following = undefined }
 }
 
 const startExport = async (job: ExportJob) => {
@@ -153,6 +167,9 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     setSearchRate: (rate: number) => addon().setRate(rate),
     searchFaces: withFfmpeg(searchFaces),
     stopSearch: () => searching?.abort(),
+    follow: withFfmpeg(follow),
+    cancelFollow: () => following?.abort(),
+    detail: withFfmpeg(async (file: string, place: PathPoint) => jpeg(await detailPicture(file, place))),
     terrain: (points: { t: number, lat: number, lng: number }[]) => terrainElevations(points, userFile('terrain')),
     roads: (request: MatchRequest) => { matching?.abort(); matching = new AbortController(); return findRoads(request, userFile('roads'), matching.signal) },
     cancelRoads: () => matching?.abort(),

@@ -3,11 +3,12 @@ import { create } from 'zustand'
 import { lacksH265 } from '../../core/ffmpegGuide'
 import { parseGpx } from '../../core/gpx'
 import type { AddonProblem, AddonState } from '../../core/addon'
-import { createExportJob, exportedFiles, isEncoded, planCandidate, visibleParts } from '../../core/job'
+import { headAt, pictureTime } from '../../core/heads'
+import { createExportJob, exportedFiles, fileTime, isEncoded, locate, planCandidate, rideTime, visibleParts } from '../../core/job'
 import { type Issue, listIssues, reopen, solve } from '../../core/issues'
 import { type Preset, readPresets, sameSettings, STANDARD } from '../../core/presets'
 import { estimateSize, neededSpace, sumSizes } from '../../core/size'
-import { divide, type FilePart, lengthOf, missingParts, type PrivacyState, privacyState, withFinds } from '../../core/privacy'
+import { bestMoment, divide, type FilePart, type Find, findsIn, FOLLOW_LIMIT, lengthOf, missingParts, type PrivacyState, privacyState, span, withBox, withCorrections, withEdge, withFinds } from '../../core/privacy'
 import { type ExportState, exportState, inFolder, recordedVideo, videoKey } from '../../core/reuse'
 import { importedRecordings, projectOfRoute } from '../../core/routeImport'
 import { chain, mergeCuts, newCandidate, newId, replaceSuggestions, suggestCandidates, suggestCuts } from '../../core/suggest'
@@ -35,6 +36,9 @@ export interface Message { id: string, text: string, good?: boolean, action?: { 
 
 /** The search for faces while it runs. `ids`: the videos, `at`: seconds in the file that is searched, `waiting`: for the export */
 export interface Search { ids: string[], part?: FilePart, at: number, total: number, missing: number, waiting: boolean, /** of what has been searched, ms and s */ spent: number, done: number }
+
+/** The box that the user is drawing. `find`: a find gets another box, `at`: seconds in the file, `time`: of the ride, the rest like in a path */
+export interface Box { find?: string, file: string, at: number, time: number, x: number, y: number, size: number }
 
 interface State {
     project: Project
@@ -113,13 +117,18 @@ interface State {
     searchFailed?: boolean
     /** could not be searched, also not with a second attempt */
     unreadable: FilePart[]
+    box?: Box
+    /** the box is being followed */
+    following: boolean
+    /** where the last box was lost, seconds in the file */
+    lost?: { id: string, before?: number, after?: number }
 }
 
 const initial = (): State => ({
     project: defaultProject(), recordings: [], points: [], rideName: '', media: {}, placements: [], time: 0, playing: false, skipCuts: true,
     view: { t0: 0, t1: 1 }, tab: 'files', step: 'stops', activeId: undefined, chosenId: undefined, opened: [], cutEdge: undefined, textId: undefined, draft: undefined, textLang: undefined, defaultLicence: undefined, tool: 'select', speed: 1, analysing: 0, messages: [], undoStack: [], redoStack: [], file: undefined, saved: undefined, terrain: undefined, track: undefined,
     syncInfo: undefined, selection: undefined, selectedId: undefined, busy: undefined, cancel: undefined, exportProgress: undefined, exported: {}, issueId: undefined, presets: [], defaultPreset: undefined, menu: undefined, started: undefined, unfinished: undefined, backups: [], ffmpeg: undefined, ffmpegDialog: false,
-    addon: undefined, addonDialog: false, addonLoad: undefined, addonProblem: undefined, search: undefined, searchFailed: undefined, unreadable: []
+    addon: undefined, addonDialog: false, addonLoad: undefined, addonProblem: undefined, search: undefined, searchFailed: undefined, unreadable: [], box: undefined, following: false, lost: undefined
 })
 
 export const useStudio = create<State>(initial)
@@ -238,8 +247,7 @@ const step = (from: 'undoStack' | 'redoStack', to: 'undoStack' | 'redoStack') =>
     // the list of files is not part of undo
     const next = {
         ...target, videoFiles: project.videoFiles, gpxFile: project.gpxFile, exports: project.exports,
-        // a search takes long: only the switch is undone, never what was found
-        privacy: project.privacy && { ...project.privacy, blur: target.privacy?.blur ?? project.privacy.blur }
+        privacy: withCorrections(project.privacy, target.privacy)
     }
     set(s => ({ project: next, selectedId: undefined, exported: {}, [from]: s[from].slice(0, -1), [to]: [...s[to], project] }))
     refresh(project)
@@ -511,7 +519,7 @@ export const suggestAgain = async (seconds?: number) => {
 export const openCandidate = (id: string, step?: Step) => {
     const c = get().project.candidates.find(c => c.id === id)
     if (!c) return
-    if (id !== get().activeId) closeText()
+    if (id !== get().activeId) { closeText(); cancelBox() }
     const { time, selection, opened, step: last } = get()
     set({
         activeId: id, chosenId: id, tab: 'candidates', selectedId: undefined, issueId: undefined, tool: 'select', playing: false, opened: [...opened.filter(o => o !== id), id],
@@ -530,7 +538,7 @@ export const videoToEdit = (s: State) => {
     return [s.activeId, s.chosenId, s.opened.at(-1)].flatMap(id => candidates.filter(c => c.id === id))[0] ?? candidates[0]
 }
 export const editVideo = () => { const c = videoToEdit(get()); if (c) openCandidate(c.id) }
-export const showOverview = () => { closeCandidate(); openTab('candidates') }
+export const showOverview = () => { cancelBox(); closeCandidate(); openTab('candidates') }
 /** in the overview: marks it and shows its start */
 export const chooseCandidate = (id: string, time?: number) => {
     const c = get().project.candidates.find(c => c.id === id)
@@ -541,6 +549,7 @@ export const chooseCandidate = (id: string, time?: number) => {
 export const setStep = (step: Step) => {
     const { view } = get(), c = activeCandidate(), all = !!c && view.t0 <= c.t0 && view.t1 >= c.t1
     if (step !== 'texts') closeText()
+    if (step !== 'privacy') cancelBox()
     set({ step, playing: false, tool: 'select' })
     if (step === 'test') set({ skipCuts: true })
     setView(all ? viewRange() : view)
@@ -746,6 +755,8 @@ export const explainCutting = () => notify(t('Schneiden geht unter „Bearbeiten
 export const deleteSelected = () => {
     const { textId, step } = get()
     if (isEditing() && step === 'texts' && textId && textId !== LICENCE) { deleteText(textId); return }
+    const find = isEditing() && step === 'privacy' ? selectedFind() : undefined
+    if (find) { if (!find.off || find.kind === 'manual') toggleFind(find.id); return }
     const { selectedId, project } = get(), cut = project.cuts.find(c => c.id === selectedId)
     if (!cut || !isEditing()) return
     removeItem(cut.id)
@@ -905,6 +916,7 @@ const startProject = async (project: Project, origin: Origin | undefined, file?:
     needsSync = false
     autosaveOrigin = origin
     stopSearch()
+    cancelBox()
     const { busy, presets, defaultPreset, defaultLicence, ffmpeg, ffmpegDialog, addon, addonDialog, addonLoad, addonProblem } = get()
     set({ ...initial(), project, file, busy, presets, defaultPreset, defaultLicence, ffmpeg, ffmpegDialog, addon, addonDialog, addonLoad, addonProblem })
 }
@@ -1189,7 +1201,7 @@ export const cancelAddon = () => { void window.studio.cancelAddon(); set({ addon
 
 const blursOf = ({ privacy }: Project) => privacy?.blur ? privacy.finds.filter(f => !f.off).length : 0
 /** The tab is there if the user wants it. A project that blurs something never does it without showing it. */
-export const hasPrivacy = (s: State) => s.addon?.state === 'on' || blursOf(s.project) > 0
+export const hasPrivacy = (s: State) => s.addon?.state === 'on' || blursOf(s.project) > 0 || (s.step === 'privacy' && !!s.project.privacy?.finds.length)
 
 export const removeAddon = async () => {
     const n = blursOf(get().project)
@@ -1283,6 +1295,115 @@ export const startSearch = async (ids: string[], again = false) => {
     const { found, blurred, blur } = privacyState(get().project.privacy, partsOfVideos(ids))
     notify(!found ? t('Suche fertig: keine Gesichter gefunden. Bitte sieh das Video vor dem Teilen trotzdem einmal an.', 'Search finished: no faces found. Please still watch the video once before you share it.')
         : blur ? `${t('Suche fertig', 'Search finished')}: ${blurs(blurred)}.` : t(`${found} Stellen gefunden, sie bleiben sichtbar.`, `${found} places found, they stay visible.`), true, { label: t('Ansehen', 'Show'), run: () => openCandidate(ids.find(id => get().project.candidates.some(c => c.id === id)) ?? '', 'privacy') })
+}
+
+// ---- single places that are blurred, corrected by the user ---------------------------------------------------
+
+const changeFinds = (change: (finds: Find[]) => Find[], group?: string, blur?: boolean) => {
+    const privacy = get().project.privacy ?? { blur: true, finds: [], searched: [] }
+    edit({ privacy: { ...privacy, blur: blur ?? privacy.blur, finds: change(privacy.finds).sort((a, b) => span(a)[0] - span(b)[0]) } }, group)
+}
+export const selectedFind = () => { const { selectedId, project } = get(); return project.privacy?.finds.find(f => f.id === selectedId) }
+
+/** what is found or set in the open video, in the order of the video. `at`, `time`: the picture that shows it best, in the file and in the ride */
+export const findsOfVideo = () => {
+    const { project, placements } = get(), c = activeCandidate()
+    if (!c || !project.privacy) return []
+    const parts = partsOfVideos([c.id])
+    return findsIn(project.privacy.finds, parts).flatMap(find => { const at = bestMoment(find, parts), time = rideTime(placements, find.file, at); return time === undefined ? [] : [{ find, at, time }] }).sort((a, b) => a.time - b.time)
+}
+export const showFind = (id: string, time: number) => { set({ selectedId: id, selection: undefined, playing: false }); seek(time, true) }
+export const nextFind = (direction: 1 | -1) => {
+    const { time } = get(), list = findsOfVideo(), next = direction > 0 ? list.find(f => f.time > time + 0.02) : list.findLast(f => f.time < time - 0.02)
+    if (next) showFind(next.find.id, next.time)
+}
+/** Found: blurred or not. Set by hand: it is deleted. */
+export const toggleFind = (id: string) => {
+    const find = get().project.privacy?.finds.find(f => f.id === id)
+    if (!find) return
+    if (find.kind === 'face') { changeFinds(finds => finds.map(f => f.id === id ? { ...f, off: f.off ? undefined : true } : f)); return }
+    changeFinds(finds => finds.filter(f => f.id !== id))
+    set({ selectedId: undefined })
+    notify(t('Stelle gelöscht.', 'Blur deleted.'), true, { label: t('Rückgängig', 'Undo'), run: () => { if (!get().project.privacy?.finds.some(f => f.id === id)) changeFinds(finds => [...finds, find]) } })
+}
+const fpsOf = (file: string) => get().recordings.flatMap(r => r.chapters).find(c => c.path === file)?.fps ?? 30
+/** the picture of this time is the first or the last one that is blurred */
+export const setFindEdge = (id: string, edge: 'from' | 'to', time = get().time, group?: string) => {
+    const find = get().project.privacy?.finds.find(f => f.id === id), at = find && fileTime(get().placements, find.file, time)
+    if (!find || at === undefined) return
+    const picture = pictureTime(at, fpsOf(find.file), 0)
+    // a little more than the picture: the times are rounded
+    changeFinds(finds => finds.map(f => f.id === id ? withEdge(f, edge, edge === 'from' ? picture - 0.002 : picture + 0.002) : f), group)
+    set(s => ({ selectedId: id, lost: s.lost?.id === id ? undefined : s.lost }))
+}
+
+/** changes with every box: what is still running for an earlier one is ignored */
+let boxRun = 0
+export const cancelBox = () => {
+    if (get().following) { boxRun++; void window.studio.cancelFollow() }
+    if (get().box) set({ box: undefined, following: false })
+}
+export const moveBox = (change: Partial<Pick<Box, 'x' | 'y' | 'size'>>) => set(s => s.box && !s.following ? { box: { ...s.box, ...change } } : {})
+/** size of a new box, as part of the height */
+const NEW_BOX = 0.12
+/** Begins a new box in the current picture, or another one for the selected find if it is here. `spot`: as part of width and height */
+export const blurHere = (spot?: { x: number, y: number }) => {
+    const c = activeCandidate(), { placements, time, step } = get()
+    if (!c || !isEditing() || !hasPrivacy(get()) || step === 'test' || get().following) return
+    const place = locate(placements, time)
+    if (!place) { notify(t('Hier gibt es kein Bild.', 'There is no picture here.')); return }
+    const file = place.chapter.path, at = pictureTime(place.time, place.chapter.fps, 0)
+    if (!partsOfVideos([c.id]).some(p => p.file === file && at >= p.from - 0.05 && at <= p.to)) { notify(t('Dieses Bild kommt im Video nicht vor.', 'This picture is not in the video.')); return }
+    const selected = selectedFind(), [begin, end] = selected ? span(selected) : [0, 0]
+    // the place where it was lost, or a wrong one
+    const known = selected?.file === file && at > begin - 0.5 && at < end + 0.5 ? headAt(selected, Math.min(end, Math.max(begin, at))) : undefined
+    const same = known && (!spot || Math.hypot((spot.x - known.x) * 16 / 9, spot.y - known.y) < 1.5 * known.size)
+    setStep('privacy')
+    set({ box: { find: same ? selected!.id : undefined, file, at, time, x: 0.5, y: 0.5, size: NEW_BOX, ...same ? known : {}, ...spot }, selectedId: same ? selected!.id : undefined, playing: false })
+}
+/** the box of a find is changed in the current picture */
+export const editFind = (id: string) => { set({ selectedId: id }); blurHere() }
+
+/** The box is right: it is followed in both directions */
+export const followBox = async () => {
+    const { box, following } = get(), c = activeCandidate()
+    if (!box || following || !c) return
+    if ((await loadFfmpeg()).state !== 'ok') { openFfmpegSetup(); return }
+    const { file, at, x, y, size } = box, run = ++boxRun, mine = session
+    const part = partsOfVideos([c.id]).find(p => p.file === file && at >= p.from - 0.05 && at <= p.to) ?? { from: at, to: at }
+    const before = get().project.privacy?.finds.find(f => f.id === box.find), points = (before?.points ?? []).filter(p => Math.abs(p - at) > 0.002)
+    const limits = {
+        from: Math.min(at, Math.max(part.from, at - FOLLOW_LIMIT, before?.from ?? 0, ...points.filter(p => p < at))),
+        to: Math.max(at, Math.min(part.to, at + FOLLOW_LIMIT, before?.to ?? Infinity, ...points.filter(p => p > at)))
+    }
+    set({ following: true })
+    try {
+        const followed = await window.studio.follow({ file, ...limits, box: [at, x, y, size] })
+        if (run !== boxRun || mine !== session || !followed) return
+        applyBox(box, followed, limits)
+        const { lostBefore, lostAfter } = followed
+        set({ lost: lostBefore || lostAfter ? { id: get().selectedId!, before: lostBefore ? followed.before.at(-1)?.[0] ?? at : undefined, after: lostAfter ? followed.after.at(-1)?.[0] ?? at : undefined } : undefined })
+    }
+    catch (err) { if (run === boxRun) { set({ following: false }); notify(cleanError(err)) } }
+}
+/** Not followed any further. A new blur stays in its picture. */
+export const cancelFollow = () => {
+    const { box, following } = get()
+    if (!box || !following) return
+    boxRun++
+    void window.studio.cancelFollow()
+    set({ following: false })
+    if (box.find) return
+    // only this picture
+    applyBox(box, { before: [], after: [] }, { from: box.at - 0.01, to: box.at + 1 / fpsOf(box.file) - 0.01 })
+    notify(t('Nicht verfolgt: Die Stelle ist nur in diesem einen Bild unkenntlich.', 'Not followed: only this one picture is blurred.'), true)
+}
+const applyBox = (box: Box, followed: Parameters<typeof withBox>[2], limits: Parameters<typeof withBox>[3]) => {
+    const { privacy } = get().project, off = privacy && !privacy.blur
+    const old = privacy?.finds.find(f => f.id === box.find), find = withBox(old ?? { id: newId(), file: box.file, kind: 'manual', path: [] }, [box.at, box.x, box.y, box.size], followed, limits)
+    changeFinds(finds => [...finds.filter(f => f.id !== find.id), find], undefined, true)
+    set({ box: undefined, following: false, selectedId: find.id, lost: undefined })
+    if (off) notify(t('Unkenntlich machen ist jetzt an, für alle Stellen.', 'Blur is on now, for all places.'), true, { label: t('Rückgängig', 'Undo'), run: () => setBlur(false) })
 }
 
 export const currentSample = (track: RideTrack | undefined, time: number) => track ? sampleTrack(track, time) : undefined

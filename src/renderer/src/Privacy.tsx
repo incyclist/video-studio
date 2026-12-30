@@ -5,6 +5,7 @@ import { lengthOf, privacyState } from '../../core/privacy'
 import { visibleParts } from '../../core/job'
 import type { Candidate } from '../../core/types'
 import { duration, fileSize, num, roughly, t } from './i18n'
+import { FindCards, FindList } from './Finds'
 import { Icon } from './Icon'
 import { privacyText } from './privacyTexts'
 import { cancelAddon, closeAddonDialog, hasPrivacy, installAddon, openAddonDialog, removeAddon, searchPosition, setBlur, setStep, startSearch, stopSearch, useStudio } from './store'
@@ -60,10 +61,10 @@ const usePrivacy = (videos: Candidate[]) => {
 }
 const useVideos = (only?: string) => { const { candidates } = useStudio(s => s.project); return useMemo(() => candidates.filter(c => !only || c.id === only), [candidates, only]) }
 
-/** `mark`: something is blurred, but not everything has been searched. `missing`: the button for the search is the main one */
+/** `mark`: something is blurred, but not everything has been searched. `missing`: the button for the search, or for the box that is drawn, is the main one */
 export const usePrivacyOpen = (c: Candidate) => {
-    const { all } = usePrivacy(useVideos(c.id)), searching = useStudio(s => !!s.search), possible = useStudio(s => !!s.addon && s.addon.state !== 'unavailable')
-    return { mark: all.blur && !searching && all.missing > 0, missing: possible && !searching && all.missing > 0 }
+    const { all } = usePrivacy(useVideos(c.id)), searching = useStudio(s => !!s.search), drawing = useStudio(s => !!s.box), possible = useStudio(s => !!s.addon && s.addon.state !== 'unavailable')
+    return { mark: all.blur && !searching && all.searched && all.missing > 0, missing: drawing || possible && !searching && all.missing > 0 }
 }
 
 export const PrivacyStep = ({ candidate: c }: { candidate: Candidate }) => {
@@ -72,11 +73,11 @@ export const PrivacyStep = ({ candidate: c }: { candidate: Candidate }) => {
     const videos = useVideos(only), { all } = usePrivacy(videos), here = usePrivacy(useVideos(c.id)).all, ids = videos.map(v => v.id)
     const { found, missing, total, searched } = all, done = total - missing, time = roughly(missing * (addon?.state === 'on' ? addon.rate : 1)), entire = roughly(total * (addon?.state === 'on' ? addon.rate : 1))
     // if only other videos are left, going on is the main thing
-    const main = here.missing ? 'primary' : ''
+    const drawing = useStudio(s => !!s.box), main = here.missing && !drawing ? 'primary' : ''
     const start = (text: string) => addon?.state === 'on' ? <button className={main} onClick={() => void startSearch(ids)}>{text}</button>
         : addon?.state === 'off' && <button className={main} onClick={openAddonDialog}>{t('Zusatz laden und suchen …', 'Download the add-on and search …')}</button>
     const again = async () => {
-        if (await window.studio.ask({ message: t('Noch einmal suchen?', 'Search again?'), detail: t(`Das dauert ${entire}. Was schon gefunden ist, bleibt bis dahin unkenntlich.`, `This takes ${entire}. What has been found already stays blurred until then.`), yes: t('Suchen', 'Search'), no: t('Abbrechen', 'Cancel') })) void startSearch(ids, true)
+        if (await window.studio.ask({ message: t('Noch einmal suchen?', 'Search again?'), detail: t(`Das dauert ${entire}. Deine Änderungen bleiben erhalten.`, `This takes ${entire}. Your changes are kept.`), yes: t('Suchen', 'Search'), no: t('Abbrechen', 'Cancel') })) void startSearch(ids, true)
     }
 
     const card = () => {
@@ -91,12 +92,13 @@ export const PrivacyStep = ({ candidate: c }: { candidate: Candidate }) => {
         const choice = several && <div className="choice"><button className={only ? 'active' : ''} onClick={() => setEverything(false)}>{t('Dieses Video', 'This video')}</button><button className={only ? '' : 'active'} onClick={() => setEverything(true)}>{t(`Alle ${candidates.length} Videos`, `All ${candidates.length} videos`)}</button></div>
         if (missing && !searched && !privacy?.unfinished) return <>
             <h2>{t('Gesichter suchen', 'Find faces')}</h2>
-            <p>{t('Video Studio sucht Gesichter und macht sie unkenntlich.', 'Video Studio finds faces and blurs them.')}</p>
+            <p>{t('Video Studio sucht Gesichter und macht sie unkenntlich. Danach kannst du jede Stelle ansehen und ändern.', 'Video Studio finds faces and blurs them. After that you can look at every place and change it.')}</p>
             {choice}
             {addon?.state === 'on' && <p><strong>{t(`Dauert auf diesem Computer ${time}.`, `Takes ${time} on this computer.`)}</strong></p>}
             <p className="muted">{t('Du kannst währenddessen weiterarbeiten, jederzeit anhalten und später weitersuchen.', 'You can go on working meanwhile, stop at any time and continue later.')}</p>
             {start(t('Gesichter suchen', 'Find faces'))}
             <Info>{responsible()}</Info>
+            <p className="muted gap">{t('Nur einzelne Stellen? Rechtsklick auf das Gesicht im Bild: „Hier unkenntlich machen“. Das geht ohne Suche und auch mit einem Kennzeichen.', 'Only single places? Right-click the face in the picture: “Blur here”. This works without a search, and also for a number plate.')}</p>
         </>
         if (missing) return <>{choice}<Info>
             {unreadable.length ? t(`${duration(lengthOf(unreadable))} min lassen sich nicht durchsuchen. Bitte selbst ansehen.`, `${duration(lengthOf(unreadable))} min cannot be searched. Please look at them yourself.`)
@@ -113,8 +115,9 @@ export const PrivacyStep = ({ candidate: c }: { candidate: Candidate }) => {
             <label className="radio"><input type="checkbox" checked={privacy.blur} onChange={e => setBlur(e.target.checked)} /><strong>{t('Unkenntlich machen', 'Blur')}</strong></label>
             <small>{privacy.blur ? t('Gilt für alle Videos dieses Projekts: in der Vorschau, im Export und im Vorschaubild aus dem Film.', 'For all videos of this project: in the preview, in the export and in the preview image from the film.')
                 : t('Ausgeschaltet: Alle Gesichter sind in Vorschau und Export zu sehen.', 'Off: all faces can be seen in the preview and in the export.')}</small>
-            {here.found > 0 && <small>{t(`In diesem Video: ${here.found} ${here.found === 1 ? 'Stelle' : 'Stellen'} gefunden.`, `In this video: ${here.found} ${here.found === 1 ? 'place' : 'places'} found.`)}</small>}
         </div>}
+        <FindCards />
+        <FindList />
     </>
 }
 

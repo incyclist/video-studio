@@ -1144,6 +1144,8 @@ export const runExport = (only?: string, save = false) => guarded(undefined, asy
     }
     try {
         const done = await window.studio.export(job)
+        // the message about a route can arrive after this answer
+        done?.forEach(remember)
         if (done?.length) {
             const encoded = job.items.filter(isEncoded).length
             notify(save ? t('Route aktualisiert, das Video ist unverändert.', 'Route updated, the video is the same.')

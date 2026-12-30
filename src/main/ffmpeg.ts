@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import os from 'node:os'
 
 let binary: string | undefined
@@ -6,6 +6,13 @@ export const setFfmpegPath = (path: string) => { binary = path }
 
 export class CancelledError extends Error { constructor() { super('cancelled') } }
 class StalledError extends Error { constructor() { super('ffmpeg: no progress') } }
+
+let quitting = false
+const running = new Set<ChildProcess>()
+/** and has not been stopped yet */
+export const isFfmpegRunning = () => !quitting && running.size > 0
+/** The app ends: they would go on without it. Nothing new is started afterwards. */
+export const stopFfmpeg = () => { quitting = true; for (const p of running) p.kill('SIGKILL') }
 
 interface RunOptions {
     signal?: AbortSignal
@@ -18,10 +25,11 @@ interface RunOptions {
 
 export const runFfmpeg = (args: string[], { signal, onProgress, onData, stallTimeout }: RunOptions = {}): Promise<void> =>
     new Promise((resolve, reject) => {
-        if (signal?.aborted) return reject(new CancelledError())
+        if (quitting || signal?.aborted) return reject(new CancelledError())
         if (!binary) return reject(new Error('ffmpeg is missing'))
         const p = spawn(binary, ['-hide_banner', '-nostdin', '-v', 'error', '-stats_period', '0.5', '-progress', 'pipe:2', ...args],
             { stdio: ['ignore', onData ? 'pipe' : 'ignore', 'pipe'], windowsHide: true })
+        running.add(p)
         // the computer should stay usable while a video is processed
         try { if (p.pid) os.setPriority(p.pid, os.constants.priority.PRIORITY_BELOW_NORMAL) } catch { /* not allowed: does not matter */ }
 
@@ -52,11 +60,12 @@ export const runFfmpeg = (args: string[], { signal, onProgress, onData, stallTim
                 else if (!m && line.trim()) { errors.push(line); if (errors.length > 20) errors.shift() }
             }
         })
-        p.on('error', err => { clearTimeout(timer); signal?.removeEventListener('abort', abort); reject(err) })
+        p.on('error', err => { running.delete(p); clearTimeout(timer); signal?.removeEventListener('abort', abort); reject(err) })
         p.on('close', code => {
+            running.delete(p)
             clearTimeout(timer)
             signal?.removeEventListener('abort', abort)
-            if (signal?.aborted) reject(new CancelledError())
+            if (quitting || signal?.aborted) reject(new CancelledError())
             else if (code === 0) resolve()
             else if (stalled) reject(new StalledError())
             else reject(new Error(`ffmpeg: ${[...errors, rest].filter(Boolean).slice(-4).join(' / ') || `exit code ${code}`}`))

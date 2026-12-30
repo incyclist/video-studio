@@ -3,21 +3,22 @@ import { create } from 'zustand'
 import { lacksH265 } from '../../core/ffmpegGuide'
 import { parseGpx } from '../../core/gpx'
 import { createExportJob, planCandidate } from '../../core/job'
-import { type Issue, reopen, solve } from '../../core/issues'
+import { type Issue, listIssues, reopen, solve } from '../../core/issues'
 import { type Preset, readPresets, sameSettings, STANDARD } from '../../core/presets'
 import { estimateSize, neededSpace, sumSizes } from '../../core/size'
 import { type ExportState, exportState, recordedVideo, videoKey } from '../../core/reuse'
 import { importedRecordings, projectOfRoute } from '../../core/routeImport'
 import { chain, mergeCuts, newCandidate, newId, replaceSuggestions, suggestCandidates, suggestCuts } from '../../core/suggest'
+import { aroundVideo, isRoad, planMatch, ridesIn, roadProblems, withMatch } from '../../core/roadMatch'
 import { isEmpty } from '../../core/texts'
 import { autoSync, isCertain, type Placement, placeRecordings, type SyncMethod, withReference } from '../../core/sync'
 import { buildTrack, markClimb, type RideTrack, sampleTrack, type TerrainSample } from '../../core/track'
-import { type Candidate, type Correction, type Cut, defaultProject, type ExportSettings, type Interval, type Licence, type NewCorrection, type Project, readProject, type Recording, type Solution, type TrackPoint } from '../../core/types'
+import { type Candidate, type Correction, type Cut, defaultProject, type ExportSettings, type Interval, type Licence, type NewCorrection, type Project, readProject, type Recording, type RoadChoice, type Solution, type TrackPoint } from '../../core/types'
 import type { Backup, Origin } from '../../main/autosave'
 import type { ExportedRoute, ExportJob, ExportProgress } from '../../main/exporter'
 import type { FfmpegState } from '../../main/ffmpegSetup'
 import { mediaUrl, type StudioApi } from '../../preload/api'
-import { duration, fileSize, getLang, num, sizeRange, t } from './i18n'
+import { duration, fileSize, getLang, km, num, sizeRange, t } from './i18n'
 
 declare global { interface Window { studio: StudioApi } }
 
@@ -65,6 +66,8 @@ interface State {
     tool: Tool
     speed: number
     busy?: string
+    /** what is running can be stopped */
+    cancel?: () => void
     messages: Message[]
     menu?: { x: number, y: number, title: string, items: MenuItem[] }
     /** ride time at which the user has started a new video that has no end yet */
@@ -98,7 +101,7 @@ interface State {
 const initial = (): State => ({
     project: defaultProject(), recordings: [], points: [], rideName: '', media: {}, placements: [], time: 0, playing: false, skipCuts: true,
     view: { t0: 0, t1: 1 }, tab: 'files', step: 'stops', activeId: undefined, chosenId: undefined, opened: [], cutEdge: undefined, textId: undefined, draft: undefined, textLang: undefined, defaultLicence: undefined, tool: 'select', speed: 1, analysing: 0, messages: [], undoStack: [], redoStack: [], file: undefined, saved: undefined, terrain: undefined, track: undefined,
-    syncInfo: undefined, selection: undefined, selectedId: undefined, busy: undefined, exportProgress: undefined, exported: {}, issueId: undefined, presets: [], defaultPreset: undefined, menu: undefined, started: undefined, unfinished: undefined, backups: [], ffmpeg: undefined, ffmpegDialog: false
+    syncInfo: undefined, selection: undefined, selectedId: undefined, busy: undefined, cancel: undefined, exportProgress: undefined, exported: {}, issueId: undefined, presets: [], defaultPreset: undefined, menu: undefined, started: undefined, unfinished: undefined, backups: [], ffmpeg: undefined, ffmpegDialog: false
 })
 
 export const useStudio = create<State>(initial)
@@ -745,10 +748,80 @@ export const markClimbHere = (edge: 'start' | 'end') => {
     notify(t(`Höhenprofil um ${num(Math.abs(moved))} m nach ${moved > 0 ? 'hinten' : 'vorn'} verschoben.`, `Elevation profile moved ${moved > 0 ? 'forwards' : 'backwards'} by ${num(Math.abs(moved))} m.`), true)
 }
 
+// ---- roads --------------------------------------------------------------------------------------------------
+
+const roadError = (err: unknown) => {
+    const text = cleanError(err)
+    return text.includes('ROADS_OFFLINE') ? t('Straßen konnten nicht geladen werden. Bitte Internetverbindung prüfen und noch einmal versuchen.', 'Roads could not be loaded. Please check the internet connection and try again.')
+        : text.includes('ROADS_UNAVAILABLE') ? t('OpenStreetMap antwortet gerade nicht. Bitte in ein paar Minuten noch einmal versuchen.', 'OpenStreetMap is not responding. Please try again in a few minutes.') : text
+}
+
+/** Moves the ride onto the roads. `change`: another choice of the user, and the project afterwards. Returns false if nothing was changed. */
+const matchRange = async (range: Interval, change: { add?: RoadChoice, remove?: string, project?: () => Partial<Project> } = {}) => {
+    const { project, points, terrain, busy } = get()
+    if (busy || points.length < 2) return false
+    const plan = planMatch(project.corrections, range), { add } = change
+    // a second click close to the first one replaces it
+    plan.choices = [...plan.choices.filter(c => c.id !== change.remove && (!add || Math.abs(c.t - add.t) > 10)), ...add ? [add] : []]
+    set({ busy: t('Straßen werden geladen …', 'Loading roads …'), cancel: () => void window.studio.cancelRoads(), playing: false })
+    try {
+        const base = buildTrack(points, project.track, plan.before, terrain)
+        const result = await window.studio.roads({ rides: ridesIn(base, plan), choices: plan.choices })
+        // cancelled, or another project meanwhile
+        if (!result || get().project !== project) return false
+        const lost = add && result.lost.find(l => l.id === add.id)
+        if (lost) {
+            notify(lost.reason === 'none' ? t('Hier ist keine Straße. Bitte direkt auf die Straße klicken.', 'There is no road here. Please click directly on the road.')
+                : t('Diese Straße ist nicht mit der Strecke verbunden.', 'This road is not connected to the track.'))
+            return false
+        }
+        if (!result.parts.length) { notify(t('Keine passende Straße gefunden. Die GPS-Linie bleibt.', 'No matching road found. The GPS line is kept.')); return false }
+        edit({ ...change.project?.(), corrections: withMatch(plan, newId(), result) })
+        return true
+    }
+    catch (err) { notify(roadError(err)); return false }
+    finally { set({ busy: undefined, cancel: undefined }) }
+}
+
+/** the open video, or the selected range */
+export const matchToRoad = async () => {
+    const { selection } = get(), c = activeCandidate()
+    if (!c || !await matchRange(selection ?? aroundVideo(c))) return
+    const { project } = get(), missing = project.corrections.filter(isRoad).filter(r => r.t0 < c.t1 && r.t1 > c.t0).reduce((sum, r) => sum + r.missing, 0)
+    const open = listIssues(roadProblems(project.corrections, [c]), project, c).filter(i => i.kind === 'road' && i.state === 'open'), n = open.length
+    notify([
+        t('An Straße angepasst.', 'Matched to road.'),
+        n === 1 ? t('1 Stelle bitte prüfen.', 'Please check 1 place.') : n ? t(`${n} Stellen bitte prüfen.`, `Please check ${n} places.`) : '',
+        missing >= 50 ? t(`${km(missing)} ohne Straße auf der Karte: GPS bleibt.`, `${km(missing)} without a road on the map: GPS is kept.`) : ''
+    ].filter(Boolean).join(' '), true, n ? { label: t('Ansehen', 'Show'), run: () => showIssue(open[0]) } : undefined)
+}
+/** the user has clicked on the road that was ridden */
+export const routeAlong = (place: { t: number, lat: number, lng: number }) => {
+    const c = activeCandidate()
+    return c && matchRange(aroundVideo(c), { add: { ...place, id: newId() } })
+}
+export const removeRoadChoice = (id: string, project?: () => Partial<Project>) => {
+    const match = get().project.corrections.filter(isRoad).find(c => c.choices.some(x => x.id === id))
+    return match && matchRange(match, { remove: id, project })
+}
+const chooseOther = (issue: Issue) => {
+    const id = newId(), before = issue.state === 'open' ? issue.decision : undefined, { road } = issue
+    // a decision that was made before does not count any more
+    const project = () => {
+        const { decisions } = issue.state === 'open' ? get().project : reopen(get().project, issue)
+        return { decisions: [...decisions.filter(d => d !== before), { id: newId(), kind: issue.kind, value: issue.value, t0: issue.t0, t1: issue.t1, solutions: ['other' as const], created: [id] }] }
+    }
+    return road && matchRange(issue, { add: { ...road, id }, project })
+}
+
 /** without solution: the recommended one of each */
-export const solveIssues = (issues: Issue[], solution?: Solution) =>
+export const solveIssues = (issues: Issue[], solution?: Solution) => solution === 'other' ? void chooseOther(issues[0]) :
     edit(issues.reduce((changes, i) => ({ ...changes, ...solve(changes, i, solution ?? i.recommended) }), get().project))
-export const reopenIssue = (issue: Issue) => edit(reopen(get().project, issue))
+export const reopenIssue = (issue: Issue) => {
+    const choice = get().project.corrections.filter(isRoad).flatMap(c => c.choices).find(c => issue.decision?.created.includes(c.id))
+    if (choice) void removeRoadChoice(choice.id, () => ({ decisions: get().project.decisions.filter(d => d.id !== issue.decision!.id) }))
+    else edit(reopen(get().project, issue))
+}
 export const showIssue = (issue: Issue, zoom = true) => {
     set({ issueId: issue.id, selectedId: undefined, selection: undefined, playing: false })
     if (get().step !== 'tasks') setStep('tasks')

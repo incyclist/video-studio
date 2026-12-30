@@ -8,6 +8,7 @@ import icon from '../../build/icon.png?asset'
 import linuxIcon from '../../build/icons/512x512.png?asset'
 import { Autosave, type Origin } from './autosave'
 import { MAC_PRIVACY_SETTINGS } from '../core/ffmpegGuide'
+import type { MatchRequest } from '../core/match'
 import { CancelledError, setFfmpegPath } from './ffmpeg'
 import { FfmpegSetup, programFolder, usualPlaces } from './ffmpegSetup'
 import { exportCandidates, exportedFiles, type ExportJob } from './exporter'
@@ -16,6 +17,7 @@ import { type MenuState, setMenu } from './menu'
 import { createProxy, expandFolders, measureMotion, scanVideos } from './media'
 import { previewPicture } from './picture'
 import { readRouteFiles } from './routeFiles'
+import { findRoads } from './roads'
 import { terrainElevations } from './terrain'
 import type { Question } from '../preload/api'
 
@@ -23,6 +25,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'media', privileges: { standard:
 
 let window: BrowserWindow | undefined
 let exporting: AbortController | undefined
+let matching: AbortController | undefined
 /** the user interface can only play files that have been opened by the user */
 const playable = new Set<string>()
 const userFile = (...parts: string[]) => path.join(app.getPath('userData'), ...parts)
@@ -122,6 +125,8 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     motion: withFfmpeg((files: string[]) => measureMotion(files)),
     thumbnail: withFfmpeg(thumbnail),
     terrain: (points: { t: number, lat: number, lng: number }[]) => terrainElevations(points, userFile('terrain')),
+    roads: (request: MatchRequest) => { matching?.abort(); matching = new AbortController(); return findRoads(request, userFile('roads'), matching.signal) },
+    cancelRoads: () => matching?.abort(),
     saveProject: async (json: string, file?: string) => {
         const target = file ?? (await dialog.showSaveDialog(window!, { filters: [PROJECT_FILTER], defaultPath: 'ride.ivsproj' })).filePath
         if (!target) return undefined
@@ -188,8 +193,8 @@ void app.whenReady().then(() => {
     nativeTheme.themeSource = 'dark'
     app.setAboutPanelOptions({ applicationName: 'Incyclist Video Studio', applicationVersion: app.getVersion(), website: 'https://incyclist.com', iconPath: icon })
     protocol.handle('media', req => serveMedia(req).catch(() => new Response('not found', { status: 404 })))
-    // the tile server of OpenStreetMap wants to know which application is asking
-    session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['https://tile.openstreetmap.org/*'] }, (details, done) =>
+    // the servers of OpenStreetMap want to know which application is asking
+    session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['https://tile.openstreetmap.org/*', 'https://vector.openstreetmap.org/*'] }, (details, done) =>
         done({ requestHeaders: { ...details.requestHeaders, 'User-Agent': `IncyclistVideoStudio/${app.getVersion()}` } }))
     for (const [name, fn] of Object.entries(handlers)) ipcMain.handle(name, (_, ...args) => fn(...args))
     void registerOnLinux().then(createWindow)

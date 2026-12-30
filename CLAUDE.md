@@ -13,7 +13,7 @@ It is used at a desk with mouse and keyboard, like a video editor. It is not use
 | `npm run typecheck` | Type check. Run it after every change, the tests do not do it |
 | `npm test` | Unit tests and a complete export that is loaded with the parser of `incyclist-services` |
 | `npm run build` | Type check and build into `out/`. The UI tests drive this build |
-| `node test/ui.mjs <dir>`, `node test/ui-videos.mjs <dir>` | Drive the real app and write screenshots to `<dir>` |
+| `node test/ui.mjs <dir>`, `node test/ui-videos.mjs <dir>`, `node test/ui-roads.mjs <dir>` | Drive the real app and write screenshots to `<dir>` |
 
 After a change that the user can see, use the `verify-app` skill.
 For a beta or a release, use the `release` skill.
@@ -35,7 +35,10 @@ For a beta or a release, use the `release` skill.
 - **The export must load in Incyclist.** `test/pipeline.test.ts` checks it. Do not change the format of the XML or GPX
   without that test, and keep the route id the same when a video is exported again.
 - **Saved projects must keep loading.** New fields in the project are optional or get a default.
-- **Recordings never leave the computer.** Only map tiles and, if the user selects it, terrain tiles are loaded.
+- **Corrections of positions must not change the speed.** Incyclist takes the speed of the video from the distances between the points:
+  move them along the road by the metres that were recorded, never each one to the nearest place.
+- **Recordings never leave the computer.** Only map tiles and, if the user selects it, road and terrain tiles are loaded. Servers get
+  the area, never the ride.
 - **Do not add ffmpeg to anything that is published.** ffmpeg is a separate program with its own license.
 - **Never block the UI.** Long work runs in the main process, reports its progress and can be cancelled.
 - Keep the renderer sandboxed. Files are only served to it after the user has opened them (`playable`).

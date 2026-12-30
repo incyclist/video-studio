@@ -110,7 +110,20 @@ export interface Candidate extends Interval {
     suggested?: boolean
 }
 
+export type Position = [lat: number, lng: number]
+/** `at`: the ride is at the time `t` about `s` metres behind the start of the line */
+export interface RoadPart { line: Position[], at: [t: number, s: number][] }
+/** the user knows where the road is at this time */
+export interface RoadChoice { id: string, t: number, lat: number, lng: number }
+/** Another road is almost as likely in this range: `line`, which is `away` metres from the chosen one at the time `t` */
+export interface UncertainRoad extends Interval { t: number, other: Position, away: number, line: Position[] }
+export interface RoadMatch extends Interval { parts: RoadPart[], choices: RoadChoice[], uncertain: UncertainRoad[], /** metres without a road on the map */ missing: number }
+
 export type Correction =
+    /** moves the points onto the roads of OpenStreetMap, without changing the speed. Where there is no part, the GPS is kept. */
+    | { id: string, kind: 'road' } & RoadMatch
+    /** the GPS is used here although there is a road */
+    | { id: string, kind: 'gps', t0: number, t1: number }
     /** moves the track by east/north metres at `t`, fading out over `radius` seconds */
     | { id: string, kind: 'move', t: number, radius: number, east: number, north: number }
     /** replaces the positions in the range by a straight line */
@@ -166,8 +179,8 @@ export interface ExportSettings {
     cropTo16x9: boolean
 }
 
-export type ProblemKind = 'gradient' | 'speed' | 'slow' | 'gps' | 'jump' | 'join'
-export type Solution = 'smooth' | 'limit' | 'constant' | 'linear' | 'cut' | 'marker' | 'keep'
+export type ProblemKind = 'gradient' | 'speed' | 'slow' | 'gps' | 'jump' | 'join' | 'road'
+export type Solution = 'smooth' | 'limit' | 'constant' | 'linear' | 'cut' | 'marker' | 'keep' | 'other' | 'gps'
 
 /** What the user has done about a problem */
 export interface Decision extends Interval {

@@ -1,3 +1,4 @@
+import type { MatchRequest, MatchResult } from '../core/match'
 import type { TerrainSample } from '../core/track'
 import type { MotionSignal, Recording } from '../core/types'
 import type { Backup, Origin } from '../main/autosave'
@@ -39,6 +40,9 @@ export interface StudioApi {
     /** of a video or an image file */
     thumbnail(file: string, time: number): Promise<string>
     terrain(points: { t: number, lat: number, lng: number }[]): Promise<TerrainSample[]>
+    /** compares the ride with the roads of the map. undefined: cancelled */
+    roads(request: MatchRequest): Promise<MatchResult | undefined>
+    cancelRoads(): Promise<void>
     /** returns the path, or undefined if the user cancelled */
     saveProject(json: string, file?: string): Promise<string | undefined>
     openProject(): Promise<{ file: string, json: string } | undefined>

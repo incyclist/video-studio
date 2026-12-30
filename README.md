@@ -31,7 +31,9 @@ The dialog can also search again or use an installed program that you choose, an
    - **Tasks** – checklist of the problems that were found automatically (gradient spikes, jumps in speed, also at a cut, too slow, GPS gaps, missing cut markers).
      Accept the recommended solution, choose another one, or dismiss it. The same with a right-click on the mark in the timeline. If a solution was not
      enough, the task stays open and says so.
-   - **Track** – mark the start and end of a climb where you see it in the video, and the profile is moved to fit. Select a range in the timeline to smooth it,
+   - **Track** – *Match whole video to road* moves the GPS points onto the road of OpenStreetMap that was ridden, without changing the playback speed. Places where another road is
+     almost as likely become tasks. Wrong road: right-click the right one on the map (*Route along this road*). To use the GPS again, select a range in the timeline and press *Keep GPS*.
+     Mark the start and end of a climb where you see it in the video, and the profile is moved to fit. Select a range in the timeline to smooth it,
      limit the gradient or even out the speed.
    - **Texts** – what riders read at a place for 5 seconds, for example which castle is on the left: press `T` or right-click the place. In any language, as many as you like;
      riders with another language see the English text. Drag the mark in the timeline to move it. The *licence text* appears at the beginning of all videos and is kept for new projects.
@@ -58,7 +60,7 @@ Windows: *More info → Run anyway*. Linux: make the AppImage executable. At eve
 updates its entry in the app menu (`~/.local/share/applications/incyclist-video-studio.desktop`), so that it has an icon and can be pinned to the dock.
 To remove the app, delete the AppImage: the entry disappears from the menu.
 
-Recordings and videos never leave the computer. The map loads tiles from OpenStreetMap, and the terrain model (only if selected) from the AWS Terrain Tiles.
+Recordings and videos never leave the computer. The map loads tiles from OpenStreetMap, matching to the road loads the roads of the area from there (only when you use it), and the terrain model (only if selected) from the AWS Terrain Tiles.
 
 ## Good to know
 

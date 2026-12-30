@@ -3,7 +3,7 @@ import type { Join } from '../../core/suggest'
 import type { Candidate, Cut } from '../../core/types'
 import { duration, t } from './i18n'
 import {
-    activeCandidate, addCandidate, addTextHere, cancelCut, cutHere, deleteCandidate, deleteText, endHere, inVideo, isEditing, LICENCE, type MenuItem, moveCut, moveText, openCandidate, openText, removeItem, seek, setEdge, setMarker, showRange, sinceZero, splitCandidate, startHere, toggleCut, useStudio
+    activeCandidate, addCandidate, addTextHere, cancelCut, cutHere, deleteCandidate, deleteText, endHere, inVideo, isEditing, LICENCE, type MenuItem, moveCut, moveText, openCandidate, openText, removeItem, routeAlong, seek, setEdge, setMarker, showRange, sinceZero, splitCandidate, startHere, toggleCut, useStudio
 } from './store'
 
 type Place = { clientX: number, clientY: number }
@@ -32,8 +32,12 @@ const cutItems = (time: number): MenuItem[] => {
         : { label: t(`Ende von ${name} hierher`, `Move end of ${name} here`), run: () => moveCut(near.id, 't1', time) }]
 }
 
+/** the line lies on the wrong road: the user shows the right one. `at`: the position that was clicked on the map */
+const roadItems = (time: number, at?: { lat: number, lng: number }): MenuItem[] => at && ['track', 'tasks'].includes(useStudio.getState().step) && inVideo(time)
+    ? [{ label: t('Strecke über diese Straße führen', 'Route along this road'), run: () => void routeAlong({ t: Math.round(time), lat: at.lat, lng: at.lng }) }] : []
+
 /** For a place of the ride. `current`: it is the picture that is visible already */
-const placeItems = (time: number, current: boolean): MenuItem[] => {
+const placeItems = (time: number, current: boolean, at?: { lat: number, lng: number }): MenuItem[] => {
     const { tab, started, step } = useStudio.getState(), c = activeCandidate()
     const show = current ? [] : [{ label: t('Bild an dieser Stelle zeigen', 'Show the picture of this place'), run: () => seek(time, true) }]
     if (tab !== 'candidates') return show
@@ -49,7 +53,8 @@ const placeItems = (time: number, current: boolean): MenuItem[] => {
         splitItem(c, time)
     ] : []
     const text = { label: t('Infotext hier einfügen …', 'Add info text here …'), disabled: !inVideo(time), run: () => addTextHere(time) }
-    return [...cutItems(time), ...first([text]), ...first(edges), ...first(show)]
+    const road = roadItems(time, at)
+    return [...road, ...road.length ? first(cutItems(time)) : cutItems(time), ...first([text]), ...first(edges), ...first(show)]
 }
 
 const open = (e: Place, title: string, items: MenuItem[]) => {
@@ -58,7 +63,7 @@ const open = (e: Place, title: string, items: MenuItem[]) => {
     useStudio.setState({ menu: { x: e.clientX, y: e.clientY, title, items }, playing: false })
 }
 export const openMenu = open
-export const openPlaceMenu = (e: Place, time: number, current = false) => open(e, sinceZero(time), placeItems(time, current))
+export const openPlaceMenu = (e: Place, time: number, current = false, at?: { lat: number, lng: number }) => open(e, sinceZero(time), placeItems(time, current, at))
 
 /** an info text of the open video, or the licence */
 export const openTextMenu = (e: Place, id: string, title: string) => open(e, title, [

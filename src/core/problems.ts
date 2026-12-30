@@ -12,6 +12,8 @@ export interface Problem extends Interval {
     limit?: number
     /** jump: key of the join */
     marker?: string
+    /** road: a place on the other one */
+    road?: { t: number, lat: number, lng: number }
 }
 
 /** a gradient differs from the road around it by this much (percent): elevation error */

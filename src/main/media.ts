@@ -124,6 +124,9 @@ export const createProxy = async (file: string, duration: number, dir: string, o
     return job
 }
 
+/** waits until the unfinished files have been deleted */
+export const previewsEnded = () => Promise.allSettled(running.values())
+
 const encodeProxy = async (file: string, duration: number, target: string, dir: string, onProgress?: (p: number) => void, signal?: AbortSignal): Promise<string> => {
     if (await exists(target)) return target
 

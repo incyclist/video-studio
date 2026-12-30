@@ -13,12 +13,12 @@ import type { HeadTrack } from '../core/heads'
 import type { MatchRequest } from '../core/match'
 import type { FilePart } from '../core/privacy'
 import { measureSearch, searchHeads, workerFile } from './faceSearch'
-import { CancelledError, ffmpegPath, setFfmpegPath } from './ffmpeg'
+import { CancelledError, ffmpegPath, isFfmpegRunning, setFfmpegPath, stopFfmpeg } from './ffmpeg'
 import { FfmpegSetup, programFolder, usualPlaces } from './ffmpegSetup'
 import { exportCandidates, type ExportJob } from './exporter'
 import { registerAppImage } from './linuxEntry'
 import { type MenuState, setMenu } from './menu'
-import { createProxy, expandFolders, measureMotion, readVideoInfo, scanVideos } from './media'
+import { createProxy, expandFolders, measureMotion, previewsEnded, readVideoInfo, scanVideos } from './media'
 import { previewPicture } from './picture'
 import { readRouteFiles } from './routeFiles'
 import { findRoads } from './roads'
@@ -232,3 +232,10 @@ void app.whenReady().then(() => {
     app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) void createWindow() })
 })
 app.on('window-all-closed', () => app.quit())
+app.on('will-quit', e => {
+    if (!isFfmpegRunning()) return
+    e.preventDefault()
+    stopFfmpeg()
+    // not within this event: Electron ignores it as long as it is still quitting
+    void previewsEnded().then(() => setImmediate(() => app.quit()))
+})

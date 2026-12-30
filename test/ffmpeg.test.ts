@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeEach, describe, expect, test } from 'vitest'
-import { CancelledError, resetHardwareDecoding, runDecoding, setFfmpegPath } from '../src/main/ffmpeg'
+import { CancelledError, isFfmpegRunning, resetHardwareDecoding, runDecoding, setFfmpegPath, stopFfmpeg } from '../src/main/ffmpeg'
 
 // a shell script in place of ffmpeg, which Windows cannot start
 describe.skipIf(process.platform === 'win32')('hardware decoding', () => {
@@ -59,5 +59,18 @@ describe.skipIf(process.platform === 'win32')('hardware decoding', () => {
         setTimeout(() => abort.abort(), 200)
         await expect(runDecoding('hvc1', args, { signal: abort.signal })).rejects.toBeInstanceOf(CancelledError)
         expect(calls()).toEqual(['hardware'])
+    })
+
+    // the last one: nothing can be started afterwards
+    test('ends together with the app, and is not started again in software', async () => {
+        fake(hang)
+        const job = runDecoding('hvc1', args)
+        while (!readFileSync(log, 'utf8')) await new Promise(r => setTimeout(r, 20))
+        expect(isFfmpegRunning()).toBe(true)
+        stopFfmpeg()
+        await expect(job).rejects.toThrow(CancelledError)
+        await expect(runDecoding('avc1', args)).rejects.toThrow(CancelledError)
+        expect(calls()).toEqual(['hardware'])
+        expect(isFfmpegRunning()).toBe(false)
     })
 })

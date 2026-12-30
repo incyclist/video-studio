@@ -192,5 +192,6 @@ app.on('will-quit', e => {
     if (!isFfmpegRunning()) return
     e.preventDefault()
     stopFfmpeg()
-    void previewsEnded().then(() => app.quit())
+    // not within this event: Electron ignores it as long as it is still quitting
+    void previewsEnded().then(() => setImmediate(() => app.quit()))
 })

@@ -9,7 +9,8 @@ let dir: string
 beforeEach(() => { dir = mkdtempSync(path.join(os.tmpdir(), 'incyclist-entry-')) })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-test('the AppImage is registered under the name of its window, and again only after it was moved', async () => {
+// not on Windows, where the paths are different
+test.skipIf(process.platform === 'win32')('the AppImage is registered under the name of its window, and again only after it was moved', async () => {
     const entry = path.join(dir, 'applications', pkg.desktopName), icon = path.join(dir, 'icons/hicolor/512x512/apps/incyclist-video-studio.png')
     await registerAppImage('/apps/a.AppImage', Buffer.from('icon'), dir)
     expect(readFileSync(entry, 'utf8')).toContain(`Exec="/apps/a.AppImage"\nTryExec=/apps/a.AppImage\nIcon=${icon}\n`)

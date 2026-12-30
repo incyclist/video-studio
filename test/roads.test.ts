@@ -37,7 +37,8 @@ const away = (p: { lat: number, lng: number }, line: [number, number][]) => {
 const timeOf = (s: number) => { let t = track.t0; while (ride.at(t).s < s) t++; return t }
 const [road, path] = lines.map(l => l.line)
 
-describe('roads', () => {
+// the Windows computers of GitHub are slow
+describe('roads', { timeout: 60_000 }, () => {
     test('reads the tiles, neighbours fit together', () => {
         expect(tiles.length).toBeGreaterThan(1)
         const length = (list: [number, number][]) => list.reduce((sum, [lat, lng], i) => sum + (i ? distanceBetween({ lat: list[i - 1][0], lng: list[i - 1][1] }, { lat, lng }) : 0), 0)

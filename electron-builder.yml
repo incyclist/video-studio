@@ -18,5 +18,6 @@ nsis: { oneClick: false, allowToChangeInstallationDirectory: true, artifactName:
 toolsets: { appimage: 1.0.3 }
 linux:
   category: AudioVideo
+  icon: build/icons
   syncDesktopName: true
   target: [AppImage]

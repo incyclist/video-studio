@@ -54,7 +54,9 @@ Import the exported folder in Incyclist.
 Keys: `Space` play, `←`/`→` 1 s (`Shift` 10 s, `Alt` 1 frame), `I`/`O` start/end of a video (*Choose videos*) or of the selection (*Edit*), `X` cut out, `S` new video from the selection, `T` add an info text (*Edit*), `Ctrl/Cmd+Z` undo.
 
 The installers are not signed. macOS: after the first attempt to open the app, allow it in *System Settings → Privacy & Security*.
-Windows: *More info → Run anyway*. Linux: make the AppImage executable.
+Windows: *More info → Run anyway*. Linux: make the AppImage executable. At every start it
+updates its entry in the app menu (`~/.local/share/applications/incyclist-video-studio.desktop`), so that it has an icon and can be pinned to the dock.
+To remove the app, delete the AppImage: the entry disappears from the menu.
 
 Recordings and videos never leave the computer. The map loads tiles from OpenStreetMap, and the terrain model (only if selected) from the AWS Terrain Tiles.
 

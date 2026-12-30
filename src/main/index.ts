@@ -1,14 +1,17 @@
 import { createReadStream } from 'node:fs'
 import { access, readFile, stat, statfs, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, session, shell } from 'electron'
 import icon from '../../build/icon.png?asset'
+import linuxIcon from '../../build/icons/512x512.png?asset'
 import { Autosave, type Origin } from './autosave'
 import { MAC_PRIVACY_SETTINGS } from '../core/ffmpegGuide'
 import { CancelledError, setFfmpegPath } from './ffmpeg'
 import { FfmpegSetup, programFolder, usualPlaces } from './ffmpegSetup'
 import { exportCandidates, exportedFiles, type ExportJob } from './exporter'
+import { registerAppImage } from './linuxEntry'
 import { type MenuState, setMenu } from './menu'
 import { createProxy, expandFolders, measureMotion, scanVideos } from './media'
 import { previewPicture } from './picture'
@@ -147,6 +150,14 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     reveal: (file: string) => shell.showItemInFolder(file)
 }
 
+/** before the window opens, because the desktop then looks for the icon. The app works without it, for example in a read-only home folder */
+const registerOnLinux = async () => {
+    const appImage = process.env.APPIMAGE
+    if (process.platform !== 'linux' || !app.isPackaged || !appImage) return
+    try { await registerAppImage(appImage, await readFile(linuxIcon), process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share')) }
+    catch (err) { console.warn('app entry not written:', err) }
+}
+
 const createWindow = async () => {
     window = new BrowserWindow({
         width: 1500, height: 950, minWidth: 1100, minHeight: 700, backgroundColor: '#121417', title: 'Incyclist Video Studio', icon,
@@ -181,7 +192,7 @@ void app.whenReady().then(() => {
     session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['https://tile.openstreetmap.org/*'] }, (details, done) =>
         done({ requestHeaders: { ...details.requestHeaders, 'User-Agent': `IncyclistVideoStudio/${app.getVersion()}` } }))
     for (const [name, fn] of Object.entries(handlers)) ipcMain.handle(name, (_, ...args) => fn(...args))
-    void createWindow()
+    void registerOnLinux().then(createWindow)
     app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) void createWindow() })
 })
 app.on('window-all-closed', () => app.quit())

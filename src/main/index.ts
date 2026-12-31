@@ -1,15 +1,19 @@
-import { createReadStream } from 'node:fs'
+import { createReadStream, existsSync } from 'node:fs'
 import { readFile, stat, statfs, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, session, shell } from 'electron'
 import icon from '../../build/icon.png?asset'
 import linuxIcon from '../../build/icons/512x512.png?asset'
+import { Addon, AddonError } from './addon'
 import { Autosave, type Origin } from './autosave'
 import { MAC_PRIVACY_SETTINGS } from '../core/ffmpegGuide'
+import type { HeadTrack } from '../core/heads'
 import type { MatchRequest } from '../core/match'
-import { CancelledError, isFfmpegRunning, setFfmpegPath, stopFfmpeg } from './ffmpeg'
+import type { FilePart } from '../core/privacy'
+import { measureSearch, searchHeads, workerFile } from './faceSearch'
+import { CancelledError, ffmpegPath, isFfmpegRunning, setFfmpegPath, stopFfmpeg } from './ffmpeg'
 import { FfmpegSetup, programFolder, usualPlaces } from './ffmpegSetup'
 import { exportCandidates, type ExportJob } from './exporter'
 import { registerAppImage } from './linuxEntry'
@@ -19,13 +23,15 @@ import { previewPicture } from './picture'
 import { readRouteFiles } from './routeFiles'
 import { findRoads } from './roads'
 import { terrainElevations } from './terrain'
-import type { Choice, Question } from '../preload/api'
+import type { AddonReply, Choice, Question } from '../preload/api'
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'media', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } }])
 
 let window: BrowserWindow | undefined
 let exporting: AbortController | undefined
 let matching: AbortController | undefined
+let searching: AbortController | undefined
+let installing: AbortController | undefined
 /** the user interface can only play files that have been opened by the user */
 const playable = new Set<string>()
 const userFile = (...parts: string[]) => path.join(app.getPath('userData'), ...parts)
@@ -34,6 +40,11 @@ let setup: FfmpegSetup | undefined
 /** ffmpeg is not part of the app. During development there is one for the tests. */
 const ffmpegSetup = () => (setup ??= new FfmpegSetup(app.getPath('userData'), setFfmpegPath,
     [...usualPlaces(), ...app.isPackaged ? [] : [path.join(app.getAppPath(), 'node_modules', 'ffmpeg-static', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')]], process.env.FFMPEG_PATH))
+let faceAddon: Addon | undefined
+/** Runs the models. It is part of the installers, during development `node scripts/runtime.mjs` creates it. Tests have their own */
+const runtimeFolder = process.env.PRIVACY_ADDON ?? (app.isPackaged ? path.join(process.resourcesPath, 'runtime') : path.join(app.getAppPath(), 'dist', 'runtime', `${process.platform}-${process.arch}`))
+/** the models that find faces, only downloaded if the user wants them */
+const addon = () => (faceAddon ??= new Addon(app.getPath('userData'), folder => measureSearch(folder, runtimeFolder, workerFile()), (url, signal) => net.fetch(url, { signal }), () => existsSync(path.join(runtimeFolder, 'package.json')), process.env.PRIVACY_ADDON))
 /** the user interface may ask for a video before ffmpeg has been found */
 const withFfmpeg = <A extends unknown[], R>(fn: (...args: A) => R) => async (...args: A) => { await ffmpegSetup().state(); return fn(...args) }
 const autosave = () => (autosaved ??= new Autosave(userFile()))
@@ -64,7 +75,33 @@ const choose = async (options: Electron.OpenDialogOptions) => {
 const VIDEO_FILTER = { name: 'Video', extensions: ['mp4', 'mov', 'MP4', 'MOV'] }
 const PROJECT_FILTER = { name: 'Incyclist Video Studio', extensions: ['ivsproj'] }
 
-const thumbnail = async (file: string, time: number) => `data:image/jpeg;base64,${(await previewPicture(file, time)).toString('base64')}`
+const thumbnail = async (file: string, time: number, blurs?: HeadTrack[]) => `data:image/jpeg;base64,${(await previewPicture(file, time, undefined, blurs)).toString('base64')}`
+
+const installAddon = async (): Promise<AddonReply> => {
+    installing?.abort()
+    const mine = installing = new AbortController()
+    let sent = 0
+    try {
+        return { addon: await addon().install(bytes => { if (Date.now() - sent > 100) { sent = Date.now(); window?.webContents.send('addon-progress', bytes) } }, mine.signal) }
+    }
+    catch (err) {
+        if (err instanceof CancelledError) return {}
+        if (err instanceof AddonError) { console.warn(err.message, err.cause ?? ''); return { problem: err.problem } }
+        throw err
+    }
+    finally { if (installing === mine) installing = undefined }
+}
+
+const searchFaces = async (part: FilePart) => {
+    searching?.abort()
+    const mine = searching = new AbortController()
+    try { return await searchHeads(part, { ffmpeg: ffmpegPath(), addon: addon().folder, runtime: runtimeFolder, worker: workerFile(), signal: mine.signal, onProgress: at => window?.webContents.send('search-progress', at) }) }
+    catch (err) {
+        if (err instanceof CancelledError) return undefined
+        throw err
+    }
+    finally { if (searching === mine) searching = undefined }
+}
 
 const startExport = async (job: ExportJob) => {
     if (exporting) throw new Error('An export is already running')
@@ -109,6 +146,13 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     }),
     motion: withFfmpeg((files: string[]) => measureMotion(files)),
     thumbnail: withFfmpeg(thumbnail),
+    addon: () => addon().state(),
+    installAddon,
+    cancelAddon: () => installing?.abort(),
+    removeAddon: () => addon().remove(),
+    setSearchRate: (rate: number) => addon().setRate(rate),
+    searchFaces: withFfmpeg(searchFaces),
+    stopSearch: () => searching?.abort(),
     terrain: (points: { t: number, lat: number, lng: number }[]) => terrainElevations(points, userFile('terrain')),
     roads: (request: MatchRequest) => { matching?.abort(); matching = new AbortController(); return findRoads(request, userFile('roads'), matching.signal) },
     cancelRoads: () => matching?.abort(),

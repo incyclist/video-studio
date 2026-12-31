@@ -1,4 +1,5 @@
 import { readSettings, STANDARD } from './presets'
+import type { Find, Searched } from './privacy'
 
 /**
  * All times named `t` are "ride time": seconds since the epoch, on the clock of the GPS recording.
@@ -220,6 +221,9 @@ export interface ExportRecord {
 /** An existing route instead of recordings and a ride. Kept here, because its files can be replaced by an export */
 export interface ImportedVideo { name: string, points: TrackPoint[], chunks: { at: number, duration: number, t0: number }[] }
 
+/** What is made unrecognizable. `blur`: in the preview and in the export, `unfinished`: the last search has not reached its end */
+export interface Privacy { blur: boolean, finds: Find[], searched: Searched[], unfinished?: boolean }
+
 export interface Project {
     version: 2
     videoFiles: string[]
@@ -239,6 +243,8 @@ export interface Project {
     /** languages of the texts besides English. Undefined: not chosen yet */
     textLanguages?: string[]
     exportSettings: ExportSettings
+    /** undefined: never used */
+    privacy?: Privacy
     /** by id of the candidate. Not part of undo */
     exports?: Record<string, ExportRecord>
 }

@@ -1,4 +1,5 @@
 import type { ExportItem, ExportJob } from '../main/exporter'
+import { blursIn, type FilePart, partsOf } from './privacy'
 import { recordedVideo, videoKey } from './reuse'
 import { usesRoads } from './roadMatch'
 import { buildRoute, fileBases, type Fps, outputFps, type Piece, planPieces } from './route'
@@ -24,17 +25,34 @@ export const isEncoded = (item: ExportItem) => !item.reuse && item.video !== 'ke
 export interface CandidatePlan { kept: Interval[], joins: Join[], pieces: Piece[], fps: Fps }
 
 /** What of the ride gets into the video of a candidate. The preview in the editor uses the same plan as the export. */
-export const planCandidate = (range: Interval, project: Pick<Project, 'cuts' | 'markers'> & { exportSettings?: Pick<ExportSettings, 'fps'> }, placements: Placement[], track: RideTrack): CandidatePlan => {
+export const planCandidate = (range: Interval, project: Pick<Project, 'cuts' | 'markers' | 'privacy'> & { exportSettings?: Pick<ExportSettings, 'fps'> }, placements: Placement[], track: RideTrack): CandidatePlan => {
     const kept = keptIntervals(range, placements, project.cuts)
     const joins = findJoins(kept, track, placements, project.cuts, project.markers)
     // all videos of a ride get the same frame rate
     const fps = outputFps(placements[0]?.rec.chapters[0].fps ?? 30, project.exportSettings?.fps)
-    return { kept, joins, fps, pieces: planPieces(kept, placements, fps, joins) }
+    const pieces = planPieces(kept, placements, fps, joins).map(piece => {
+        const blurs = blursIn(project.privacy, partsOf([piece], fps.num / fps.den)[0])
+        return blurs ? { ...piece, blurs } : piece
+    })
+    return { kept, joins, fps, pieces }
 }
 
 export const planRoute = (plan: CandidatePlan, track: RideTrack) => {
     try { return plan.pieces.length ? buildRoute(plan.pieces, track, plan.fps) : undefined }
     catch { return undefined }
+}
+
+/** The part of the file around the picture that becomes the preview image. Undefined: it is an imported image */
+export const previewPart = (c: Candidate, placements: Placement[]): FilePart | undefined => {
+    const at = c.previewImage ? undefined : locate(placements, c.previewT)
+    if (!at) return undefined
+    const { chapter: { path, offset = 0, duration }, time } = at
+    return { file: path, from: Math.max(offset, time - 1), to: Math.min(offset + duration, time + 1) }
+}
+/** All that others can see of a video: its pictures and the preview image */
+export const visibleParts = (c: Candidate, project: Project, placements: Placement[], track: RideTrack): FilePart[] => {
+    const { pieces, fps } = planCandidate(c, { ...project, privacy: undefined }, placements, track), preview = previewPart(c, placements)
+    return [...partsOf(pieces, fps.num / fps.den), ...preview ? [preview] : []]
 }
 
 /** `ready`: ids of the videos that do not have to be encoded. Without `dir` they stay in the folder where they are */
@@ -44,7 +62,9 @@ export const createExportJob = (project: Project, placements: Placement[], track
     const item = (c: Candidate): ExportItem => {
         const { kept, pieces, fps } = planCandidate(c, project, placements, track)
         const frame = locate(placements, c.previewT) ?? (kept[0] && locate(placements, kept[0].t0))
-        const preview = c.previewImage ? { path: c.previewImage, time: 0 } : frame && { path: frame.chapter.path, time: frame.time }
+        const preview = c.previewImage ? { path: c.previewImage, time: 0 } : frame && {
+            path: frame.chapter.path, time: frame.time, blurs: blursIn(project.privacy, { file: frame.chapter.path, from: frame.time - 1, to: frame.time + 1 })
+        }
         if (!pieces.length || !preview) throw new Error(`"${c.name}": nothing was filmed in this part`)
         const record = ready.includes(c.id) ? project.exports?.[c.id] : undefined, target = dir ?? record?.dir
         if (!target) throw new Error('No folder')

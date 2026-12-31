@@ -88,7 +88,7 @@ const findIn = async (dir: string, depth = 4): Promise<string | undefined> => {
 }
 
 /** The tar of Windows and macOS also reads zip files, the one of Linux only tar files */
-const unpack = async (archive: string, dir: string): Promise<boolean> => {
+export const unpack = async (archive: string, dir: string): Promise<boolean> => {
     // not the tar of Git for Windows, which takes C: for the name of a computer
     const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar'
     const [program, args] = process.platform === 'linux' && /\.zip$/i.test(archive) ? ['unzip', ['-q', '-o', archive, '-d', dir]] : [tar, ['-xf', archive, '-C', dir]]

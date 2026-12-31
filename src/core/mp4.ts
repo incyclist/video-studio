@@ -108,6 +108,22 @@ const readSamples = (v: View, stbl: Box, timescale: number): Mp4Sample[] => {
     return samples
 }
 
+/** From the usual distance of two pictures. The average is wrong when a camera makes a single picture last longer, and after some minutes that is a whole picture */
+const pictureRate = (v: View, stbl: Box, timescale: number): number => {
+    const stts = v.find(stbl, 'stts')
+    if (!stts) return 0
+    const counts = new Map<number, number>()
+    let usual = 0, all = 0
+    for (let e = 0, n = v.u32(stts.start + 4); e < n; e++) {
+        const count = v.u32(stts.start + 8 + e * 8), delta = v.u32(stts.start + 12 + e * 8), sum = (counts.get(delta) ?? 0) + count
+        counts.set(delta, sum)
+        all += count
+        if (sum > (counts.get(usual) ?? 0)) usual = delta
+    }
+    // a phone changes the distance all the time, then only the average says something
+    return usual && counts.get(usual)! > 0.9 * all ? timescale / usual : 0
+}
+
 export const readMp4 = async (src: ByteSource): Promise<Mp4Info> => {
     const v = await readMoov(src)
     const moov = v.boxes(0, v.bytes.length)[0]
@@ -138,7 +154,7 @@ export const readMp4 = async (src: ByteSource): Promise<Mp4Info> => {
             info.video = {
                 codec: format, frames, duration: trackDuration,
                 width: v.u16(entry + 32), height: v.u16(entry + 34),
-                fps: trackDuration > 0 ? frames / trackDuration : 0
+                fps: pictureRate(v, stbl, ts) || (trackDuration > 0 ? frames / trackDuration : 0)
             }
         }
         else if (format === 'gpmd') {

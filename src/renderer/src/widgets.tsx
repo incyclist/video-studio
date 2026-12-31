@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { locate, planCandidate, planRoute } from '../../core/job'
+import { blurKey, blursIn } from '../../core/privacy'
 import { listIssues } from '../../core/issues'
 import { roadProblems } from '../../core/roadMatch'
 import { findProblems } from '../../core/problems'
@@ -42,17 +43,18 @@ export const usePlan = (range: Interval | undefined) => {
 export type Plan = NonNullable<ReturnType<typeof usePlan>>
 
 export const useThumbnail = (c: Candidate) => {
-    const { placements } = useStudio(), ffmpeg = useStudio(s => s.ffmpeg?.state === 'ok')
+    const { placements, project: { privacy } } = useStudio(), ffmpeg = useStudio(s => s.ffmpeg?.state === 'ok')
     const [picture, setPicture] = useState<string>(), [failed, setFailed] = useState(false)
     const at = locate(placements, c.previewT)
     const file = c.previewImage ?? at?.chapter.path, time = c.previewImage ? 0 : at?.time
+    const blurs = c.previewImage || !file || time === undefined ? undefined : blursIn(privacy, { file, from: time - 1, to: time + 1 })
     useEffect(() => {
         setFailed(false)
         if (!ffmpeg || !file || time === undefined) { setPicture(undefined); return }
         let active = true
-        const timer = setTimeout(() => window.studio.thumbnail(file, time).then(p => { if (active) setPicture(p) }, () => { if (active) { setPicture(undefined); setFailed(true) } }), 300)
+        const timer = setTimeout(() => window.studio.thumbnail(file, time, blurs).then(p => { if (active) setPicture(p) }, () => { if (active) { setPicture(undefined); setFailed(true) } }), 300)
         return () => { active = false; clearTimeout(timer) }
-    }, [ffmpeg, file, time])
+    }, [ffmpeg, file, time, blurs && blurKey(blurs)])
     /** `lost`: the image file that the user has chosen is missing or damaged */
     return { picture, lost: failed && !!c.previewImage }
 }

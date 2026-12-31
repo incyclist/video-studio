@@ -1,5 +1,6 @@
 import { distanceBetween } from './geo'
 import { escapeXml } from './gpx'
+import type { HeadTrack } from './heads'
 import type { Join } from './suggest'
 import type { Placement } from './sync'
 import { type RideTrack, sampleTrack } from './track'
@@ -18,6 +19,8 @@ export interface Piece {
     t: number
     /** the position changes here and Incyclist has to know: a <cut> in the XML */
     marker?: boolean
+    /** made unrecognizable, times are seconds within the file */
+    blurs?: HeadTrack[]
 }
 
 export interface RoutePoint {

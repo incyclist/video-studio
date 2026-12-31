@@ -1,0 +1,38 @@
+# Checks the models that users load from their makers, and ONNX Runtime: Dependabot does not see them. Findings go to Slack.
+# What affects users (cannot be loaded, vulnerability) is reported every day, newer versions only on Mondays.
+# Started once a day from outside with workflow_dispatch: the schedules of GitHub come late or not at all.
+# Secret: SLACK_WEBHOOK_URL
+name: Model check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: model-check
+jobs:
+  check:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: Check
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$(date -u +%u)" = 1 ] && args=() || args=(--urgent)
+          node scripts/check-models.mjs "${args[@]}" > report.txt || echo "found=true" >> "$GITHUB_OUTPUT"
+          cat report.txt
+      - name: Post the findings to Slack
+        if: ${{ steps.check.outputs.found == 'true' }}
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -n "$SLACK_WEBHOOK_URL" ] || { echo "::error::The secret SLACK_WEBHOOK_URL is missing"; exit 1; }
+          jq -n --rawfile text report.txt --arg run "$RUN_URL" '{text: (":warning: Video Studio, models for blurring faces\n" + $text + $run | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;"))}' |
+            curl --silent --show-error --fail --max-time 30 --retry 3 --output /dev/null --header 'Content-Type: application/json' --data-binary @- "$SLACK_WEBHOOK_URL"

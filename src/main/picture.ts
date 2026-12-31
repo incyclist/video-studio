@@ -1,5 +1,8 @@
 import { open } from 'node:fs/promises'
+import type { HeadTrack } from '../core/heads'
+import { createBlur } from './blur'
 import { runFfmpeg } from './ffmpeg'
+import { readVideoInfo } from './media'
 
 export const PREVIEW_CROP = "crop='min(iw,ih*16/9)':'min(ih,iw*9/16)'"
 
@@ -16,15 +19,17 @@ const imageFormat = async (file: string): Promise<string | undefined> => {
 }
 
 /** Preview image (JPEG, 384×216) of an image file, or of a frame of a video */
-export const previewPicture = async (file: string, time: number, signal?: AbortSignal): Promise<Buffer> => {
+export const previewPicture = async (file: string, time: number, signal?: AbortSignal, blurs?: HeadTrack[]): Promise<Buffer> => {
     const format = await imageFormat(file)
     if (!format && !/\.(mp4|mov|lrv)$/i.test(file)) throw new Error('This image format is not supported, please use JPG, PNG or WebP')
     // ffmpeg returns nothing, without an error, for a time behind the last frame. The same happens with any -ss for a JPEG
     const inputs = format ? [['-f', format]] : [time, time - 1, 0].map(t => ['-ss', Math.max(0, t).toFixed(3)])
     for (const input of inputs) {
         const chunks: Buffer[] = []
-        await runFfmpeg([...input, '-i', file, '-map', '0:v:0', '-frames:v', '1', '-vf', `${PREVIEW_CROP},scale=384:216:flags=lanczos:out_range=pc,format=yuvj420p`,
-            '-c:v', 'mjpeg', '-q:v', '2', '-f', 'image2pipe', 'pipe:1'], { signal, onData: c => chunks.push(c) })
+        const video = !format && blurs?.length ? (await readVideoInfo(file)).video : undefined, full = 'out_range=pc,format=yuvj420p', scale = `${PREVIEW_CROP},scale=384:216:flags=lanczos`
+        const blur = video && createBlur(blurs!, { ...video, crop: true }, 216, Number(input[1]), { num: 1000, den: 1 }, 1, `scale=${full}`)
+        await runFfmpeg([...input, '-i', file, ...blur ? [...blur.input, '-filter_complex', `[0:v:0]${scale},format=yuv420p[in];${blur.graph}`, '-map', '[out]'] : ['-map', '0:v:0', '-vf', `${scale}:${full}`], '-frames:v', '1',
+            '-c:v', 'mjpeg', '-q:v', '2', '-f', 'image2pipe', 'pipe:1'], { signal, input: blur && blur.frames, onData: c => chunks.push(c) })
         if (chunks.length) return Buffer.concat(chunks)
     }
     throw new Error('The preview image could not be read')

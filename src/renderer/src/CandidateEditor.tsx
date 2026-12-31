@@ -9,9 +9,10 @@ import { Foot, Head } from './Frame'
 import { clock, duration, fileSize, km, num, roughly, t } from './i18n'
 import { Icon, type IconName } from './Icon'
 import {
-    addCorrection, chainAll, countryAt, currentSample, edit, endGroup, exportStates, loadFfmpeg, loadTerrain, markClimbHere, matchToRoad, notify, openCandidate, openFfmpegSetup, removeItem, removeRoadChoice, runExport, seek, setEdge, setMarker, setStep, showOverview, showRange, sinceZero, splitCandidate, type Step,
+    addCorrection, chainAll, countryAt, currentSample, edit, endGroup, exportStates, hasPrivacy, loadFfmpeg, loadTerrain, markClimbHere, matchToRoad, notify, openCandidate, openFfmpegSetup, removeItem, removeRoadChoice, runExport, seek, setEdge, setMarker, setStep, showOverview, showRange, sinceZero, splitCandidate, type Step,
     suggestNewCuts, toggleCut, updateCandidate, useStudio
 } from './store'
+import { PrivacyLine, PrivacyStep, usePrivacyOpen } from './Privacy'
 import { TasksStep } from './Tasks'
 import { TextsStep, useTexts } from './Texts'
 import { Info, type Plan, Slider, TimeInput, usePlan, useThumbnail } from './widgets'
@@ -162,7 +163,7 @@ const outsideName = (c: Candidate) => c.nextOutside === c.id ? t('diese Route no
 
 const MetaStep = ({ candidate: c }: Props) => {
     const { project: { candidates }, time, placements, selection } = useStudio()
-    const { picture, lost } = useThumbnail(c), update = (change: Partial<Candidate>, group?: string) => updateCandidate(c.id, change, group && `${group}-${c.id}`)
+    const privacy = useStudio(hasPrivacy), { picture, lost } = useThumbnail(c), update = (change: Partial<Candidate>, group?: string) => updateCandidate(c.id, change, group && `${group}-${c.id}`)
     const inside = time >= c.t0 && time <= c.t1 && !!locate(placements, time)
     const detected = countryAt(c.t0), language = [...new Set([c.localized?.title?.lang, c.localized?.description?.lang].filter(Boolean))].join(', ')
     const part = (id: string, change: Partial<RoutePart>, group?: string) => update({ parts: c.parts.map(p => p.id === id ? { ...p, ...change } : p) }, group)
@@ -185,6 +186,7 @@ const MetaStep = ({ candidate: c }: Props) => {
         <h3>{t('Vorschaubild', 'Preview image')} (384×216)</h3>
         {picture ? <img className="preview" src={picture} alt={t('Vorschaubild', 'Preview image')} /> : <div className="noimage">{t('Kein Vorschaubild', 'No preview image')}</div>}
         {lost && <Info kind="warn">{t('Das gewählte Bild wurde nicht gefunden oder kann nicht gelesen werden.', 'The chosen picture was not found or can’t be read.')}</Info>}
+        {privacy && <p className="muted">{t('Importierte Bilder werden nicht unkenntlich gemacht.', 'Imported images are not blurred.')}</p>}
         <div className="row wrap gap"><button disabled={!inside} onClick={() => update({ previewT: time, previewImage: undefined })}>{t('Aktuelles Bild', 'Current picture')}</button><button onClick={image}>{t('Bild importieren …', 'Import image …')}</button>
             {c.previewImage ? <button onClick={() => update({ previewImage: undefined })}>{t('Wieder aus dem Film', 'From the film again')}</button> : <button onClick={() => seek(c.previewT, true)}>{t('Im Film zeigen', 'Show in film')}</button>}</div>
 
@@ -211,7 +213,7 @@ const useExportStates = () => {
 
 /** `only`: one candidate, otherwise all */
 export const ExportButton = ({ only }: { only?: string }) => {
-    const { project: { candidates }, exportProgress: p } = useStudio(), n = candidates.length, states = useExportStates()
+    const { project: { candidates }, exportProgress: p } = useStudio(), n = candidates.length, states = useExportStates(), privacy = useStudio(hasPrivacy)
     const left = p && remainingSeconds((Date.now() - p.since) / 1000, p.overall), size = p && projectedSize(p.bytes, p.overall)
     if (p) return <div className="exporting"><progress value={p.overall} />
         <div className="row"><small>{t('Video', 'Video')} {p.item + 1}/{p.total} · {p.step === 'video' ? `${num(p.progress * 100)} %` : t('wird fertiggestellt', 'finishing')}{left !== undefined && ` · ${t('noch', 'still')} ${roughly(left)}`}{size !== undefined && ` · ${t('insgesamt etwa', 'about')} ${fileSize(size)}${t('', ' in total')}`}</small>
@@ -221,7 +223,8 @@ export const ExportButton = ({ only }: { only?: string }) => {
         <button className="primary" onClick={() => runExport(only, true)}><Icon name="save" />{t('Exportierte Route aktualisieren', 'Update the exported route')}</button>
         <p className="muted foot-note">{only ? t('Das exportierte Video passt noch, es wird nicht neu berechnet.', 'The exported video still fits, it is not encoded again.') : t('Die exportierten Videos passen noch, sie werden nicht neu berechnet.', 'The exported videos still fit, they are not encoded again.')} <button className="link inline" onClick={() => runExport(only)}>{t('In anderen Ordner …', 'To another folder …')}</button></p>
     </>
-    const note = only || all.length === 1 ? all[0] === 'changed' && t('Start, Ende, Schnitte oder Format sind anders als beim letzten Export: Das Video wird neu berechnet.', 'Start, end, cuts or format are not the same as in the last export: the video is encoded again.')
+    const note = only || all.length === 1 ? all[0] === 'changed' && (privacy ? t('Start, Ende, Schnitte, unkenntliche Stellen oder Format sind anders als beim letzten Export: Das Video wird neu berechnet.', 'Start, end, cuts, blurs or format are not the same as in the last export: the video is encoded again.')
+        : t('Start, Ende, Schnitte oder Format sind anders als beim letzten Export: Das Video wird neu berechnet.', 'Start, end, cuts or format are not the same as in the last export: the video is encoded again.'))
         : ready > 0 && t(`${ready} von ${all.length} Videos ${ready === 1 ? 'ist' : 'sind'} schon fertig und ${ready === 1 ? 'wird' : 'werden'} nicht neu berechnet.`, `${ready} of ${all.length} videos ${ready === 1 ? 'is' : 'are'} ready and not encoded again.`)
     return <><button className="primary" onClick={() => runExport(only)}><Icon name="upload" />{only ? t('Dieses Video exportieren …', 'Export this video …') : t(`${n} Videos exportieren …`, `Export ${n} videos …`)}</button>{note && <p className="muted foot-note">{note}</p>}</>
 }
@@ -233,6 +236,7 @@ export const ExportResult = ({ only }: { only?: string }) => {
         ? <Info>{t('XML, GPX und Vorschaubild sind geschrieben. Das Video fehlt noch: Importiere den Ordner erst danach in Incyclist.', 'XML, GPX and preview image are written. The video is still missing: import the folder in Incyclist only after that.')}</Info>
         : <Info kind="good">{t('Fertig! In Incyclist den Ordner importieren.', 'Done! Import the folder in Incyclist.')}</Info>}
         {done.map(e => <div className="card" key={e.xml}><strong>{e.title}</strong><small>{km(e.distance)} · {num(e.ascent)} {t('hm', 'm up')} · {duration(e.duration)}</small>
+            {e.blurs !== undefined && <small>{e.blurs ? t(`${e.blurs} ${e.blurs === 1 ? 'Stelle' : 'Stellen'} unkenntlich`, `${e.blurs} ${e.blurs === 1 ? 'blur' : 'blurs'}`) : t('Gesichter nicht unkenntlich', 'Faces not blurred')}</small>}
             {e.missing && <small>{t('Es fehlt', 'Missing')}: {e.base}.mp4</small>}
             <button onClick={() => window.studio.reveal(e.xml)}>{t('Im Ordner zeigen', 'Show in folder')}</button></div>)}</>
 }
@@ -261,28 +265,31 @@ const TestStep = ({ candidate: c, plan }: Props) => {
         <ExportSettingsForm seconds={route?.duration} />
         {several && <div className="choice"><button className={only ? 'active' : ''} onClick={() => setAll(false)}>{t('Dieses Video', 'This video')}</button><button className={only ? '' : 'active'} onClick={() => setAll(true)}>{t(`Alle ${candidates.length} Videos`, `All ${candidates.length} videos`)}</button></div>}
         {!only && candidates.filter(o => o.id !== c.id).map(o => <OpenTasks key={o.id} candidate={o} />)}
-        {(route || !only) && <><ExportResult only={only} /><Foot><ExportButton only={only} /></Foot></>}
+        {(route || !only) && <><PrivacyLine only={only} /><ExportResult only={only} /><Foot><ExportButton only={only} /></Foot></>}
     </>
 }
 
-const STEPS: Record<Step, (p: Props) => React.ReactNode> = { range: RangeStep, stops: StopsStep, tasks: TasksStep, track: TrackStep, texts: TextsStep, meta: MetaStep, test: TestStep }
+const STEPS: Record<Step, (p: Props) => React.ReactNode> = { range: RangeStep, stops: StopsStep, tasks: TasksStep, track: TrackStep, texts: TextsStep, meta: MetaStep, privacy: PrivacyStep, test: TestStep }
 
 export const CandidateEditor = ({ candidate }: { candidate: Candidate }) => {
     const { step } = useStudio(), plan = usePlan(candidate), texts = useTexts(candidate, plan).open.length
+    const privacy = useStudio(hasPrivacy), faces = usePrivacyOpen(candidate)
     if (!plan) return null
     const steps: [Step, string, IconName][] = [
         ['range', t('Start/Ende', 'Start/end'), 'log-in'], ['stops', t('Schnitte', 'Cuts'), 'scissors'], ['tasks', t('Aufgaben', 'Tasks'), 'list-checks'],
-        ['track', t('Strecke', 'Track'), 'mountain'], ['texts', t('Texte', 'Texts'), 'message-square-text'], ['meta', t('Angaben', 'Details'), 'text-cursor-input'], ['test', 'Export', 'upload']
+        ['track', t('Strecke', 'Track'), 'mountain'], ['texts', t('Texte', 'Texts'), 'message-square-text'], ['meta', t('Angaben', 'Details'), 'text-cursor-input'],
+        ...privacy ? [['privacy', t('Privatsphäre', 'Privacy'), 'eye-off'] as [Step, string, IconName]] : [], ['test', 'Export', 'upload']
     ]
     const index = steps.findIndex(([id]) => id === step), following = steps[index + 1], Content = STEPS[step]
     return <>
         <Head>
             <div className="row head"><button className="ghost" onClick={showOverview}><Icon name="chevron-left" />{t('Alle Videos', 'All videos')}</button><h2 title={candidate.name}>{candidate.name}</h2></div>
-            <div className="steps-nav" role="tablist">{steps.map(([id, label, icon]) => <button key={id} role="tab" aria-selected={id === step} className={id === step ? 'active' : ''} onClick={() => setStep(id)}><Icon name={icon} />{label}
+            <div className={`steps-nav ${privacy ? 'two-rows' : ''}`} role="tablist">{steps.map(([id, label, icon]) => <button key={id} role="tab" aria-selected={id === step} className={id === step ? 'active' : ''} onClick={() => setStep(id)}><Icon name={icon} />{label}
                 {id === 'tasks' && plan.issues.length > 0 && <b className={`count ${plan.open.length ? '' : 'done'}`}>{plan.open.length || <Icon name="check" size={10} />}</b>}
-                {id === 'texts' && texts > 0 && <b className="count">{texts}</b>}</button>)}</div>
+                {id === 'texts' && texts > 0 && <b className="count">{texts}</b>}
+                {id === 'privacy' && faces.mark && <b className="count">!</b>}</button>)}</div>
         </Head>
         <Content key={step} candidate={candidate} plan={plan} />
-        {following && <Foot><button className={step === 'tasks' && plan.open.length ? '' : 'primary'} onClick={() => setStep(following[0])}>{t('Weiter', 'Next')}: {following[1]} →</button></Foot>}
+        {following && <Foot><button className={step === 'tasks' && plan.open.length || step === 'privacy' && faces.missing ? '' : 'primary'} onClick={() => setStep(following[0])}>{t('Weiter', 'Next')}: {following[1]} →</button></Foot>}
     </>
 }

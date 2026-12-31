@@ -1,3 +1,4 @@
+import { blurKey } from './privacy'
 import type { Fps, Piece } from './route'
 import type { ExportRecord, ExportSettings } from './types'
 
@@ -7,7 +8,7 @@ const fileName = (file: string) => file.split(/[\\/]/).at(-1)!
 export const videoKey = (pieces: Piece[], fps: Fps, s: ExportSettings): string => [
     `${fps.num}/${fps.den}`, s.codec, s.height, s.mode === 'bitrate' ? `${s.bitrate}M` : `crf${s.crf}`, s.encoder, s.encoder === 'software' ? s.speed : '', s.cropTo16x9 ? '16:9' : '',
     // less than a frame is not a change
-    ...pieces.map(p => `${fileName(p.path)}@${p.start.toFixed(2)}+${p.frames}`)
+    ...pieces.map(p => `${fileName(p.path)}@${p.start.toFixed(2)}+${p.frames}${p.blurs ? `~${blurKey(p.blurs)}` : ''}`)
 ].join(' ')
 
 /** The pieces as they are in a video that was encoded: some can be shorter than planned, or missing */

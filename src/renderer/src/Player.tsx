@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { locate } from '../../core/job'
 import { keptIntervals } from '../../core/suggest'
 import { gradientAt } from '../../core/track'
+import { BlurPreview } from './BlurPreview'
 import { clock, num, t } from './i18n'
 import { Icon } from './Icon'
 import { openPlaceMenu } from './Menu'
@@ -14,6 +15,8 @@ export const Player = () => {
     const video = useRef<HTMLVideoElement>(null)
     /** the time the player has set itself: no seek needed */
     const reported = useRef(0)
+
+    const [size, setSize] = useState({ width: 0, height: 0 })
 
     const location = locate(placements, time)
     const source = location && media[location.chapter.path]
@@ -72,7 +75,8 @@ export const Player = () => {
 
     return <section className="player">
         <div className="screen" onContextMenu={e => { e.preventDefault(); if (track && tab === 'candidates' && !testing) openPlaceMenu(e, time, true) }}>
-            <video ref={video} muted playsInline preload="auto" style={{ visibility: location && source?.url ? 'visible' : 'hidden' }} />
+            <video ref={video} muted playsInline preload="auto" onLoadedMetadata={e => setSize({ width: e.currentTarget.videoWidth, height: e.currentTarget.videoHeight })} style={{ visibility: location && source?.url ? 'visible' : 'hidden' }} />
+            {location && source?.url && candidate && <BlurPreview file={location.chapter.path} at={location.time} {...size} />}
             {!location && <p className="overlay">{placements.length ? t('Kamera war hier aus', 'Camera was off here') : t('Noch keine Aufnahme geladen', 'No recording loaded yet')}</p>}
             {location && !source?.url && <p className="overlay">{source?.error ?? (noFfmpeg ? t('Die Vorschau braucht ffmpeg', 'The preview needs ffmpeg') : `${t('Vorschau wird erstellt', 'Creating the preview')} … ${num((source?.progress ?? 0) * 100)} %`)}</p>}
             {candidate && (step === 'texts' || testing) && <TextPreview candidate={candidate} playing={playing} />}

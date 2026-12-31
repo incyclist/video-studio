@@ -3,7 +3,7 @@
  * and, if available, the public GoPro samples (github.com/gopro/gpmf-parser/samples) in testdata/gopro.
  */
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
@@ -11,7 +11,7 @@ import ffmpeg from 'ffmpeg-static'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { distanceBetween } from '../src/core/geo'
 import { parseGpx } from '../src/core/gpx'
-import { createExportJob } from '../src/core/job'
+import { createExportJob, createQuickJob } from '../src/core/job'
 import { projectOfRoute } from '../src/core/routeImport'
 import { suggestCandidates, suggestCuts } from '../src/core/suggest'
 import { autoSync, placeRecordings } from '../src/core/sync'
@@ -19,6 +19,7 @@ import { buildTrack } from '../src/core/track'
 import { defaultProject, type Project } from '../src/core/types'
 import { exportCandidates, type ExportedRoute } from '../src/main/exporter'
 import { setFfmpegPath } from '../src/main/ffmpeg'
+import { exportQuick } from '../src/main/quick'
 import { readRouteFiles } from '../src/main/routeFiles'
 import { createProxy, expandFolders, measureMotion, readCopyright, readVideoInfo, scanVideos } from '../src/main/media'
 // @ts-expect-error plain JavaScript, shared with the generator script
@@ -208,6 +209,31 @@ describe.skipIf(!existsSync(path.join(data, 'truth.json')))('simulated ride', ()
         rmSync(dir, { recursive: true })
         expect(readFileSync((await copy(project.rights)).video).equals(before)).toBe(true)
         expect(readFileSync(old.video).equals(before)).toBe(true)
+    }, 60_000)
+
+    test('quick preview: small, with its own names, replaced by the next one', async () => {
+        const root = path.join(out, 'quick'), id = project.candidates[0].id, track = buildTrack(parseGpx(readFileSync(path.join(data, 'activity_garmin.gpx'), 'utf8')).points, project.track)
+        // the small version that the camera writes
+        const lrv = path.join(out, 'GL.LRV'), chapter = placements[0].rec.chapters[0]
+        execFileSync(ffmpeg as unknown as string, ['-v', 'error', '-i', chapter.path, '-vf', 'scale=-2:240', '-an', '-c:v', 'libx264', '-preset', 'ultrafast', '-f', 'mp4', lrv])
+        const withLrv = placements.map((p, i) => i ? p : { ...p, rec: { ...p.rec, chapters: p.rec.chapters.map((c, k) => k ? c : { ...c, lrv }) } })
+        const quick = async (name: string) => {
+            const job = createQuickJob({ ...project, candidates: project.candidates.map(c => c.id === id ? { ...c, name } : c) }, withLrv, track, id)
+            expect(job.items[0].pieces.some(p => p.path === lrv)).toBe(true)
+            expect(job.items[0].preview.path).not.toBe(lrv)
+            return (await exportQuick(job, root, () => {}))[0]
+        }
+        const first = await quick('Alt'), folder = path.dirname(first.xml)
+        writeFileSync(path.join(folder, 'note.txt'), 'of the user')
+        const route = await quick('Neu')
+        expect(readdirSync(folder).sort()).toEqual(['DE_Neu_quick.gpx', 'DE_Neu_quick.mp4', 'DE_Neu_quick.xml', 'DE_Neu_quick_preview.jpg', 'note.txt'])
+        expect(readdirSync(root)).toHaveLength(1)
+        expect((await readVideoInfo(route.video)).video!.height).toBeLessThanOrEqual(480)
+        const full = routes.find(r => r.id === id)!, [a, b] = [await importRoute(full.xml), await importRoute(route.xml)]
+        expect(b.data).toMatchObject({ id, title: 'Neu (Preview)' })
+        expect(route.duration).toBeCloseTo(full.duration, 1)
+        expect(Math.abs(b.data.distance / a.data.distance - 1)).toBeLessThan(0.01)
+        expect(b.details.infoTexts).toEqual(a.details.infoTexts)
     }, 60_000)
 
     test('position in the route fits to the picture for the whole video', async () => {

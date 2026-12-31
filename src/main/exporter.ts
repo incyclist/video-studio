@@ -46,6 +46,8 @@ export interface ExportItem {
 
 export interface ExportJob {
     dir: string
+    /** a quick preview, see `createQuickJob` */
+    quick?: boolean
     settings: ExportSettings
     items: ExportItem[]
     /** are never overwritten */
@@ -74,7 +76,7 @@ const name = (s: ExportSettings) => s.codec === 'h265' ? 'hevc' : 'h264'
 
 const HARDWARE: EncoderArgs[] = [
     s => ['-c:v', `${name(s)}_videotoolbox`, ...(s.mode === 'bitrate' ? rate(s) : ['-q:v', String(110 - 2 * s.crf)]), '-allow_sw', '0'],
-    s => ['-c:v', `${name(s)}_nvenc`, '-preset', 'p5', '-rc', 'vbr', ...(s.mode === 'bitrate' ? rate(s) : ['-cq', String(s.crf + 1), '-b:v', '0'])],
+    s => ['-c:v', `${name(s)}_nvenc`, '-preset', s.speed === 'ultrafast' ? 'p1' : 'p5', '-rc', 'vbr', ...(s.mode === 'bitrate' ? rate(s) : ['-cq', String(s.crf + 1), '-b:v', '0'])],
     s => ['-c:v', `${name(s)}_qsv`, ...(s.mode === 'bitrate' ? rate(s) : ['-global_quality', String(s.crf + 1)])],
     s => ['-c:v', `${name(s)}_amf`, ...(s.mode === 'bitrate' ? ['-rc', 'vbr_peak', ...rate(s)] : ['-rc', 'cqp', '-qp_i', String(s.crf), '-qp_p', String(s.crf + 2)])]
 ]
@@ -98,7 +100,7 @@ const chooseEncoder = async (settings: ExportSettings, signal?: AbortSignal): Pr
 
 const filters = (s: ExportSettings) => [
     ...(s.cropTo16x9 ? [PREVIEW_CROP] : []),
-    `scale=-2:'${s.height ? `min(${s.height},ih)` : 'trunc(ih/2)*2'}':flags=lanczos:out_range=tv`, 'setsar=1', 'format=yuv420p'
+    `scale=-2:'${s.height ? `min(${s.height},ih)` : 'trunc(ih/2)*2'}':flags=${s.speed === 'ultrafast' ? 'fast_bilinear' : 'lanczos'}:out_range=tv`, 'setsar=1', 'format=yuv420p'
 ]
 
 /** what `filters` makes of the height */
@@ -128,7 +130,7 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
         catch (err) { throw signal?.aborted ? new CancelledError() : new Error(`"${item.title}": ${(err as Error).message}`) }
     }
     const encoder = job.items.some(isEncoded) ? await chooseEncoder(settings, signal) : []
-    await mkdir(job.dir, { recursive: true })
+    for (const dir of [job.dir, ...job.items.map(dirOf)]) await mkdir(dir, { recursive: true })
     const temp = path.join(job.dir, `.incyclist-export-${process.pid}-${Date.now()}`)
     await mkdir(temp)
     const results: ExportedRoute[] = [], written = new Set<string>()

@@ -145,6 +145,7 @@ nav button.active, nav button.active:hover:not(:disabled) { background: none; co
 .moments { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .moments button { display: grid; gap: 2px; padding: 0 0 3px; overflow: hidden; font-size: 12px; }
 .box-card .primary { min-width: 80px; }
+.foot .quick { margin-top: 8px; }
 .foot-note { margin: 8px 0 0; font-size: 12px; }
 .exporting { display: grid; gap: 6px; }
 .panel { overflow: hidden auto; scrollbar-gutter: stable; padding: 14px; flex: 1; }

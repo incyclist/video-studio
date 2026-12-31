@@ -15,11 +15,12 @@ import type { FilePart } from '../core/privacy'
 import { followBox, measureSearch, searchHeads, workerFile } from './faceSearch'
 import { CancelledError, ffmpegPath, isFfmpegRunning, setFfmpegPath, stopFfmpeg } from './ffmpeg'
 import { FfmpegSetup, programFolder, usualPlaces } from './ffmpegSetup'
-import { exportCandidates, type ExportJob } from './exporter'
+import { exportCandidates, type ExportedRoute, type ExportJob, type ExportProgress } from './exporter'
 import { registerAppImage } from './linuxEntry'
 import { type MenuState, setMenu } from './menu'
 import { createProxy, expandFolders, measureMotion, previewsEnded, readVideoInfo, scanVideos } from './media'
 import { detailPicture, previewPicture } from './picture'
+import { exportQuick } from './quick'
 import { readRouteFiles } from './routeFiles'
 import { findRoads } from './roads'
 import { terrainElevations } from './terrain'
@@ -36,6 +37,8 @@ let following: AbortController | undefined
 /** the user interface can only play files that have been opened by the user */
 const playable = new Set<string>()
 const userFile = (...parts: string[]) => path.join(app.getPath('userData'), ...parts)
+/** the user has to find it: Incyclist imports the route from there */
+const quickFolder = () => path.join(app.getPath('videos'), 'Incyclist Video Studio', 'Quick preview')
 let autosaved: Autosave | undefined
 let setup: FfmpegSetup | undefined
 /** ffmpeg is not part of the app. During development there is one for the tests. */
@@ -120,7 +123,8 @@ const follow = async (task: FilePart & { box: PathPoint }) => {
 const startExport = async (job: ExportJob) => {
     if (exporting) throw new Error('An export is already running')
     exporting = new AbortController()
-    try { return await exportCandidates(job, p => window?.webContents.send('export-progress', p), exporting.signal, r => window?.webContents.send('exported', r)) }
+    const progress = (p: ExportProgress) => window?.webContents.send('export-progress', p), route = (r: ExportedRoute) => window?.webContents.send('exported', r)
+    try { return await (job.quick ? exportQuick(job, quickFolder(), progress, exporting.signal, route) : exportCandidates(job, progress, exporting.signal, route)) }
     catch (err) {
         if (err instanceof CancelledError) return undefined
         throw err

@@ -4,7 +4,7 @@ import { lacksH265 } from '../../core/ffmpegGuide'
 import { parseGpx } from '../../core/gpx'
 import type { AddonProblem, AddonState } from '../../core/addon'
 import { headAt, pictureTime } from '../../core/heads'
-import { createExportJob, exportedFiles, fileTime, isEncoded, locate, planCandidate, rideTime, visibleParts } from '../../core/job'
+import { createExportJob, createQuickJob, exportedFiles, fileTime, isEncoded, locate, planCandidate, rideTime, visibleParts } from '../../core/job'
 import { type Issue, listIssues, reopen, solve } from '../../core/issues'
 import { type Preset, readPresets, sameSettings, STANDARD } from '../../core/presets'
 import { estimateSize, neededSpace, sumSizes } from '../../core/size'
@@ -92,6 +92,8 @@ interface State {
     exportProgress?: ExportProgress & { total: number, since: number }
     /** by id of the candidate */
     exported: Record<string, ExportedRoute & { blurs?: number }>
+    /** quick previews since the last change */
+    quick: Record<string, ExportedRoute>
     /** export settings of the user, for all projects */
     presets: Preset[]
     defaultPreset?: string
@@ -131,7 +133,7 @@ interface State {
 const initial = (): State => ({
     project: defaultProject(), recordings: [], points: [], rideName: '', media: {}, placements: [], time: 0, playing: false, skipCuts: true,
     view: { t0: 0, t1: 1 }, tab: 'files', step: 'stops', activeId: undefined, chosenId: undefined, opened: [], cutEdge: undefined, textId: undefined, draft: undefined, textLang: undefined, holder: undefined, licenceText: undefined, tool: 'select', speed: 1, analysing: 0, messages: [], undoStack: [], redoStack: [], file: undefined, saved: undefined, terrain: undefined, track: undefined,
-    syncInfo: undefined, selection: undefined, selectedId: undefined, busy: undefined, cancel: undefined, exportProgress: undefined, exported: {}, issueId: undefined, presets: [], defaultPreset: undefined, menu: undefined, started: undefined, unfinished: undefined, backups: [], ffmpeg: undefined, ffmpegDialog: false,
+    syncInfo: undefined, selection: undefined, selectedId: undefined, busy: undefined, cancel: undefined, exportProgress: undefined, exported: {}, quick: {}, issueId: undefined, presets: [], defaultPreset: undefined, menu: undefined, started: undefined, unfinished: undefined, backups: [], ffmpeg: undefined, ffmpegDialog: false,
     addon: undefined, addonDialog: false, addonLoad: undefined, addonProblem: undefined, search: undefined, searchFailed: undefined, unreadable: [], box: undefined, following: false, lost: undefined
 })
 
@@ -234,7 +236,7 @@ export const edit = (change: Partial<Project>, group?: string) => {
     const before = get().project
     const merged = group !== undefined && group === lastGroup
     lastGroup = group
-    set(s => ({ project: { ...before, ...change }, undoStack: merged ? s.undoStack : [...s.undoStack.slice(-99), before], redoStack: [], exported: {} }))
+    set(s => ({ project: { ...before, ...change }, undoStack: merged ? s.undoStack : [...s.undoStack.slice(-99), before], redoStack: [], exported: {}, quick: {} }))
     refresh(before)
     if (!automatic || !autosaveOrigin) saveSoon()
 }
@@ -253,7 +255,7 @@ const step = (from: 'undoStack' | 'redoStack', to: 'undoStack' | 'redoStack') =>
         ...target, videoFiles: project.videoFiles, gpxFile: project.gpxFile, exports: project.exports, created: project.created,
         privacy: withCorrections(project.privacy, target.privacy)
     }
-    set(s => ({ project: next, selectedId: undefined, exported: {}, [from]: s[from].slice(0, -1), [to]: [...s[to], project] }))
+    set(s => ({ project: next, selectedId: undefined, exported: {}, quick: {}, [from]: s[from].slice(0, -1), [to]: [...s[to], project] }))
     refresh(project)
     saveSoon()
     if (!next.candidates.some(c => c.id === get().activeId)) set({ activeId: undefined, cutEdge: undefined })
@@ -1133,14 +1135,42 @@ export const exportStates = async (): Promise<Record<string, ExportState>> => {
 /** while an export is running */
 let remember: ((route: ExportedRoute) => void) | undefined
 
+const checkCountry = (project: Project, only?: string) => {
+    const wrong = project.candidates.find(c => (only ? c.id === only : c.enabled) && !/^([A-Z]{2})?$/.test(c.country))
+    if (wrong) throw new Error(`"${wrong.name}": ${t('Das Land muss aus zwei Buchstaben bestehen, z.B. DE', 'The country must have two letters, e.g. DE')}`)
+}
+
+const startProgress = (total: number) => {
+    set({ exportProgress: { item: 0, step: 'video', progress: 0, overall: 0, bytes: 0, total, since: Date.now() }, playing: false })
+    // it goes on afterwards
+    if (get().search) void window.studio.stopSearch()
+}
+
+/** A small version to watch in Incyclist before the long export. It asks nothing and does not count as an export */
+export const runQuick = (only?: string) => guarded(undefined, async () => {
+    const { project, placements, track } = get()
+    if (!track) return
+    if ((await loadFfmpeg()).state !== 'ok') { openFfmpegSetup(); return }
+    checkCountry(project, only)
+    const job = createQuickJob(project, placements, track, only)
+    startProgress(job.items.length)
+    // changed meanwhile: it does not show the videos as they are now
+    remember = route => { if (get().project === project) set(s => ({ quick: { ...s.quick, [route.id]: route } })) }
+    try {
+        const done = await window.studio.export(job)
+        done?.forEach(remember)
+        if (done?.length) notify(done.length === 1 ? t('Schnellvorschau fertig.', 'Quick preview ready.') : t(`${done.length} Schnellvorschauen fertig.`, `${done.length} quick previews ready.`), true, { label: t('Im Ordner zeigen', 'Show in folder'), run: () => window.studio.reveal(done[0].xml) })
+    }
+    finally { remember = undefined; set({ exportProgress: undefined }) }
+})
+
 /** All candidates, or only one. `save`: only the description has changed, the files stay where they are */
 export const runExport = (only?: string, save = false) => guarded(undefined, async () => {
     const { project, placements, track } = get()
     if (!track) return
     const ffmpeg = await loadFfmpeg()
     if (ffmpeg.state !== 'ok') { openFfmpegSetup(); return }
-    const wrong = project.candidates.find(c => (only ? c.id === only : c.enabled) && !/^([A-Z]{2})?$/.test(c.country))
-    if (wrong) throw new Error(`"${wrong.name}": ${t('Das Land muss aus zwei Buchstaben bestehen, z.B. DE', 'The country must have two letters, e.g. DE')}`)
+    checkCountry(project, only)
     const states = await exportStates(), ready = Object.keys(states).filter(id => states[id] === 'ready')
     // the files can have disappeared a moment ago
     save &&= project.candidates.every(c => only && c.id !== only || ready.includes(c.id))
@@ -1157,9 +1187,7 @@ export const runExport = (only?: string, save = false) => guarded(undefined, asy
     const found = await findVideos(plan), job = foreign.length ? plan : await confirmExport(plan, found, dir && await window.studio.freeSpace(dir).catch(() => undefined) || undefined)
     if (!job) return
     if (job.items.some(isEncoded) && project.exportSettings.codec === 'h265' && lacksH265(ffmpeg)) throw new Error(t('Dieses ffmpeg kann kein H.265 schreiben. Bitte H.264 in den Exporteinstellungen wählen.', 'This ffmpeg cannot write H.265. Please choose H.264 in the export settings.'))
-    set({ exportProgress: { item: 0, step: 'video', progress: 0, overall: 0, bytes: 0, total: job.items.length, since: Date.now() }, playing: false })
-    // it goes on afterwards
-    if (get().search) void window.studio.stopSearch()
+    startProgress(job.items.length)
     // at once for every video: the finished ones are not encoded again after the others were cancelled
     const visible = hasPrivacy(get()), blurred = Object.fromEntries(job.items.map(i => [i.id, privacyOf(project.candidates.find(c => c.id === i.id)!).blurred]))
     remember = route => {

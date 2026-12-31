@@ -328,6 +328,17 @@ await withApp(async ({ app, page, temp, out, shot, check, canvas, answer, decide
     check(await distance() !== far, `click in the profile: ${far} -> ${await distance()}`)
 
     check(await button('Dieses Video exportieren').count() === 1, 'exports the open video')
+    // quick preview: nothing is asked, the project stays as it is
+    const videos = path.join(temp, 'videos')
+    await app.evaluate(({ app }, dir) => app.setPath('videos', dir), videos)
+    await decide(0)
+    await button('Schnellvorschau').click()
+    await page.getByText('Schnellvorschau fertig: ').waitFor({ timeout: 60_000 })
+    await page.getByText('Schnellvorschau fertig: ').scrollIntoViewIfNeeded()
+    await shot('11a-quick')
+    const quickFiles = readdirSync(videos, { recursive: true }).filter(f => /\.\w+$/.test(f)).map(f => path.basename(f)).sort()
+    check(JSON.stringify(quickFiles) === '["DE_Lahn_Ohm_quick.gpx","DE_Lahn_Ohm_quick.mp4","DE_Lahn_Ohm_quick.xml","DE_Lahn_Ohm_quick_preview.jpg"]', `quick preview: ${quickFiles.join(', ')}`)
+    check(!(await questions()).length && !(await project()).exports && await button('Dieses Video exportieren').count() === 1, 'it asks nothing and is no export')
     await page.locator('.choice').getByRole('button', { name: 'Alle 2 Videos' }).click()
     await page.getByLabel('Vorlage', { exact: true }).selectOption('small')
     await page.locator('summary', { hasText: 'Einstellungen anpassen' }).click()

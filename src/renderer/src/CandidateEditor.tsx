@@ -9,7 +9,7 @@ import { Foot, Head } from './Frame'
 import { clock, duration, fileSize, km, num, roughly, t } from './i18n'
 import { Icon, type IconName } from './Icon'
 import {
-    addCorrection, chainAll, countryAt, currentSample, edit, endGroup, exportStates, hasPrivacy, loadFfmpeg, loadTerrain, markClimbHere, matchToRoad, notify, openCandidate, openFfmpegSetup, removeItem, removeRoadChoice, runExport, seek, setEdge, setMarker, setStep, showOverview, showRange, sinceZero, splitCandidate, type Step,
+    addCorrection, chainAll, countryAt, currentSample, edit, endGroup, exportStates, hasPrivacy, loadFfmpeg, loadTerrain, markClimbHere, matchToRoad, notify, openCandidate, openFfmpegSetup, removeItem, removeRoadChoice, runExport, runQuick, seek, setEdge, setMarker, setStep, showOverview, showRange, sinceZero, splitCandidate, type Step,
     suggestNewCuts, toggleCut, updateCandidate, useStudio
 } from './store'
 import { RightsFields } from './Rights'
@@ -244,6 +244,17 @@ export const ExportResult = ({ only }: { only?: string }) => {
             <button onClick={() => window.studio.reveal(e.xml)}>{t('Im Ordner zeigen', 'Show in folder')}</button></div>)}</>
 }
 
+const QuickButton = ({ only }: { only?: string }) => useStudio(s => s.exportProgress) ? null :
+    <button className="quick" title={t('Klein (480p) und schnell berechnet, um das Ergebnis vor dem Export in Incyclist anzusehen', 'Small (480p) and created fast, to see the result in Incyclist before the export')} onClick={() => runQuick(only)}><Icon name="play" />{only ? t('Schnellvorschau', 'Quick preview') : t('Schnellvorschau aller Videos', 'Quick preview of all videos')}</button>
+
+const QuickResult = ({ only }: { only?: string }) => {
+    const { exportProgress, quick } = useStudio(), done = Object.values(quick).filter(e => !only || e.id === only)
+    if (exportProgress || !done.length) return null
+    return <><Info kind="good">{t('Schnellvorschau fertig: Importiere sie in Incyclist. Die nächste ersetzt sie.', 'Quick preview ready: import it in Incyclist. The next one replaces it.')}</Info>
+        {done.map(e => <div className="card" key={e.xml}><strong>{e.title}</strong><small>480p · {duration(e.duration)} · {fileSize(e.size)}</small>
+            <button onClick={() => window.studio.reveal(e.xml)}>{t('Im Ordner zeigen', 'Show in folder')}</button></div>)}</>
+}
+
 /** another video that is not finished */
 const OpenTasks = ({ candidate: c }: { candidate: Candidate }) => {
     const open = usePlan(c)?.open.length
@@ -268,7 +279,7 @@ const TestStep = ({ candidate: c, plan }: Props) => {
         <ExportSettingsForm seconds={route?.duration} />
         {several && <div className="choice"><button className={only ? 'active' : ''} onClick={() => setAll(false)}>{t('Dieses Video', 'This video')}</button><button className={only ? '' : 'active'} onClick={() => setAll(true)}>{t(`Alle ${candidates.length} Videos`, `All ${candidates.length} videos`)}</button></div>}
         {!only && candidates.filter(o => o.id !== c.id).map(o => <OpenTasks key={o.id} candidate={o} />)}
-        {(route || !only) && <><PrivacyLine only={only} /><ExportResult only={only} /><Foot><ExportButton only={only} /></Foot></>}
+        {(route || !only) && <><PrivacyLine only={only} /><ExportResult only={only} /><QuickResult only={only} /><Foot><ExportButton only={only} /><QuickButton only={only} /></Foot></>}
     </>
 }
 

@@ -53,6 +53,11 @@ There you see how long a search takes on your computer, about as long as the vid
 Only what ends up in the video is searched. Heads with a visible face are followed and blurred in the preview, in the export and in the preview image from the film.
 The results are saved in the project. If you change start, end or cuts, only the rest has to be searched. One switch turns the blur on or off for the whole project.
 
+Everything found is blurred, and you can look through it: small pictures of all places are listed, `N` and `Shift+N` jump from one to the next. `×` stops blurring a place that is not a face.
+If a face was missed, right-click it in the picture and choose *Blur here* (or press `B`), drag the box over the head and press *Done*. The app follows it up to 10 seconds in both directions.
+Check start and end then: *Starts here* and *Ends here* change them, and a box that is wrong at some place can be moved there. This also works for a number plate, and without a search.
+Your changes are kept when you search again.
+
 **Faces can be missed**, for example small, dark or half hidden ones. Watch the video before you share it: you are responsible for what you publish.
 The search runs on your computer, the recordings are not changed or uploaded. Imported preview images are not blurred.
 
@@ -65,7 +70,7 @@ Every change is saved automatically. If you begin something else, the last five 
 
 Import the exported folder in Incyclist.
 
-Keys: `Space` play, `←`/`→` 1 s (`Shift` 10 s, `Alt` 1 frame), `I`/`O` start/end of a video (*Choose videos*) or of the selection (*Edit*), `X` cut out, `S` new video from the selection, `T` add an info text (*Edit*), `Ctrl/Cmd+Z` undo.
+Keys: `Space` play, `←`/`→` 1 s (`Shift` 10 s, `Alt` 1 frame), `I`/`O` start/end of a video (*Choose videos*) or of the selection (*Edit*), `X` cut out, `S` new video from the selection, `T` add an info text (*Edit*), `N`/`Shift+N` next/previous blur and `B` blur here (*Privacy*), `Ctrl/Cmd+Z` undo.
 
 The installers are not signed. macOS: after the first attempt to open the app, allow it in *System Settings → Privacy & Security*.
 Windows: *More info → Run anyway*. Linux: make the AppImage executable. At every start it

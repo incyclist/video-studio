@@ -10,7 +10,7 @@ import { CandidatesPanel, FilesPanel, SyncPanel } from './Panels'
 import { Player } from './Player'
 import { PrivacyDialog } from './Privacy'
 import { ProfileView } from './ProfileView'
-import { addCandidate, addCut, addFiles, addTextHere, cancelCut, closeFfmpegSetup, deleteSelected, dismiss, endHere, explainCutting, isEditing, listenToMain, loadAddon, loadFfmpeg, loadPresets, loadUnfinished, newProject, openAddonDialog, openFfmpegSetup, openProject, openRoute, redo, saveProject, seek, setFfmpeg, startHere, type Tab, undo, useStudio } from './store'
+import { addCandidate, addCut, addFiles, addTextHere, blurHere, cancelBox, cancelCut, cancelFollow, closeFfmpegSetup, deleteSelected, dismiss, endHere, explainCutting, followBox, isEditing, listenToMain, loadAddon, loadFfmpeg, loadPresets, loadUnfinished, newProject, nextFind, openAddonDialog, openFfmpegSetup, openProject, openRoute, redo, saveProject, seek, setFfmpeg, startHere, type Tab, undo, useStudio } from './store'
 import { Timeline } from './Timeline'
 
 const PANELS: Record<Tab, () => React.ReactNode> = { files: FilesPanel, sync: SyncPanel, candidates: CandidatesPanel }
@@ -18,7 +18,7 @@ const PANELS: Record<Tab, () => React.ReactNode> = { files: FilesPanel, sync: Sy
 const onKey = (e: KeyboardEvent) => {
     const target = e.target as HTMLElement
     const typing = target.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select')
-    const { time, playing, selection, selectedId, tab, tool, cutEdge } = useStudio.getState(), editing = isEditing(), overview = tab === 'candidates' && !editing
+    const { time, playing, selection, selectedId, tab, tool, cutEdge, step, box, following } = useStudio.getState(), editing = isEditing(), privacy = editing && step === 'privacy', overview = tab === 'candidates' && !editing
     const ctrl = e.ctrlKey || e.metaKey, key = e.key.toLowerCase()
     if (ctrl && key === 's') { e.preventDefault(); void saveProject(); return }
     // nothing behind an open dialog
@@ -36,7 +36,9 @@ const onKey = (e: KeyboardEvent) => {
             t: () => addTextHere(),
             delete: deleteSelected,
             backspace: deleteSelected,
-            escape: () => cutEdge ? cancelCut() : useStudio.setState(selection || selectedId || tool !== 'select' ? { selection: undefined, selectedId: undefined, tool: 'select' } : { started: undefined })
+            ...privacy ? { n: () => nextFind(e.shiftKey ? -1 : 1), b: () => blurHere() } : {},
+            ...privacy && box && !target.matches('button') ? { enter: () => void followBox() } : {},
+            escape: () => privacy && following ? cancelFollow() : privacy && box ? cancelBox() : cutEdge ? cancelCut() : useStudio.setState(selection || selectedId || tool !== 'select' ? { selection: undefined, selectedId: undefined, tool: 'select' } : { started: undefined })
         }
     if (actions[key]) { e.preventDefault(); actions[key]() }
 }

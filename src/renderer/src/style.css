@@ -207,7 +207,6 @@ h3.with-icon { display: flex; align-items: center; gap: 8px; font-size: var(--fs
 .card.text .closed { display: flex; justify-content: flex-start; gap: 12px; padding: 0; background: none; border: 0; text-align: left; }
 .card.text .closed span { display: grid; min-width: 0; }
 .card.text time { font-variant-numeric: tabular-nums; min-width: 34px; }
-.card.text .licence { flex: 1; min-width: 0; }
 .card.text .language { display: flex; align-items: center; gap: 8px; }
 .card.text .language input { width: 150px; margin: 0; }
 .check { align-items: center; }

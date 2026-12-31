@@ -25,6 +25,15 @@ const withFile = async <T>(file: string, fn: (src: ByteSource) => Promise<T>): P
 
 export const readVideoInfo = (file: string): Promise<Mp4Info> => withFile(file, readMp4)
 
+/** who owns it, as it is written in the file */
+export const readCopyright = async (file: string, signal?: AbortSignal): Promise<string | undefined> => {
+    const chunks: Buffer[] = []
+    await runFfmpeg(['-i', file, '-f', 'ffmetadata', 'pipe:1'], { signal, onData: c => chunks.push(c) })
+    // only the part for the whole file, = ; # and \ are escaped
+    const [head] = Buffer.concat(chunks).toString('utf8').split(/^\[/m)
+    return /^copyright=(.*)$/m.exec(head)?.[1].replaceAll(/\\(.)/g, '$1') || undefined
+}
+
 const findLrv = async (file: string, duration: number): Promise<string | undefined> => {
     for (const name of lrvNames(file)) {
         if (name === file) continue

@@ -12,7 +12,7 @@ import { ICONS } from './Icon'
 import { openCutMenu, openPlaceMenu, openTextMenu } from './Menu'
 import { isEmpty } from '../../core/texts'
 import { firstLine } from './Texts'
-import { activeCandidate, addCorrection, currentSample, matchTime, openText, seek, toggleCut, useStudio } from './store'
+import { activeCandidate, addCorrection, currentSample, matchTime, openText, openTexts, seek, toggleCut, useStudio } from './store'
 
 /** what a stop is, where it cannot be changed */
 export const cutNote = (c: Cut) => {
@@ -102,12 +102,12 @@ export const MapView = () => {
             const s = currentSample(track, r.t)!
             L.marker([s.lat, s.lng], { interactive: false, icon: L.divIcon({ className: 'reference', html: `<svg viewBox="0 0 24 24"><path d="${ICONS['map-pin']}" /></svg>`, iconSize: [26, 26], iconAnchor: [13, 24] }) }).addTo(group)
         }
-        if (scope && step === 'texts') for (const x of project.infoTexts.filter(x => visible({ t0: x.t, t1: x.t }) && !isEmpty(x.text))) {
+        if (scope && step === 'texts') for (const x of openTexts().filter(x => visible({ t0: x.t, t1: x.t }) && !isEmpty(x.text))) {
             const s = currentSample(track, x.t)!
             L.marker([s.lat, s.lng], { title: firstLine(x.text), icon: L.divIcon({ className: `text-mark ${x.id === textId ? 'selected' : ''}`, iconSize: [22, 18], html: '<svg viewBox="0 0 22 18"><path d="M5 5.5h12M5 9h12M5 12.5h8" /></svg>' }) })
                 .on('click', () => openText(x.id)).on('contextmenu', e => openTextMenu(e.originalEvent, x.id, firstLine(x.text))).addTo(group)
         }
-    }, [track, points, placements, project.infoTexts, step, textId, project.candidates, project.cuts, project.sync.references, selection, showRaw, tab, activeId, chosenId, otherRoad])
+    }, [track, points, placements, project.infoTexts, project.rights, step, textId, project.candidates, project.cuts, project.sync.references, selection, showRaw, tab, activeId, chosenId, otherRoad])
 
     // both roads have to be visible
     useEffect(() => { if (otherRoad) map.current!.fitBounds(L.latLngBounds(otherRoad), { padding: [60, 60], maxZoom: 18, animate: false }) }, [otherRoad])

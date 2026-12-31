@@ -2,10 +2,11 @@ import { distanceBetween } from './geo'
 import { asArray, parseXml } from './gpx'
 import { planCandidate } from './job'
 import { recordedVideo, videoKey } from './reuse'
+import { readRights, rightsText, yearsOf } from './rights'
 import { newCandidate, newId } from './suggest'
 import { placeRecordings } from './sync'
 import { buildTrack } from './track'
-import type { Candidate, ExportRecord, ImportedVideo, InfoText, Project, Recording, RoutePart, TrackPoint, Translations } from './types'
+import type { Candidate, ExportRecord, ImportedVideo, InfoText, Project, Recording, Rights, RoutePart, TrackPoint, Translations } from './types'
 
 /** Reads a video route of Incyclist, so that it can be improved. Times and distances follow the rules of Incyclist, see `buildRoute`. */
 
@@ -34,6 +35,11 @@ export interface RouteFile {
     /** metres */
     texts: { distance: number, text: Translations }[]
     segments: { name: string, start: number, end: number }[]
+    rights?: Rights
+    /** first year of the copyright */
+    created?: number
+    /** last one */
+    updated?: number
 }
 
 const seconds = (time: string) => time.split(':').reduce((s, p) => s * 60 + Number(p), 0)
@@ -58,7 +64,8 @@ export const parseRouteFile = (xml: string): RouteFile => {
         duration: frames > 0 && fps > 0 ? frames / fps : Number(text('duration')) || undefined,
         elevationShift: Math.max(0, Math.round(Number(text('elevation-shift')) || 0)),
         texts: asArray<any>(r.informations?.information).map(({ distance, ...text }) => ({ distance: Number(distance), text: Object.fromEntries(Object.entries<string>(text).map(([l, v]) => [l, v.replaceAll('\\n', '\n')])) })).filter(x => Number.isFinite(x.distance)),
-        segments: asArray<any>(r.segments?.segment).map(s => ({ name: String(s.name ?? ''), start: Number(s.start), end: Number(s.end) })).filter(s => s.end > s.start)
+        segments: asArray<any>(r.segments?.segment).map(s => ({ name: String(s.name ?? ''), start: Number(s.start), end: Number(s.end) })).filter(s => s.end > s.start),
+        ...readRights(text), updated: Number(/\d{4}$/.exec(text('copyright-years') ?? '')?.[0]) || undefined
     }
 }
 
@@ -138,15 +145,25 @@ export const importRoute = (route: RouteFile, gpx: string, video: { duration: nu
     }
     const title = choose(route.title), description = choose(route.description)
     const parts: RoutePart[] = route.segments.map(s => ({ id: newId(), name: s.name, t0: timeAt(s.start), t1: timeAt(s.end) })).filter(p => p.t1 > p.t0)
-    return {
-        points: placed, chunks,
-        texts: route.texts.map(x => ({ id: newId(), t: timeAt(x.distance), text: x.text })),
-        candidate: {
-            ...newCandidate(range, title.value, /^[A-Z]{2}$/.test(route.country) ? route.country : ''), ...route.id ? { id: route.id } : {}, description: description.value, parts,
-            ...route.next ? { nextOutside: route.next } : {},
-            ...title.lang || description.lang ? { localized: { ...title.lang ? { title: { lang: title.lang, all: route.title as Translations } } : {}, ...description.lang ? { description: { lang: description.lang, all: route.description as Translations } } : {} } } : {}
-        }
+    const candidate: Candidate = {
+        ...newCandidate(range, title.value, /^[A-Z]{2}$/.test(route.country) ? route.country : ''), ...route.id ? { id: route.id } : {}, description: description.value, parts,
+        ...route.next ? { nextOutside: route.next } : {},
+        ...title.lang || description.lang ? { localized: { ...title.lang ? { title: { lang: title.lang, all: route.title as Translations } } : {}, ...description.lang ? { description: { lang: description.lang, all: route.description as Translations } } : {} } } : {}
     }
+    return {
+        points: placed, chunks, candidate,
+        texts: route.texts.map(x => {
+            const text: InfoText = { id: newId(), t: timeAt(x.distance), text: x.text }
+            // it has never been changed: it goes on following the fields
+            return isDefault(route, x.text) ? { ...text, text: {}, rights: { video: candidate.id, ...x.distance ? {} : { start: true } } } : text
+        }),
+    }
+}
+
+/** the wording that comes from copyright and licence: only the line breaks can be others */
+const isDefault = ({ rights, created, updated }: RouteFile, text: Translations) => {
+    const plain = (x: Translations) => JSON.stringify(Object.entries(x).map(([l, v]) => [l, v.replaceAll(/\s+/g, ' ').trim()]).sort())
+    return !!rights && plain(rightsText(rights, yearsOf(created, updated))) === plain(text)
 }
 
 /** the parts of the video take the place of recordings */
@@ -162,7 +179,7 @@ export const projectOfRoute = (base: Project, files: { dir: string, base: string
     const recordings = importedRecordings(imported, file)
     const languages = [...new Set(texts.flatMap(x => Object.keys(x.text)))].filter(l => l !== 'en')
     const project: Project = {
-        ...base, imported, videoFiles: [video.path], gpxFile: undefined, licence: undefined,
+        ...base, imported, videoFiles: [video.path], gpxFile: undefined, rights: files.route.rights, ...files.route.created ? { created: { [candidate.id]: files.route.created } } : {},
         // the positions have been cleaned already
         track: { ...base.track, gpsNoise: 1, eleSmoothing: 20 },
         candidates: [{ ...candidate, base: files.base, previewImage: files.preview }], infoTexts: texts, ...languages.length ? { textLanguages: languages } : {},

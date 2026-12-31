@@ -5,7 +5,7 @@ import { rideTime } from '../../core/job'
 import type { Candidate, Cut } from '../../core/types'
 import { duration, t } from './i18n'
 import {
-    activeCandidate, addCandidate, addTextHere, blurHere, cancelCut, cutHere, deleteCandidate, deleteText, endHere, hasPrivacy, inVideo, isEditing, LICENCE, type MenuItem, moveCut, moveText, openCandidate, openText, removeItem, routeAlong, seek, setEdge, setFindEdge, setMarker, showRange, sinceZero, splitCandidate, startHere, toggleCut, toggleFind, useStudio
+    activeCandidate, addCandidate, addTextHere, blurHere, cancelCut, cutHere, deleteCandidate, deleteText, endHere, hasPrivacy, inVideo, isEditing, type MenuItem, moveCut, moveText, openCandidate, openText, removeItem, routeAlong, seek, setEdge, setFindEdge, setMarker, showRange, sinceZero, splitCandidate, startHere, toggleCut, toggleFind, useStudio
 } from './store'
 
 type Place = { clientX: number, clientY: number }
@@ -81,13 +81,11 @@ export const openFindMenu = (e: Place, find: Find, time: number) => {
     ])
 }
 
-/** an info text of the open video, or the licence */
+/** an info text of the open video */
 export const openTextMenu = (e: Place, id: string, title: string) => open(e, title, [
     { label: t('Bearbeiten', 'Edit'), run: () => openText(id) },
-    ...id === LICENCE ? [] : [
-        { label: t('Zum aktuellen Bild verschieben', 'Move to the current picture'), disabled: !inVideo(useStudio.getState().time), run: () => moveText(id, useStudio.getState().time) },
-        { label: t('Löschen', 'Delete'), separate: true, run: () => deleteText(id) }
-    ]
+    { label: t('Zum aktuellen Bild verschieben', 'Move to the current picture'), disabled: !inVideo(useStudio.getState().time), run: () => moveText(id, useStudio.getState().time) },
+    { label: t('Löschen', 'Delete'), separate: true, run: () => deleteText(id) }
 ])
 
 /** a video in the overview, `time`: the place that was clicked */

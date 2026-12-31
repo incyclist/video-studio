@@ -12,6 +12,7 @@ import {
     addCorrection, chainAll, countryAt, currentSample, edit, endGroup, exportStates, hasPrivacy, loadFfmpeg, loadTerrain, markClimbHere, matchToRoad, notify, openCandidate, openFfmpegSetup, removeItem, removeRoadChoice, runExport, seek, setEdge, setMarker, setStep, showOverview, showRange, sinceZero, splitCandidate, type Step,
     suggestNewCuts, toggleCut, updateCandidate, useStudio
 } from './store'
+import { RightsFields } from './Rights'
 import { PrivacyLine, PrivacyStep, usePrivacyOpen } from './Privacy'
 import { TasksStep } from './Tasks'
 import { TextsStep, useTexts } from './Texts'
@@ -189,6 +190,8 @@ const MetaStep = ({ candidate: c }: Props) => {
         {privacy && <p className="muted">{t('Importierte Bilder werden nicht unkenntlich gemacht.', 'Imported images are not blurred.')}</p>}
         <div className="row wrap gap"><button disabled={!inside} onClick={() => update({ previewT: time, previewImage: undefined })}>{t('Aktuelles Bild', 'Current picture')}</button><button onClick={image}>{t('Bild importieren …', 'Import image …')}</button>
             {c.previewImage ? <button onClick={() => update({ previewImage: undefined })}>{t('Wieder aus dem Film', 'From the film again')}</button> : <button onClick={() => seek(c.previewT, true)}>{t('Im Film zeigen', 'Show in film')}</button>}</div>
+
+        <RightsFields candidate={c} />
 
         <h3>{t('Segmente (optional)', 'Segments (optional)')}</h3>
         <p className="muted">{t('Teile der Strecke, die man in Incyclist einzeln auswählen kann, z.B. ein Anstieg.', 'Parts of the route that can be selected in Incyclist, e.g. a climb.')}</p>

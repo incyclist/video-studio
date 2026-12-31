@@ -3,13 +3,14 @@ import path from 'node:path'
 import { exportedFiles, isEncoded } from '../core/job'
 import type { HeadTrack } from '../core/heads'
 import { encodedPieces } from '../core/reuse'
+import { copyrightTag, type Years } from '../core/rights'
 import { buildRoute, type Fps, type Piece, pointAtRideTime, toRouteGpx, toRouteXml } from '../core/route'
 import type { RideTrack } from '../core/track'
 import { placeTexts } from '../core/texts'
-import type { Candidate, ExportSettings, InfoText, Interval, Licence, RoutePart } from '../core/types'
+import type { Candidate, ExportSettings, InfoText, Interval, Rights, RoutePart } from '../core/types'
 import { createBlur } from './blur'
 import { CancelledError, runDecoding, runFfmpeg } from './ffmpeg'
-import { readVideoInfo } from './media'
+import { readCopyright, readVideoInfo } from './media'
 import { PREVIEW_CROP, previewPicture } from './picture'
 
 export interface ExportItem {
@@ -38,7 +39,7 @@ export interface ExportItem {
     /** of the whole ride */
     texts: InfoText[]
     localized?: Candidate['localized']
-    licence?: Licence
+    rights?: { fields: Rights, years: Years }
     /** the track was matched to the roads of OpenStreetMap */
     roads?: boolean
 }
@@ -186,12 +187,15 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
             const route = buildRoute(encoded, track, fps)
             if (waiting.has(item)) { await rename(waiting.get(item)!, video); waiting.delete(item) }
             else if (item.reuse ? path.relative(item.reuse.video, video) !== '' : encode) {
-                const joined = path.join(temp, `${index}.mp4`)
-                if (item.reuse) await copyFile(item.reuse.video, joined)
+                const joined = path.join(temp, `${index}.mp4`), copyright = item.rights && copyrightTag(item.rights.fields, item.rights.years), metadata = ['-metadata', `copyright=${copyright ?? ''}`]
+                // the original stays as it is, only the copy says who owns it
+                if (item.reuse && await readCopyright(item.reuse.video, signal) !== copyright)
+                    await runFfmpeg(['-y', '-i', item.reuse.video, '-map', '0:v:0', '-map', '0:a?', '-c', 'copy', '-map_metadata', '0', ...metadata, '-movflags', '+faststart', joined], { signal })
+                else if (item.reuse) await copyFile(item.reuse.video, joined)
                 else {
                     const list = path.join(temp, `${index}.txt`)
                     await writeFile(list, files.map(f => `file '${path.basename(f)}'`).join('\n'))
-                    await runFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', list, '-map', '0:v:0', '-c', 'copy', '-video_track_timescale', String(fps.num), '-movflags', '+faststart', joined], { signal })
+                    await runFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', list, '-map', '0:v:0', '-c', 'copy', '-video_track_timescale', String(fps.num), ...copyright ? metadata : [], '-movflags', '+faststart', joined], { signal })
                 }
                 if (signal?.aborted) throw new CancelledError()
                 await rename(joined, video)
@@ -201,7 +205,7 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
             await writeFile(xml, toRouteXml({
                 ...item, preview: path.basename(preview), video: path.relative(dirOf(item), video).replaceAll('\\', '/'),
                 parts: item.parts.map(p => ({ name: p.name, start: pointAtRideTime(route, p.t0).distance, end: pointAtRideTime(route, p.t1).distance })).filter(p => p.end > p.start),
-                texts: placeTexts(route, item.range, item.texts, item.licence)
+                texts: placeTexts(route, item.range, item.texts)
             }, route, fps))
             for (const f of files) await rm(f, { force: true })
             for (const f of [xml, gpx, video, preview]) written.add(plain(f))

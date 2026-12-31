@@ -3,9 +3,10 @@ import { escapeXml } from './gpx'
 import type { HeadTrack } from './heads'
 import type { Join } from './suggest'
 import type { Placement } from './sync'
+import { rightsFields, type Years } from './rights'
 import { type RideTrack, sampleTrack } from './track'
 import { wrap } from './texts'
-import type { Candidate, Interval, LocalizedText, Translations } from './types'
+import type { Candidate, Interval, LocalizedText, Rights, Translations } from './types'
 
 export interface Fps { num: number, den: number }
 
@@ -197,6 +198,7 @@ export interface RouteDescription {
     parts: { name: string, start: number, end: number }[]
     texts?: { distance: number, text: Translations }[]
     localized?: Candidate['localized']
+    rights?: { fields: Rights, years: Years }
 }
 
 /** a real line break in an attribute would be lost, Incyclist reads the two characters \n */
@@ -221,6 +223,7 @@ export const toRouteXml = (d: RouteDescription, route: Route, fps: Fps): string 
         tag('gpx-file-path', `${d.base}.gpx`),
         tag('preview', d.preview),
         ...(d.next ? [tag('next-video', d.next)] : []),
+        ...(d.rights ? rightsFields(d.rights.fields, d.rights.years).map(([name, value]) => tag(name, value)) : []),
         tag('framerate', (fps.num / fps.den).toFixed(6)),
         tag('start-frame', 0),
         tag('end-frame', route.frames),

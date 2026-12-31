@@ -36,8 +36,11 @@ The dialog can also search again or use an installed program that you choose, an
      Mark the start and end of a climb where you see it in the video, and the profile is moved to fit. Select a range in the timeline to smooth it,
      limit the gradient or even out the speed.
    - **Texts** – what riders read at a place for 5 seconds, for example which castle is on the left: press `T` or right-click the place. In any language, as many as you like;
-     riders with another language see the English text. Drag the mark in the timeline to move it. The *licence text* appears at the beginning of all videos and is kept for new projects.
+     riders with another language see the English text. Drag the mark in the timeline to move it.
+     *Show copyright and licence at the beginning* adds a text with what you entered in *Details*. It follows these fields until you change its wording.
    - **Details** – title, country (detected), description, segments, preview image (384×216, from the film or an imported JPG, PNG or WebP) and *Next-Video*.
+     Optional: *copyright holder* (kept for the next ride, the year is added) and *licence*, for example a Creative Commons licence, private use only or your own.
+     They are written to the XML and to the metadata of every video that the app writes. A video that stays as it is, for example that of an opened route, is never changed.
    - **Privacy** – only if you have turned it on, see [Blurring faces](#blurring-faces).
    - **Export** – plays the result without the cuts, with elevation profile, gradient and speed, and exports it, or all videos together. There are presets for the video format
      (H.264 or H.265, resolution, frame rate, quality or bitrate, software or graphics card). Your own can be saved and used for new projects.

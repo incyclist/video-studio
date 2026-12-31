@@ -16,11 +16,11 @@ import { projectOfRoute } from '../src/core/routeImport'
 import { suggestCandidates, suggestCuts } from '../src/core/suggest'
 import { autoSync, placeRecordings } from '../src/core/sync'
 import { buildTrack } from '../src/core/track'
-import { defaultProject } from '../src/core/types'
+import { defaultProject, type Project } from '../src/core/types'
 import { exportCandidates, type ExportedRoute } from '../src/main/exporter'
 import { setFfmpegPath } from '../src/main/ffmpeg'
 import { readRouteFiles } from '../src/main/routeFiles'
-import { createProxy, expandFolders, measureMotion, readVideoInfo, scanVideos } from '../src/main/media'
+import { createProxy, expandFolders, measureMotion, readCopyright, readVideoInfo, scanVideos } from '../src/main/media'
 // @ts-expect-error plain JavaScript, shared with the generator script
 import { BLOCKS, decodeTime, simulate } from '../scripts/ride-model.mjs'
 
@@ -84,9 +84,10 @@ describe.skipIf(!existsSync(path.join(data, 'truth.json')))('simulated ride', ()
         const all = { ...candidates[0], id: 'all', name: 'Alles', t0, t1, next: undefined, parts: [{ id: 'p', name: 'Mitte', t0: t0 + 10, t1: t0 + 60 }] }
         project = { ...project, cuts, candidates: [...candidates, all] }
         project.exportSettings = { ...project.exportSettings, height: 720, crf: 26 }
-        project.licence = { enabled: true, text: { en: 'Video: "A & B" <CC BY-NC-SA 4.0>', de: ' ' } }
+        project.rights = { holder: '"A & B" <C>', licence: 'CC-BY-NC-SA-4.0' }
+        project.created = { all: 2020 }
         // only the second video has two texts
-        project.infoTexts = [{ id: 'i', t: candidates[1].t0 + 30, text: { de: 'Links: das Schloss\naus dem 13. Jahrhundert', en: 'On the left: the castle' } }]
+        project.infoTexts = [...project.candidates.map(c => ({ id: `r-${c.id}`, t: c.t0, text: {}, rights: { video: c.id, start: true } })), { id: 'i', t: candidates[1].t0 + 30, text: { de: 'Links: das Schloss\naus dem 13. Jahrhundert', en: 'On the left: the castle' } }]
         routes = await exportCandidates(createExportJob(project, placements, track, path.join(out, 'export')), p => {
             if (p.step === 'finish') done(`video ${p.item + 1}`)
             progress.push(p.progress)
@@ -145,7 +146,7 @@ describe.skipIf(!existsSync(path.join(data, 'truth.json')))('simulated ride', ()
     })
 
     test('Incyclist shows the info texts at their places', async () => {
-        const licence = { distance: 0, localizedText: { en: 'Video: "A & B" <CC BY-NC-SA 4.0>' } }
+        const year = new Date().getFullYear(), licence = { distance: 0, localizedText: { en: String.raw`© ${year} "A & B" <C>\nLicence: CC BY-NC-SA 4.0`, de: String.raw`© ${year} "A & B" <C>\nLizenz: CC BY-NC-SA 4.0` } }
         const texts = async (id: string) => (await importRoute(routes.find(r => r.id === id)!.xml)).details.infoTexts
         expect(await texts(project.candidates[0].id)).toMatchObject([licence])
         const second = await texts(project.candidates[1].id)
@@ -165,6 +166,8 @@ describe.skipIf(!existsSync(path.join(data, 'truth.json')))('simulated ride', ()
         const res = projectOfRoute(defaultProject(), files, rec, old.size, 'de'), [c] = res.project.candidates
         expect(c).toMatchObject({ id: 'all', name: 'Alles', country: 'DE', previewImage: path.join(dir, path.basename(old.preview)) })
         expect(res.project.infoTexts).toHaveLength(2)
+        // not a text of the user, it goes on following the fields
+        expect(res.project).toMatchObject({ rights: project.rights, created: { all: 2020 }, infoTexts: [{ text: {}, rights: { video: 'all', start: true } }, {}] })
         const changed = { ...res.project, candidates: [{ ...c, name: 'Neuer Titel' }] }
         const track = buildTrack(changed.imported!.points, changed.track)
         const [updated] = await exportCandidates(createExportJob(changed, placeRecordings(res.recordings, changed.sync), track, undefined, undefined, [c.id]), () => {})
@@ -183,6 +186,28 @@ describe.skipIf(!existsSync(path.join(data, 'truth.json')))('simulated ride', ()
         // the same picture at the same place
         const at = (r: any, time: number) => r.details.points[r.details.video.mappings.findIndex((m: any) => m.time >= time)]
         for (let time = 5; time < old.duration - 5; time += 5) expect(distanceBetween(at(before, time), at(after, time)), `${time} s`).toBeLessThan(12)
+    }, 60_000)
+
+    test('every video that is written says who owns it, the original stays as it is', async () => {
+        const year = new Date().getFullYear(), tag = (from: string) => `© ${from}${year} "A & B" <C>. Licence: CC BY-NC-SA 4.0, https://creativecommons.org/licenses/by-nc-sa/4.0/`
+        const old = routes.find(r => r.title === 'Alles')!, before = readFileSync(old.video)
+        expect(await readCopyright(old.video)).toBe(tag('2020–'))
+        expect(await readCopyright(routes.find(r => r.title !== 'Alles')!.video)).toBe(tag(''))
+
+        const files = await readRouteFiles(old.xml), { recordings: [rec] } = await scanVideos([files.video!])
+        const res = projectOfRoute(defaultProject(), files, rec, old.size, 'de'), dir = path.join(out, 'copy')
+        const copy = async (rights: Project['rights']) => {
+            const changed = { ...res.project, rights }, track = buildTrack(changed.imported!.points, changed.track)
+            return (await exportCandidates(createExportJob(changed, placeRecordings(res.recordings, changed.sync), track, dir, undefined, ['all']), () => {}))[0]
+        }
+        const jane = await copy({ holder: 'Jane = Doe; #1' })
+        expect(await readCopyright(jane.video)).toBe(`© 2020–${year} Jane = Doe; #1`)
+        expect((await readVideoInfo(jane.video)).video!.frames).toBe((await readVideoInfo(old.video)).video!.frames)
+        expect(jane.duration).toBeCloseTo(old.duration, 1)
+        // nothing was chosen: the copy is the same file
+        rmSync(dir, { recursive: true })
+        expect(readFileSync((await copy(project.rights)).video).equals(before)).toBe(true)
+        expect(readFileSync(old.video).equals(before)).toBe(true)
     }, 60_000)
 
     test('position in the route fits to the picture for the whole video', async () => {

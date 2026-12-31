@@ -9,6 +9,8 @@ import { BUILT_IN, readPresets, readSettings, sameSettings, STANDARD } from '../
 import { findProblems } from '../src/core/problems'
 import { buildRoute, cutTime, fileBase, fileBases, outputFps, toRouteGpx, toRouteXml } from '../src/core/route'
 import { encodedPieces, exportState, videoKey } from '../src/core/reuse'
+import { copyrightTag, LICENCES, readRights, rightsFields, rightsKey, rightsText, textsOf, yearsOf } from '../src/core/rights'
+import { parseRouteFile } from '../src/core/routeImport'
 import { estimateSize, neededSpace, projectedSize, remainingSeconds, sumSizes } from '../src/core/size'
 import { MARKER_DISTANCE, findJoins, keptIntervals, mergeCuts, newCandidate, removedByCuts, replaceSuggestions, suggestCandidates, suggestCuts } from '../src/core/suggest'
 import { autoSync, isCertain, placeRecordings, withReference } from '../src/core/sync'
@@ -544,13 +546,12 @@ describe('info texts', () => {
     })
 
     test('lie where the place appears in the finished video', () => {
-        const placed = placeTexts(route, range, [text('c', 1060, 'C'), text('b', 1035, 'B'), text('a', 1010, 'A'), text('empty', 1012, ' '), text('other', 1200, 'D')], { enabled: true, text: { en: 'CC' } })
-        expect(placed.map(p => p.id)).toEqual([undefined, 'a', 'b', 'c'])
+        const placed = placeTexts(route, range, [text('c', 1060, 'C'), text('b', 1035, 'B'), text('a', 1010, 'A'), text('empty', 1012, ' '), text('other', 1200, 'D'), text('first', 1000, 'CC')])
+        expect(placed.map(p => p.id)).toEqual(['first', 'a', 'b', 'c'])
         expect(placed.map(p => Math.round(p.ms / 1000))).toEqual([0, 10, 30, 40])
         expect(placed.map(p => p.moved)).toEqual([false, false, true, false])
         expect(placed[1].distance).toBeGreaterThan(70)
         expect(placed[1].distance).toBeLessThan(90)
-        expect(placeTexts(route, range, [], { enabled: false, text: { en: 'CC' } })).toEqual([])
     })
 
     test('finds what a rider would not see', () => {
@@ -566,6 +567,62 @@ describe('info texts', () => {
     test('XML has one line per text, without empty languages', () => {
         const xml = toRouteXml({ id: 'x', title: 'x', country: 'DE', description: '', base: 'x', preview: 'x.jpg', parts: [], texts: [{ distance: 12.4, text: { de: 'eins\nzwei "&<', en: 'one', fr: ' ' } }] }, route, { num: 30, den: 1 })
         expect(xml).toContain('<information distance="12" en="one" de="eins\\nzwei &quot;&amp;&lt;" />')
+    })
+})
+
+describe('copyright and licence', () => {
+    const years = yearsOf(undefined, 2026), jane = { holder: ' Jane Doe ' }
+    const c = { ...newCandidate({ t0: 1000, t1: 1100 }, 'x', 'DE'), id: 'c' }
+
+    test('nothing is written if nothing was chosen', () => {
+        for (const none of [undefined, {}, { holder: ' ' }, { licence: 'custom' as const, custom: { name: ' ', text: 'x' } }]) {
+            expect([rightsText(none, years), copyrightTag(none, years), rightsFields(none, years), rightsKey(none)]).toEqual([{}, undefined, [], ''])
+        }
+    })
+
+    test('the year becomes a range when the video is updated later', () => {
+        expect(rightsText(jane, years)).toEqual({ en: '© 2026 Jane Doe' })
+        expect(rightsText(jane, yearsOf(2026, 2027))).toEqual({ en: '© 2026–2027 Jane Doe' })
+        // the clock of the computer was wrong
+        expect(yearsOf(2030, 2027)).toEqual({ from: 2027, to: 2027 })
+    })
+
+    test('wording for riders and for the MP4', () => {
+        expect(rightsText({ ...jane, licence: 'CC-BY-NC-SA-4.0' }, years)).toEqual({ en: '© 2026 Jane Doe\nLicence: CC BY-NC-SA 4.0', de: '© 2026 Jane Doe\nLizenz: CC BY-NC-SA 4.0' })
+        expect(copyrightTag({ ...jane, licence: 'CC-BY-NC-SA-4.0' }, years)).toBe('© 2026 Jane Doe. Licence: CC BY-NC-SA 4.0, https://creativecommons.org/licenses/by-nc-sa/4.0/')
+        expect(copyrightTag({ licence: 'CC0-1.0' }, years)).toBe('Licence: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/')
+        expect(copyrightTag({ ...jane, licence: 'all-rights-reserved' }, years)).toBe('© 2026 Jane Doe. All rights reserved')
+        expect(rightsText({ licence: 'private-use-only' }, years).de).toContain('private Nutzung')
+        expect(copyrightTag({ licence: 'custom', custom: { name: 'Club', text: 'Only\nfor members' } }, years)).toBe('Licence: Club, Only for members')
+    })
+
+    test('every licence is found again in the XML', () => {
+        const route = buildRoute([{ path: 'a', start: 0, frames: 900, t: 1000 }], buildTrack(Array.from({ length: 101 }, (_, i) => ({ t: 1000 + i, lat: 50 + i * 8 / 111_195, lng: 8, ele: 200 })), defaultProject().track), { num: 30, den: 1 })
+        const base = { id: 'x', title: 'x', country: 'DE', description: '', base: 'x', preview: 'x.jpg', parts: [], texts: [] }
+        for (const licence of LICENCES) {
+            const fields = { holder: 'Doe & "Söhne"', licence, ...licence === 'custom' ? { custom: { name: 'Club <1>', text: 'https://example.org/licence' } } : {} }
+            const read = parseRouteFile(toRouteXml({ ...base, rights: { fields, years: { from: 2026, to: 2028 } } }, route, { num: 30, den: 1 }))
+            expect(read).toMatchObject({ rights: fields, created: 2026, updated: 2028 })
+        }
+        expect(toRouteXml(base, route, { num: 30, den: 1 })).not.toMatch(/copyright|licence/)
+        // of another program or a later version
+        expect(readRights(n => ({ 'licence-id': 'CC-BY-9.0', 'licence-name': 'CC BY 9.0' } as Record<string, string>)[n]).rights).toMatchObject({ licence: 'custom', custom: { name: 'CC BY 9.0' } })
+    })
+
+    test('the info text follows the fields until it is edited, and stays in its video', () => {
+        const project = { ...defaultProject(), candidates: [c], rights: jane, created: { c: 2025 }, infoTexts: [{ id: 'r', t: 0, text: {}, rights: { video: 'c', start: true } }, { id: 'o', t: 1010, text: {}, rights: { video: 'other' } }] }
+        expect(textsOf(c, project, 2026)).toMatchObject([{ id: 'r', t: 1000, text: { en: '© 2025–2026 Jane Doe' } }])
+        const edited = { ...project, infoTexts: [{ ...project.infoTexts[0], text: { en: 'Mine' }, rights: { video: 'c', start: true, edited: '' } }] }
+        expect(textsOf(c, edited, 2026)).toMatchObject([{ text: { en: 'Mine' } }])
+    })
+
+    test('the licence text of an older version is kept', () => {
+        const old = (licence: object) => readProject(JSON.stringify({ ...defaultProject(), candidates: [c], licence }))!
+        const project = old({ enabled: true, text: { en: 'Video: Jane' } })
+        expect(project).not.toHaveProperty('licence')
+        expect(textsOf(c, project)).toMatchObject([{ t: 1000, text: { en: 'Video: Jane' } }])
+        expect(old({ enabled: false, text: { en: 'Video: Jane' } }).infoTexts).toEqual([])
+        expect(readPresets(JSON.stringify({ presets: [], licence: { enabled: true, text: { en: 'Video: Jane' } } })).licenceText).toEqual({ en: 'Video: Jane' })
     })
 })
 

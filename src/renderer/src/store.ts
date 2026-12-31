@@ -10,13 +10,14 @@ import { type Preset, readPresets, sameSettings, STANDARD } from '../../core/pre
 import { estimateSize, neededSpace, sumSizes } from '../../core/size'
 import { bestMoment, divide, type FilePart, type Find, findsIn, FOLLOW_LIMIT, lengthOf, missingParts, type PrivacyState, privacyState, span, withBox, withCorrections, withEdge, withFinds } from '../../core/privacy'
 import { type ExportState, exportState, inFolder, recordedVideo, videoKey } from '../../core/reuse'
+import { hasRights, rightsKey, textsOf, thisYear } from '../../core/rights'
 import { importedRecordings, projectOfRoute } from '../../core/routeImport'
 import { chain, mergeCuts, newCandidate, newId, replaceSuggestions, suggestCandidates, suggestCuts } from '../../core/suggest'
 import { aroundVideo, isRoad, planMatch, ridesIn, roadProblems, withMatch } from '../../core/roadMatch'
 import { isEmpty } from '../../core/texts'
 import { autoSync, isCertain, type Placement, placeRecordings, type SyncMethod, withReference } from '../../core/sync'
 import { buildTrack, markClimb, type RideTrack, sampleTrack, type TerrainSample } from '../../core/track'
-import { type Candidate, type Correction, type Cut, defaultProject, type ExportSettings, type Interval, type Licence, type NewCorrection, type Project, readProject, type Recording, type RoadChoice, type Solution, type TrackPoint } from '../../core/types'
+import { type Candidate, type Correction, type Cut, defaultProject, type ExportSettings, type InfoText, type Interval, type NewCorrection, type Project, readProject, type Recording, type Rights, type RoadChoice, type Solution, type TrackPoint, type Translations } from '../../core/types'
 import type { Backup, Origin } from '../../main/autosave'
 import type { ExportedRoute, ExportItem, ExportJob, ExportProgress } from '../../main/exporter'
 import type { FfmpegState } from '../../main/ffmpegSetup'
@@ -94,8 +95,11 @@ interface State {
     /** export settings of the user, for all projects */
     presets: Preset[]
     defaultPreset?: string
-    defaultLicence?: Licence
-    /** the info text whose card is open, or the licence */
+    /** the last copyright holder, for new projects */
+    holder?: string
+    /** wording of an earlier version, for the text about copyright and licence */
+    licenceText?: Translations
+    /** the info text whose card is open */
     textId?: string
     /** a new info text, as long as nothing has been written */
     draft?: { id: string, t: number }
@@ -126,7 +130,7 @@ interface State {
 
 const initial = (): State => ({
     project: defaultProject(), recordings: [], points: [], rideName: '', media: {}, placements: [], time: 0, playing: false, skipCuts: true,
-    view: { t0: 0, t1: 1 }, tab: 'files', step: 'stops', activeId: undefined, chosenId: undefined, opened: [], cutEdge: undefined, textId: undefined, draft: undefined, textLang: undefined, defaultLicence: undefined, tool: 'select', speed: 1, analysing: 0, messages: [], undoStack: [], redoStack: [], file: undefined, saved: undefined, terrain: undefined, track: undefined,
+    view: { t0: 0, t1: 1 }, tab: 'files', step: 'stops', activeId: undefined, chosenId: undefined, opened: [], cutEdge: undefined, textId: undefined, draft: undefined, textLang: undefined, holder: undefined, licenceText: undefined, tool: 'select', speed: 1, analysing: 0, messages: [], undoStack: [], redoStack: [], file: undefined, saved: undefined, terrain: undefined, track: undefined,
     syncInfo: undefined, selection: undefined, selectedId: undefined, busy: undefined, cancel: undefined, exportProgress: undefined, exported: {}, issueId: undefined, presets: [], defaultPreset: undefined, menu: undefined, started: undefined, unfinished: undefined, backups: [], ffmpeg: undefined, ffmpegDialog: false,
     addon: undefined, addonDialog: false, addonLoad: undefined, addonProblem: undefined, search: undefined, searchFailed: undefined, unreadable: [], box: undefined, following: false, lost: undefined
 })
@@ -246,7 +250,7 @@ const step = (from: 'undoStack' | 'redoStack', to: 'undoStack' | 'redoStack') =>
     lastGroup = undefined
     // the list of files is not part of undo
     const next = {
-        ...target, videoFiles: project.videoFiles, gpxFile: project.gpxFile, exports: project.exports,
+        ...target, videoFiles: project.videoFiles, gpxFile: project.gpxFile, exports: project.exports, created: project.created,
         privacy: withCorrections(project.privacy, target.privacy)
     }
     set(s => ({ project: next, selectedId: undefined, exported: {}, [from]: s[from].slice(0, -1), [to]: [...s[to], project] }))
@@ -622,7 +626,9 @@ export const splitCandidate = (id: string) => {
     const inside = (t0: number, t1: number) => c.parts.filter(p => p.t0 >= t0 && p.t1 <= t1)
     const second: Candidate = { ...c, suggested: undefined, id: newId(), name: `${c.name} b`, base: undefined, localized: undefined, t0: time, previewT: Math.max(c.previewT, time + 5), parts: inside(time, c.t1) }
     const first: Candidate = { ...c, suggested: undefined, t1: time, previewT: Math.min(c.previewT, time - 5), next: second.id, parts: inside(c.t0, time) }
-    edit({ candidates: project.candidates.flatMap(x => x.id === id ? [first, second] : [x]) })
+    // both belong to the same owner
+    const rights = project.infoTexts.filter(x => x.rights?.video === id && x.rights.start).map(x => ({ ...x, id: newId(), rights: { ...x.rights!, video: second.id } }))
+    edit({ candidates: project.candidates.flatMap(x => x.id === id ? [first, second] : [x]), infoTexts: [...project.infoTexts, ...rights] })
 }
 export const chainAll = () => edit({ candidates: chain(get().project.candidates).map(c => ({ ...c, suggested: undefined })) })
 
@@ -669,21 +675,21 @@ export const removeItem = (id: string) => {
 
 // ---- info texts ---------------------------------------------------------------------------------------------
 
-/** id of the card of the licence */
-export const LICENCE = 'licence'
+/** of the open video, as they are shown */
+export const openTexts = (): InfoText[] => { const c = activeCandidate(); return c ? textsOf(c, get().project) : [] }
 /** a text without content is not kept */
 const closeText = () => {
     const { textId, project: { infoTexts } } = get()
-    if (infoTexts.some(x => x.id === textId && isEmpty(x.text))) edit({ infoTexts: infoTexts.filter(x => x.id !== textId) })
+    // the one that follows the copyright fields has none of its own
+    if (infoTexts.some(x => x.id === textId && isEmpty(x.text) && !(x.rights && x.rights.edited === undefined))) edit({ infoTexts: infoTexts.filter(x => x.id !== textId) })
     set({ textId: undefined, draft: undefined, textLang: undefined })
 }
 export const openText = (id: string | undefined) => {
     if (id !== get().textId) closeText()
     if (get().step !== 'texts') setStep('texts')
-    const text = get().project.infoTexts.find(x => x.id === id)
+    const text = openTexts().find(x => x.id === id)
     set({ textId: id, playing: false, selectedId: undefined, selection: undefined })
     if (text) seek(text.t, true)
-    else if (id === LICENCE) seek(activeCandidate()!.t0, true)
 }
 export const inVideo = (time: number) => { const c = activeCandidate(); return !!c && time >= c.t0 && time <= c.t1 }
 export const addTextHere = (time = get().time) => {
@@ -695,9 +701,9 @@ export const addTextHere = (time = get().time) => {
     seek(time, true)
 }
 export const writeText = (id: string, lang: string, value: string) => {
-    const { draft, project: { infoTexts, licence } } = get(), group = `text-${id}-${lang}`
-    if (id === LICENCE) edit({ licence: { enabled: true, text: { ...licence?.text, [lang]: value } } }, group)
-    else if (infoTexts.some(x => x.id === id)) edit({ infoTexts: infoTexts.map(x => x.id === id ? { ...x, text: { ...x.text, [lang]: value } } : x) }, group)
+    const { draft, project: { infoTexts, rights } } = get(), group = `text-${id}-${lang}`, shown = openTexts().find(x => x.id === id)
+    // from now on the wording is that of the user
+    if (shown) edit({ infoTexts: infoTexts.map(x => x.id === id ? { ...x, text: { ...shown.text, [lang]: value }, ...x.rights ? { rights: { ...x.rights, edited: x.rights.edited ?? rightsKey(rights) } } : {} } : x) }, group)
     else if (draft?.id === id && value) { edit({ infoTexts: [...infoTexts, { ...draft, text: { [lang]: value } }] }, group); set({ draft: undefined }) }
 }
 export const moveText = (id: string, time: number, group?: string) => {
@@ -705,7 +711,7 @@ export const moveText = (id: string, time: number, group?: string) => {
     if (!c) return
     const t = Math.min(c.t1, Math.max(c.t0, time))
     if (draft?.id === id) set({ draft: { id, t } })
-    else edit({ infoTexts: infoTexts.map(x => x.id === id ? { ...x, t } : x) }, group)
+    else edit({ infoTexts: infoTexts.map(x => x.id === id ? { ...x, t, ...x.rights ? { rights: { ...x.rights, start: t === c.t0 || undefined } } : {} } : x) }, group)
     seek(t, true)
 }
 export const deleteText = (id: string) => {
@@ -719,19 +725,30 @@ export const deleteText = (id: string) => {
 export const textLanguages = () => get().project.textLanguages ?? [getLang()].filter(l => l !== 'en')
 export const addLanguage = (lang: string) => { edit({ textLanguages: [...textLanguages(), lang] }); set({ textLang: lang }) }
 export const removeLanguage = (lang: string) => edit({ textLanguages: textLanguages().filter(l => l !== lang) })
-export const setLicence = (enabled: boolean) => {
-    const { licence } = get().project
-    edit({ licence: { enabled, text: licence?.text ?? {} } })
-    if (enabled && isEmpty(licence?.text)) openText(LICENCE)
-    keepLicence()
-}
+
+// ---- copyright and licence ----------------------------------------------------------------------------------
+
+export const setRights = (change: Partial<Rights>, group?: string) => edit({ rights: { ...get().project.rights, ...change } }, group)
 /** new projects begin with the same one */
-export const keepLicence = () => {
-    const { project: { licence }, presets, defaultPreset, defaultLicence } = get()
-    if (JSON.stringify(licence) === JSON.stringify(defaultLicence)) return
-    set({ defaultLicence: licence })
+export const keepHolder = () => {
+    const { project: { rights }, presets, defaultPreset, holder } = get(), now = rights?.holder?.trim() || undefined
+    if (now === holder) return
+    set({ holder: now })
     storePresets(presets, defaultPreset)
 }
+const isAbout = (id: string) => (x: InfoText) => x.rights?.video === id
+/** there is something to show, and the open video does not show it yet */
+export const canAddRightsText = (s: State) => !!s.activeId && (hasRights(s.project.rights) || !!s.licenceText) && !s.project.infoTexts.some(isAbout(s.activeId))
+/** at the beginning of all videos, because they have the same owner */
+export const addRightsText = () => {
+    const { project: { candidates, infoTexts, rights }, licenceText, activeId } = get(), own = hasRights(rights) ? undefined : licenceText
+    const added = candidates.filter(c => !infoTexts.some(isAbout(c.id))).map((c): InfoText => ({ id: newId(), t: c.t0, text: own ?? {}, rights: { video: c.id, start: true, ...own ? { edited: rightsKey(rights) } : {} } }))
+    edit({ infoTexts: [...infoTexts, ...added] })
+    openText(added.find(x => isAbout(activeId!)(x))?.id)
+    if (added.length > 1) notify(t(`Am Anfang aller ${added.length} Videos eingefügt.`, `Added at the beginning of all ${added.length} videos.`), true)
+}
+/** gives up the wording of the user */
+export const followRights = (id: string) => edit({ infoTexts: get().project.infoTexts.map(x => x.id === id ? { ...x, text: {}, rights: { video: x.rights!.video, start: x.rights!.start } } : x) })
 
 /** from the list of videos */
 export const deleteCandidate = (id: string) => {
@@ -754,7 +771,7 @@ export const explainCutting = () => notify(t('Schneiden geht unter „Bearbeiten
 /** by a key: easily pressed by accident */
 export const deleteSelected = () => {
     const { textId, step } = get()
-    if (isEditing() && step === 'texts' && textId && textId !== LICENCE) { deleteText(textId); return }
+    if (isEditing() && step === 'texts' && textId) { deleteText(textId); return }
     const find = isEditing() && step === 'privacy' ? selectedFind() : undefined
     if (find) { if (!find.off || find.kind === 'manual') toggleFind(find.id); return }
     const { selectedId, project } = get(), cut = project.cuts.find(c => c.id === selectedId)
@@ -886,15 +903,15 @@ export const loadTerrain = async () => {
 
 const storePresets = (presets: Preset[], defaultPreset: string | undefined) => {
     set({ presets, defaultPreset })
-    void guarded(undefined, () => window.studio.savePresets(JSON.stringify({ presets, defaultId: defaultPreset, licence: get().defaultLicence }, null, 2)))
+    void guarded(undefined, () => window.studio.savePresets(JSON.stringify({ presets, defaultId: defaultPreset, holder: get().holder, ...get().licenceText ? { licence: { text: get().licenceText } } : {} }, null, 2)))
 }
 export const loadPresets = async () => {
-    const { presets, defaultId, licence } = readPresets(await window.studio.loadPresets())
+    const { presets, defaultId, holder, licenceText } = readPresets(await window.studio.loadPresets())
     const settings = presets.find(p => p.id === defaultId)?.settings
     set(s => ({
-        presets, defaultPreset: settings && defaultId, defaultLicence: licence,
+        presets, defaultPreset: settings && defaultId, holder, licenceText,
         // only a project that has not been touched yet
-        project: !s.project.videoFiles.length && !s.project.gpxFile && sameSettings(s.project.exportSettings, STANDARD) ? { ...s.project, exportSettings: settings ?? s.project.exportSettings, licence } : s.project
+        project: !s.project.videoFiles.length && !s.project.gpxFile && sameSettings(s.project.exportSettings, STANDARD) ? { ...s.project, exportSettings: settings ?? s.project.exportSettings, ...holder ? { rights: { holder } } : {} } : s.project
     }))
 }
 /** the same name replaces the preset */
@@ -917,8 +934,8 @@ const startProject = async (project: Project, origin: Origin | undefined, file?:
     autosaveOrigin = origin
     stopSearch()
     cancelBox()
-    const { busy, presets, defaultPreset, defaultLicence, ffmpeg, ffmpegDialog, addon, addonDialog, addonLoad, addonProblem } = get()
-    set({ ...initial(), project, file, busy, presets, defaultPreset, defaultLicence, ffmpeg, ffmpegDialog, addon, addonDialog, addonLoad, addonProblem })
+    const { busy, presets, defaultPreset, holder, licenceText, ffmpeg, ffmpegDialog, addon, addonDialog, addonLoad, addonProblem } = get()
+    set({ ...initial(), project, file, busy, presets, defaultPreset, holder, licenceText, ffmpeg, ffmpegDialog, addon, addonDialog, addonLoad, addonProblem })
 }
 /** for the start screen */
 export const loadUnfinished = async () => {
@@ -926,8 +943,8 @@ export const loadUnfinished = async () => {
     set({ unfinished, backups })
 }
 export const newProject = async () => {
-    const { presets, defaultPreset, defaultLicence } = get(), exportSettings = presets.find(p => p.id === defaultPreset)?.settings ?? STANDARD
-    await startProject({ ...defaultProject(), exportSettings, licence: defaultLicence }, {})
+    const { presets, defaultPreset, holder } = get(), exportSettings = presets.find(p => p.id === defaultPreset)?.settings ?? STANDARD
+    await startProject({ ...defaultProject(), exportSettings, ...holder ? { rights: { holder } } : {} }, {})
     await loadUnfinished()
 }
 
@@ -1151,7 +1168,7 @@ export const runExport = (only?: string, save = false) => guarded(undefined, asy
         const known = !missing && (!kept || found.some(f => f.id === id && f.fits))
         // the path protects a kept video: it is not renamed together with the route
         const exports = known ? { [id]: !kept && recordedVideo(record) === video ? record : { ...record, video } } : {}
-        set(s => ({ exported: { ...s.exported, [id]: { ...route, blurs: visible && !missing && !kept ? blurred[id] : undefined } }, project: { ...s.project, exports: { ...s.project.exports, ...exports } } }))
+        set(s => ({ exported: { ...s.exported, [id]: { ...route, blurs: visible && !missing && !kept ? blurred[id] : undefined } }, project: { ...s.project, exports: { ...s.project.exports, ...exports }, created: { ...s.project.created, [id]: s.project.created?.[id] ?? thisYear() } } }))
         saveSoon()
     }
     try {

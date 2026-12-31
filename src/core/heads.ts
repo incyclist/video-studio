@@ -8,7 +8,8 @@
 export interface Box { x: number, y: number, w: number, h: number, score: number }
 
 /** One head from appearing to disappearing. `path`: seconds in the file, centre as part of width and height, size as part of the height */
-export interface HeadTrack { path: [at: number, x: number, y: number, size: number][] }
+export interface HeadTrack { path: PathPoint[] }
+export type PathPoint = [at: number, x: number, y: number, size: number]
 
 /** pictures are searched with this height */
 export const SEARCH_HEIGHT = 1080

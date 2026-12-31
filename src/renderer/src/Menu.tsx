@@ -1,9 +1,11 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useRef } from 'react'
 import type { Join } from '../../core/suggest'
+import { type Find, span } from '../../core/privacy'
+import { rideTime } from '../../core/job'
 import type { Candidate, Cut } from '../../core/types'
 import { duration, t } from './i18n'
 import {
-    activeCandidate, addCandidate, addTextHere, cancelCut, cutHere, deleteCandidate, deleteText, endHere, inVideo, isEditing, LICENCE, type MenuItem, moveCut, moveText, openCandidate, openText, removeItem, routeAlong, seek, setEdge, setMarker, showRange, sinceZero, splitCandidate, startHere, toggleCut, useStudio
+    activeCandidate, addCandidate, addTextHere, blurHere, cancelCut, cutHere, deleteCandidate, deleteText, endHere, hasPrivacy, inVideo, isEditing, LICENCE, type MenuItem, moveCut, moveText, openCandidate, openText, removeItem, routeAlong, seek, setEdge, setFindEdge, setMarker, showRange, sinceZero, splitCandidate, startHere, toggleCut, toggleFind, useStudio
 } from './store'
 
 type Place = { clientX: number, clientY: number }
@@ -37,7 +39,7 @@ const roadItems = (time: number, at?: { lat: number, lng: number }): MenuItem[] 
     ? [{ label: t('Strecke über diese Straße führen', 'Route along this road'), run: () => void routeAlong({ t: Math.round(time), lat: at.lat, lng: at.lng }) }] : []
 
 /** For a place of the ride. `current`: it is the picture that is visible already */
-const placeItems = (time: number, current: boolean, at?: { lat: number, lng: number }): MenuItem[] => {
+const placeItems = (time: number, current: boolean, at?: { lat: number, lng: number }, spot?: { x: number, y: number }): MenuItem[] => {
     const { tab, started, step } = useStudio.getState(), c = activeCandidate()
     const show = current ? [] : [{ label: t('Bild an dieser Stelle zeigen', 'Show the picture of this place'), run: () => seek(time, true) }]
     if (tab !== 'candidates') return show
@@ -54,7 +56,9 @@ const placeItems = (time: number, current: boolean, at?: { lat: number, lng: num
     ] : []
     const text = { label: t('Infotext hier einfügen …', 'Add info text here …'), disabled: !inVideo(time), run: () => addTextHere(time) }
     const road = roadItems(time, at)
-    return [...road, ...road.length ? first(cutItems(time)) : cutItems(time), ...first([text]), ...first(edges), ...first(show)]
+    const blur = spot && hasPrivacy(useStudio.getState()) ? [{ label: t('Hier unkenntlich machen', 'Blur here'), run: () => blurHere(spot) }] : []
+    if (step === 'privacy') return [...blur, ...first(cutItems(time)), ...first(show)]
+    return [...road, ...road.length ? first(cutItems(time)) : cutItems(time), ...first([text]), ...first(blur), ...first(edges), ...first(show)]
 }
 
 const open = (e: Place, title: string, items: MenuItem[]) => {
@@ -63,7 +67,19 @@ const open = (e: Place, title: string, items: MenuItem[]) => {
     useStudio.setState({ menu: { x: e.clientX, y: e.clientY, title, items }, playing: false })
 }
 export const openMenu = open
-export const openPlaceMenu = (e: Place, time: number, current = false, at?: { lat: number, lng: number }) => open(e, sinceZero(time), placeItems(time, current, at))
+/** `spot`: the place in the picture that was clicked */
+export const openPlaceMenu = (e: Place, time: number, current = false, at?: { lat: number, lng: number }, spot?: { x: number, y: number }) => open(e, sinceZero(time), placeItems(time, current, at, spot))
+
+/** something that is blurred, `time`: the place that was clicked */
+export const openFindMenu = (e: Place, find: Find, time: number) => {
+    const { placements } = useStudio.getState(), [begin, end] = span(find).map(at => sinceZero(rideTime(placements, find.file, at) ?? 0))
+    useStudio.setState({ selectedId: find.id })
+    open(e, `${t('Stelle', 'Blur')} · ${begin} – ${end}`, [
+        { label: t('Beginnt hier', 'Starts here'), run: () => setFindEdge(find.id, 'from', time) },
+        { label: t('Endet hier', 'Ends here'), run: () => setFindEdge(find.id, 'to', time) },
+        { label: find.kind === 'manual' ? t('Löschen', 'Delete') : find.off ? t('Wieder unkenntlich machen', 'Blur again') : t('Nicht unkenntlich machen', 'Do not blur'), separate: true, run: () => toggleFind(find.id) }
+    ])
+}
 
 /** an info text of the open video, or the licence */
 export const openTextMenu = (e: Place, id: string, title: string) => open(e, title, [

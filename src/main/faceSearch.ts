@@ -1,8 +1,10 @@
 import { fork } from 'node:child_process'
 import path from 'node:path'
-import { clipTrack, type HeadTrack } from '../core/heads'
+import type { Followed } from '../core/follow'
+import { clipTrack, type HeadTrack, type PathPoint } from '../core/heads'
 import type { FilePart } from '../core/privacy'
 import { CancelledError } from './ffmpeg'
+import type { FollowTask } from './followBox'
 import type { MeasureTask, SearchReply, SearchTask } from './faceModels'
 import { readVideoInfo } from './media'
 
@@ -12,7 +14,7 @@ const AROUND = 1.5
 const STALLED = 60_000
 
 /** Starts the worker for one task. It has ended when this returns, so that its files can be replaced. */
-const work = (worker: string, task: SearchTask | MeasureTask, signal?: AbortSignal, onProgress?: (at: number) => void) => new Promise<Extract<SearchReply, { type: 'done' | 'measured' }>>((resolve, reject) => {
+const work = (worker: string, task: SearchTask | MeasureTask | FollowTask, signal?: AbortSignal, onProgress?: (at: number) => void) => new Promise<Extract<SearchReply, { type: 'done' | 'measured' | 'followed' }>>((resolve, reject) => {
     if (signal?.aborted) return reject(new CancelledError())
     const child = fork(worker, [], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], execArgv: [] })
     let errors = '', timer: NodeJS.Timeout | undefined, result: (() => void) | undefined
@@ -58,6 +60,19 @@ export const searchHeads = async (part: FilePart, { ffmpeg, addon, runtime, work
     }
     const heads = await (video.codec === 'avc1' ? run(false) : run(true).catch(err => { if (err instanceof CancelledError) throw err; return run(false) }))
     return heads.flatMap(h => clipTrack(h, part.from, Math.min(part.to, video.duration)))
+}
+
+/** Follows a box in both directions, not beyond `from` and `to`. It needs no models. */
+export const followBox = async ({ file, from, to, box }: FilePart & { box: PathPoint }, { ffmpeg, worker, signal }: { ffmpeg: string, worker: string, signal?: AbortSignal }): Promise<Followed> => {
+    const { video } = await readVideoInfo(file)
+    if (!video) throw new Error('No video')
+    const { width, height, fps, duration } = video
+    const run = async (hardware: boolean) => {
+        const reply = await work(worker, { follow: true, ffmpeg, file, from: Math.max(0, from), to: Math.min(duration, to), box, width, height, fps, hardware }, signal)
+        if (reply.type !== 'followed') throw new Error('Unexpected reply')
+        return reply.followed
+    }
+    return video.codec === 'avc1' ? run(false) : run(true).catch(err => { if (err instanceof CancelledError) throw err; return run(false) })
 }
 
 /** next to the main program */

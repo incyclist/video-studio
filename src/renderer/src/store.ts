@@ -193,6 +193,9 @@ const refresh = (previous?: Project) => {
     })
 }
 
+/** a route without positions: its video and its track stay as they are, only what is written about it can be changed */
+export const isFixed = (s: State) => !!s.project.imported?.program
+
 /** Range that is worth looking at: the ride, or only the videos as long as there is no ride */
 export const fullRange = (): Interval => {
     const { track, placements } = get()
@@ -404,7 +407,7 @@ const afterLoad = async (ready?: () => void) => {
 /** videos, a GPX or TCX file, or folders with them */
 export const addFiles = async (paths: string[]) => {
     if (!paths.length) return
-    const route = paths.find(p => /\.xml$/i.test(p))
+    const route = paths.find(p => /\.(xml|epm)$/i.test(p))
     // its result belongs to this project
     if (get().exportProgress && (route || get().project.imported)) { notify(t('Während des Exports kann kein anderes Projekt geöffnet werden.', 'Another project cannot be opened during the export.')); return }
     if (route) { await openRoute(route); return }
@@ -534,7 +537,7 @@ export const openCandidate = (id: string, step?: Step) => {
     })
     if (time < c.t0 || time > c.t1) seek(c.t0)
     // start and end have just been chosen
-    setStep(step ?? (opened.includes(id) ? last : 'stops'))
+    setStep(step ?? (opened.includes(id) ? last : isFixed(get()) ? 'texts' : 'stops'))
     setView(viewRange())
 }
 export const closeCandidate = () => { set({ activeId: undefined, selectedId: undefined, issueId: undefined, selection: undefined, cutEdge: undefined, playing: false }); closeText(); setView(fullRange()) }
@@ -982,8 +985,13 @@ export const openRoute = async (file?: string) => {
             if (!await window.studio.ask({
                 message: t('Das Video der Route wurde nicht gefunden.', 'The video of the route was not found.'), detail: files.route.video, yes: t('Video wählen …', 'Choose the video …'), no: t('Abbrechen', 'Cancel')
             })) return
-            [video] = await window.studio.chooseVideos()
+            video = await window.studio.chooseRouteVideo()
             if (!video) return
+        }
+        // everything else can be done without it
+        if (/\.avi$/i.test(video) && (await loadFfmpeg()).state !== 'ok') {
+            openFfmpegSetup()
+            throw new Error(t('Für AVI-Videos wird ffmpeg gebraucht. Bitte danach die Route noch einmal öffnen.', 'AVI videos need ffmpeg. Please open the route again afterwards.'))
         }
         const { recordings: [rec], errors } = await window.studio.scan([video])
         if (!rec) throw new Error(`${video.split(/[\\/]/).at(-1)}: ${errors[0]?.message}`)
@@ -1064,7 +1072,7 @@ const confirmExport = async (job: ExportJob, found: FoundVideo[], free: number |
     const sizes = videos.map(v => estimateSize(job.settings, v)), needed = neededSpace(sizes) + copied, short = free !== undefined && free < needed
     const noSpace = t('Der Platz auf dem Laufwerk reicht vielleicht nicht.', 'There may not be enough space on the drive.')
     // an update replaces its own files
-    const filesOf = (dir: string | undefined, base: string) => exportedFiles(base).map(name => ({ name, file: inFolder(dir ?? job.dir, name) }))
+    const filesOf = (dir: string | undefined, base: string) => exportedFiles(base, !get().project.imported?.program).map(name => ({ name, file: inFolder(dir ?? job.dir, name) }))
     const own = job.items.flatMap(i => i.reuse?.move ? filesOf(i.dir, i.reuse.base) : []), known = [...own, ...found].map(f => f.file)
     const others = job.items.flatMap(i => filesOf(i.dir, i.base)).filter(f => !known.some(k => sameFile(k, f.file)))
     const replaced = (await Promise.all(others.map(async f => await window.studio.fileSize(f.file) === undefined ? '' : f.name))).filter(Boolean)
@@ -1178,9 +1186,10 @@ export const runExport = (only?: string, save = false) => guarded(undefined, asy
     if (!dir && !save) return
     const plan = createExportJob(project, placements, track, dir, only, ready)
     const foreign = save ? plan.items.filter(i => project.exports![i.id].imported) : []
-    if (foreign.length && !await window.studio.ask({
+    const theirs = (await Promise.all(foreign.flatMap(i => exportedFiles(i.base, !i.program).filter(f => !f.endsWith('.mp4')).map(async name => await window.studio.fileSize(inFolder(i.dir!, name)) === undefined ? [] : [name])))).flat()
+    if (theirs.length && !await window.studio.ask({
         warning: true, message: t('Die Dateien der ursprünglichen Route ersetzen?', 'Replace the files of the original route?'),
-        detail: [...foreign.flatMap(i => [`${i.base}.xml`, `${i.base}.gpx`, `${i.base}_preview.jpg`]), '', t('Das Video bleibt unverändert. Mit „In anderen Ordner …“ bleibt die ursprüngliche Route erhalten.', 'The video stays as it is. With “To another folder …” the original route is kept.')].join('\n'),
+        detail: [...theirs, '', t('Das Video bleibt unverändert. Mit „In anderen Ordner …“ bleibt die ursprüngliche Route erhalten.', 'The video stays as it is. With “To another folder …” the original route is kept.')].join('\n'),
         yes: t('Ersetzen', 'Replace'), no: t('Abbrechen', 'Cancel')
     })) return
     // the question above has named the files
@@ -1191,11 +1200,11 @@ export const runExport = (only?: string, save = false) => guarded(undefined, asy
     // at once for every video: the finished ones are not encoded again after the others were cancelled
     const visible = hasPrivacy(get()), blurred = Object.fromEntries(job.items.map(i => [i.id, privacyOf(project.candidates.find(c => c.id === i.id)!).blurred]))
     remember = route => {
-        const { id, video, dir, base, key, frames, size, missing } = route, kept = job.items.find(i => i.id === id)?.video === 'keep', record = { dir, base, key: key!, frames, size }
+        const { id, video, dir, base, key, frames, size, missing } = route, item = job.items.find(i => i.id === id), kept = item?.video === 'keep', record = { dir, base, key: key!, frames, size }
         // a video that does not fit is not taken for the video of this route
         const known = !missing && (!kept || found.some(f => f.id === id && f.fits))
         // the path protects a kept video: it is not renamed together with the route
-        const exports = known ? { [id]: !kept && recordedVideo(record) === video ? record : { ...record, video } } : {}
+        const exports = known ? { [id]: !kept && !item?.reuse?.keep && recordedVideo(record) === video ? record : { ...record, video } } : {}
         set(s => ({ exported: { ...s.exported, [id]: { ...route, blurs: visible && !missing && !kept ? blurred[id] : undefined } }, project: { ...s.project, exports: { ...s.project.exports, ...exports }, created: { ...s.project.created, [id]: s.project.created?.[id] ?? thisYear() } } }))
         saveSoon()
     }
@@ -1248,7 +1257,7 @@ export const cancelAddon = () => { void window.studio.cancelAddon(); set({ addon
 
 const blursOf = ({ privacy }: Project) => privacy?.blur ? privacy.finds.filter(f => !f.off).length : 0
 /** The tab is there if the user wants it. A project that blurs something never does it without showing it. */
-export const hasPrivacy = (s: State) => s.addon?.state === 'on' || blursOf(s.project) > 0 || (s.step === 'privacy' && !!s.project.privacy?.finds.length)
+export const hasPrivacy = (s: State) => !isFixed(s) && (s.addon?.state === 'on' || blursOf(s.project) > 0 || (s.step === 'privacy' && !!s.project.privacy?.finds.length))
 
 export const removeAddon = async () => {
     const n = blursOf(get().project)

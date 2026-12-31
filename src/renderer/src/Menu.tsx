@@ -5,7 +5,7 @@ import { rideTime } from '../../core/job'
 import type { Candidate, Cut } from '../../core/types'
 import { duration, t } from './i18n'
 import {
-    activeCandidate, addCandidate, addTextHere, blurHere, cancelCut, cutHere, deleteCandidate, deleteText, endHere, hasPrivacy, inVideo, isEditing, type MenuItem, moveCut, moveText, openCandidate, openText, removeItem, routeAlong, seek, setEdge, setFindEdge, setMarker, showRange, sinceZero, splitCandidate, startHere, toggleCut, toggleFind, useStudio
+    activeCandidate, addCandidate, addTextHere, blurHere, cancelCut, cutHere, deleteCandidate, deleteText, endHere, hasPrivacy, inVideo, isEditing, isFixed, type MenuItem, moveCut, moveText, openCandidate, openText, removeItem, routeAlong, seek, setEdge, setFindEdge, setMarker, showRange, sinceZero, splitCandidate, startHere, toggleCut, toggleFind, useStudio
 } from './store'
 
 type Place = { clientX: number, clientY: number }
@@ -55,6 +55,7 @@ const placeItems = (time: number, current: boolean, at?: { lat: number, lng: num
         splitItem(c, time)
     ] : []
     const text = { label: t('Infotext hier einfügen …', 'Add info text here …'), disabled: !inVideo(time), run: () => addTextHere(time) }
+    if (isFixed(useStudio.getState())) return [text, ...first(show)]
     const road = roadItems(time, at)
     const blur = spot && hasPrivacy(useStudio.getState()) ? [{ label: t('Hier unkenntlich machen', 'Blur here'), run: () => blurHere(spot) }] : []
     if (step === 'privacy') return [...blur, ...first(cutItems(time)), ...first(show)]

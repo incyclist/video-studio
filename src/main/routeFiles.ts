@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseEpp } from '../core/program'
 import { parseRouteFile, type RouteFile } from '../core/routeImport'
 
 /** A route of Incyclist with everything that belongs to it */
@@ -9,7 +10,7 @@ export interface RouteFiles {
     /** name of the XML file without extension */
     base: string
     route: RouteFile
-    gpx: string
+    gpx?: string
     /** undefined: not found, or only on the internet */
     video?: string
     preview?: string
@@ -40,11 +41,15 @@ const resolveFile = async (dir: string, ref: string | undefined) => {
 }
 
 export const readRouteFiles = async (file: string): Promise<RouteFiles> => {
-    if (!/\.xml$/i.test(file)) throw new Error('Not an XML file')
-    const dir = path.dirname(file), base = path.basename(file).slice(0, -4)
-    const route = parseRouteFile(decodeXml(await readFile(file))), name = route.gpx ?? `${base}.gpx`
+    if (!/\.(xml|epm)$/i.test(file)) throw new Error('Not an XML or EPM file')
+    const dir = path.dirname(file), base = path.basename(file).slice(0, -4), epm = /\.epm$/i.test(file)
+    const epp = epm ? await findFile(path.join(dir, `${base}.epp`)) : undefined
+    if (epm && !epp) throw new Error(`The EPP file of the route was not found: ${base}.epp`)
+    const route = parseRouteFile(decodeXml(await readFile(file)), epp ? parseEpp(await readFile(epp)) : undefined), name = route.gpx ?? `${base}.gpx`
+    const others = { dir, base, route, video: await resolveFile(dir, route.video), preview: await resolveFile(dir, route.preview) }
+    if (route.program) return others
     if (!/\.gpx$/i.test(name)) throw new Error('Only routes with a GPX file can be opened')
     const gpx = await resolveFile(dir, name)
     if (!gpx) throw new Error(`The GPX file of the route was not found: ${name}`)
-    return { dir, base, route, gpx: decodeXml(await readFile(gpx)), video: await resolveFile(dir, route.video), preview: await resolveFile(dir, route.preview) }
+    return { ...others, gpx: decodeXml(await readFile(gpx)) }
 }

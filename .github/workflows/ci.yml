@@ -52,6 +52,8 @@ jobs:
         if: ${{ !cancelled() }}
       - run: xvfb-run -a --server-args="-screen 0 1600x1000x24" node test/ui-privacy.mjs shots/ui-privacy
         if: ${{ !cancelled() }}
+      - run: xvfb-run -a --server-args="-screen 0 1600x1000x24" node test/ui-epm.mjs shots/ui-epm
+        if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with: { name: screenshots, path: shots, retention-days: 7 }

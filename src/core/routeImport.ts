@@ -4,9 +4,10 @@ import { planCandidate } from './job'
 import { recordedVideo, videoKey } from './reuse'
 import { readRights, rightsText, yearsOf } from './rights'
 import { newCandidate, newId } from './suggest'
+import { distanceAt, heightAt, placeOf, profileOf, readAltitudes, readPositions, readProgram, rideOf, type RoutePosition, timeAt } from './program'
 import { placeRecordings } from './sync'
 import { buildTrack } from './track'
-import type { Candidate, ExportRecord, ImportedVideo, InfoText, Project, Recording, Rights, RoutePart, TrackPoint, Translations } from './types'
+import type { Candidate, ExportRecord, ImportedVideo, InfoText, Interval, Program, Project, Recording, Rights, RoutePart, TrackPoint, Translations } from './types'
 
 /** Reads a video route of Incyclist, so that it can be improved. Times and distances follow the rules of Incyclist, see `buildRoute`. */
 
@@ -40,8 +41,14 @@ export interface RouteFile {
     created?: number
     /** last one */
     updated?: number
+    /** instead of a GPX file */
+    program?: Program
+    positions?: RoutePosition[]
+    /** a RoadMovie route (EPM), not one of Incyclist */
+    foreign?: boolean
 }
 
+const OLD_FORMAT = 'This older format (kwt) cannot be opened yet, only routes with a GPX file'
 const seconds = (time: string) => time.split(':').reduce((s, p) => s * 60 + Number(p), 0)
 const translated = (v: unknown): string | Translations => {
     if (typeof v !== 'object' || !v) return v === undefined || v === null ? '' : String(v)
@@ -49,9 +56,13 @@ const translated = (v: unknown): string | Translations => {
     return Object.keys(all).length ? all : plain ?? ''
 }
 
-export const parseRouteFile = (xml: string): RouteFile => {
-    const { 'gpx-import': r, ...other } = parseXml(withoutEntities(xml)) ?? {}
-    if (!r) throw new Error('kwt' in other ? 'This older format (kwt) cannot be opened yet, only routes with a GPX file' : 'Not an Incyclist video route')
+/** `profile`: from the EPP file that belongs to an EPM file */
+export const parseRouteFile = (xml: string, profile?: Program['altitudes']): RouteFile => {
+    const { 'gpx-import': own, kwt, roadmovie } = parseXml(withoutEntities(xml)) ?? {}, r = own ?? kwt ?? roadmovie
+    if (!r) throw new Error(kwt === '' ? OLD_FORMAT : 'Not an Incyclist video route')
+    const positions = own ? [] : readPositions(r)
+    // those that this app writes have no positions
+    if (kwt && (positions.length || !r.mappings || !r.altitudes)) throw new Error(OLD_FORMAT)
     const text = (key: string): string | undefined => { const v = translated(r[key]); return typeof v === 'string' ? v.trim() || undefined : undefined }
     const name = text('name') ?? '', video = text('video-file-path')
     if (!video) throw new Error('The route has no video')
@@ -63,9 +74,10 @@ export const parseRouteFile = (xml: string): RouteFile => {
         cuts: asArray<any>(r.cuts?.cut).map(c => seconds(String(c?.time))).filter(Number.isFinite).sort((a, b) => a - b),
         duration: frames > 0 && fps > 0 ? frames / fps : Number(text('duration')) || undefined,
         elevationShift: Math.max(0, Math.round(Number(text('elevation-shift')) || 0)),
-        texts: asArray<any>(r.informations?.information).map(({ distance, ...text }) => ({ distance: Number(distance), text: Object.fromEntries(Object.entries<string>(text).map(([l, v]) => [l, v.replaceAll('\\n', '\n')])) })).filter(x => Number.isFinite(x.distance)),
+        texts: asArray<any>(r.informations?.information).map(({ distance, ...text }) => ({ distance: Number(distance), text: Object.fromEntries(Object.entries<string>(text).map(([l, v]) => [l === 'text' ? 'en' : l, v.replaceAll('\\n', '\n')])) })).filter(x => Number.isFinite(x.distance)),
         segments: asArray<any>(r.segments?.segment).map(s => ({ name: String(s.name ?? ''), start: Number(s.start), end: Number(s.end) })).filter(s => s.end > s.start),
-        ...readRights(text), updated: Number(/\d{4}$/.exec(text('copyright-years') ?? '')?.[0]) || undefined
+        ...readRights(text), updated: Number(/\d{4}$/.exec(text('copyright-years') ?? '')?.[0]) || undefined,
+        ...own ? {} : { program: readProgram(r, profile ?? readAltitudes(r)), positions }, ...roadmovie ? { foreign: true } : {}
     }
 }
 
@@ -87,7 +99,32 @@ const NO_DATE = 946_684_800
 const NEAR_CUT = 2
 const MIN_GAP = 2
 
+/** The ride is sampled once per second: without another point its last fraction of a second would be lost every time */
+const goOn = (points: TrackPoint[]) => {
+    const [a, b] = points.slice(-2), further = (key: 'lat' | 'lng') => b[key] + (b[key] - a[key]) / (b.t - a.t)
+    points.push({ ...b, t: b.t + 1, lat: further('lat'), lng: further('lng') })
+}
+
+/** metres of one degree, for Incyclist */
+const DEGREE = 6_378_100 * Math.PI / 180
+/** Without positions the ride goes to the north on a line in the Atlantic, in no country. Only distance and elevation are right */
+const NOWHERE = -30
+
+const importProgram = (route: RouteFile, video: { duration: number }, lang: string): ImportedRoute => {
+    const program = route.program!, positions = route.positions ?? [], ride = rideOf(program, video.duration), { duration } = video, profile = profileOf(program.altitudes)
+    const end = positions.length ? Math.min(duration, timeAt(ride, positions.at(-1)!.distance)) : duration
+    const times = Array.from({ length: Math.ceil(end) }, (_, i) => i).filter(t => end - t > 0.2)
+    const points = [...times, end].map((time): TrackPoint => {
+        const distance = distanceAt(ride, time)
+        return { t: NO_DATE + time, ele: heightAt(profile, distance), ...positions.length ? placeOf(positions, distance) : { lat: distance / DEGREE, lng: NOWHERE } }
+    })
+    if (points.length < 3) throw new Error('The video is too short')
+    goOn(points)
+    return { points, chunks: [{ at: 0, duration, t0: NO_DATE }], ...describe(route, { t0: NO_DATE, t1: NO_DATE + end }, d => NO_DATE + Math.min(end, timeAt(ride, d)), lang) }
+}
+
 export const importRoute = (route: RouteFile, gpx: string, video: { duration: number }, lang: string): ImportedRoute => {
+    if (route.program) return importProgram(route, video, lang)
     const raw = asArray<any>(parseXml(gpx)?.gpx?.trk).slice(0, 1).flatMap(trk => asArray<any>(trk?.trkseg)).flatMap(seg => asArray<any>(seg?.trkpt))
     let ele = 0
     const all = raw.map(p => ({ lat: Number(p.lat), lng: Number(p.lon), t: Date.parse(p.time) / 1000, ele: ele = Number.isFinite(Number.parseFloat(p.ele)) ? Number.parseFloat(p.ele) : ele }))
@@ -135,9 +172,12 @@ export const importRoute = (route: RouteFile, gpx: string, video: { duration: nu
 
     const timeAt = (distance: number) => placed[distances.reduce((best, d, i) => Math.abs(d - distance) < Math.abs(distances[best] - distance) ? i : best, 0)].t
     const end = chunks.at(-1)!, range = { t0: start, t1: Math.min(end.t0 + end.duration, placed[last].t) }
-    // the ride is sampled once per second: without another point its last fraction of a second would be lost every time
-    const [a, b] = placed.slice(-2), further = (key: 'lat' | 'lng') => b[key] + (b[key] - a[key]) / (b.t - a.t)
-    placed.push({ ...b, t: b.t + 1, lat: further('lat'), lng: further('lng') })
+    goOn(placed)
+    return { points: placed, chunks, ...describe(route, range, timeAt, lang) }
+}
+
+/** title, texts and everything else that is not about the track. `timeAt`: ride time of a distance */
+const describe = (route: RouteFile, range: Interval, timeAt: (distance: number) => number, lang: string): Pick<ImportedRoute, 'candidate' | 'texts'> => {
     const choose = (v: string | Translations) => {
         if (typeof v === 'string') return { lang: undefined, value: v }
         const key = [lang, 'en', ...Object.keys(v)].find(l => v[l]?.trim())
@@ -151,7 +191,7 @@ export const importRoute = (route: RouteFile, gpx: string, video: { duration: nu
         ...title.lang || description.lang ? { localized: { ...title.lang ? { title: { lang: title.lang, all: route.title as Translations } } : {}, ...description.lang ? { description: { lang: description.lang, all: route.description as Translations } } : {} } } : {}
     }
     return {
-        points: placed, chunks, candidate,
+        candidate,
         texts: route.texts.map(x => {
             const text: InfoText = { id: newId(), t: timeAt(x.distance), text: x.text }
             // it has never been changed: it goes on following the fields
@@ -173,26 +213,31 @@ export const importedRecordings = ({ name, chunks }: ImportedVideo, file: Record
 }))
 
 /** A new project with the settings of `base`. The video is a finished export already, it is encoded again only if that is necessary. */
-export const projectOfRoute = (base: Project, files: { dir: string, base: string, route: RouteFile, gpx: string, preview?: string }, file: Recording, size: number, lang: string): { project: Project, recordings: Recording[] } => {
-    const video = file.chapters[0], { points, chunks, candidate, texts } = importRoute(files.route, files.gpx, video, lang)
-    const imported = { name: file.name, chunks, points: points.map(p => ({ t: Math.round(p.t * 1000) / 1000, lat: Math.round(p.lat * 1e8) / 1e8, lng: Math.round(p.lng * 1e8) / 1e8, ele: Math.round(p.ele! * 1000) / 1000 })) }
+export const projectOfRoute = (base: Project, files: { dir: string, base: string, route: RouteFile, gpx?: string, preview?: string }, file: Recording, size: number, lang: string): { project: Project, recordings: Recording[] } => {
+    const video = file.chapters[0], { points, chunks, candidate, texts } = importRoute(files.route, files.gpx ?? '', video, lang), { program, positions, foreign } = files.route
+    // Incyclist cannot play it
+    const convert = /\.avi$/i.test(video.path), whole = !!program && !positions?.length
+    const imported: ImportedVideo = { // without its end Incyclist would not know how long the route is
+        ...whole ? { program: { ...program, end: program.end ?? Math.round(video.duration * program.fps) } } : {}, ...foreign ? { foreign } : {}, name: file.name, chunks, points: points.map(p => ({ t: Math.round(p.t * 1000) / 1000, lat: Math.round(p.lat * 1e8) / 1e8, lng: Math.round(p.lng * 1e8) / 1e8, ele: Math.round(p.ele! * 1000) / 1000 })) }
     const recordings = importedRecordings(imported, file)
     const languages = [...new Set(texts.flatMap(x => Object.keys(x.text)))].filter(l => l !== 'en')
     const project: Project = {
         ...base, imported, videoFiles: [video.path], gpxFile: undefined, rights: files.route.rights, ...files.route.created ? { created: { [candidate.id]: files.route.created } } : {},
         // the positions have been cleaned already
         track: { ...base.track, gpsNoise: 1, eleSmoothing: 20 },
-        candidates: [{ ...candidate, base: files.base, previewImage: files.preview }], infoTexts: texts, ...languages.length ? { textLanguages: languages } : {},
+        candidates: [{ ...candidate, ...foreign ? {} : { base: files.base }, previewImage: files.preview }], infoTexts: texts, ...languages.length ? { textLanguages: languages } : {},
         markers: Object.fromEntries(recordings.slice(1).map(r => [`off:${r.id}`, true])),
-        // the frame rate of the file, not half of it
-        exportSettings: { ...base.exportSettings, fps: video.fps > 55 ? 60 : video.fps > 35 ? 50 : base.exportSettings.fps }
+        // the frame rate of the file, not half of it. The picture stays as it is
+        exportSettings: { ...base.exportSettings, ...program ? { cropTo16x9: false } : {}, fps: video.fps > 55 ? 60 : video.fps > 35 ? 50 : base.exportSettings.fps }
     }
+    if (convert) return { project, recordings }
     const { pieces, fps } = planCandidate(candidate, project, placeRecordings(recordings, project.sync), buildTrack(imported.points, project.track, [])), rate = fps.num / fps.den
     const record: ExportRecord = {
         dir: files.dir, base: files.base, key: videoKey(pieces, fps, project.exportSettings), size, imported: true,
         // without gaps: the video is one file
         frames: pieces.map((p, i) => Math.round(pieces[i + 1]?.start * rate || p.start * rate + p.frames) - Math.round(p.start * rate))
     }
-    if (recordedVideo(record) !== video.path) record.video = video.path
+    // with the path it always stays where it is, also if the title changes
+    if (foreign || recordedVideo(record) !== video.path) record.video = video.path
     return { project: { ...project, exports: { [candidate.id]: record } }, recordings }
 }

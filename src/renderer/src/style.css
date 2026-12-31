@@ -37,6 +37,7 @@ body { background: var(--bg-app); color: var(--text); font: var(--fs-body)/1.45 
 /* the heights are also needed for the position of the messages */
 .app { --timeline: 268px; --status: 24px; height: 100%; display: grid; grid-template-rows: 44px minmax(0, 1fr) var(--status); }
 .work { min-height: 0; display: grid; gap: 6px; padding: 6px; grid-template: minmax(0, 1fr) var(--timeline) / minmax(0, 1.32fr) minmax(0, 1fr) 392px; grid-template-areas: 'player map side' 'time time side'; }
+.work.fixed { grid-template-areas: 'player player side' 'time time side'; }
 .work.testing { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 392px; }
 header { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; padding: 0 10px; background: var(--bg-panel); border-bottom: 1px solid var(--line); }
 .project { display: flex; align-items: center; gap: 9px; min-width: 0; white-space: nowrap; }
@@ -179,6 +180,7 @@ h3.with-icon { display: flex; align-items: center; gap: 8px; font-size: var(--fs
 .count.done { background: var(--good); color: var(--bg-app); }
 .steps-nav { display: grid; grid-template-columns: repeat(7, auto); }
 .steps-nav.two-rows { grid-template-columns: repeat(4, 1fr); }
+.steps-nav.fixed { grid-template-columns: repeat(3, auto); }
 .steps-nav button { position: relative; display: grid; justify-items: center; gap: 3px; background: none; border: 0 solid transparent; border-bottom-width: 3px; border-radius: 0; padding: 7px 2px 5px; font-size: 12px; color: var(--text-muted); }
 .steps-nav button.active, .steps-nav button.active:hover:not(:disabled) { background: none; color: var(--text); font-weight: 650; border-color: transparent transparent var(--accent); }
 .steps-nav .count { position: absolute; top: 1px; left: calc(50% + 6px); margin: 0; min-width: 16px; height: 16px; padding: 0 4px; display: grid; place-content: center; }

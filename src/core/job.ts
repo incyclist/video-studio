@@ -28,7 +28,8 @@ const chapterOf = (placements: Placement[], file: string) => {
 export const rideTime = (placements: Placement[], file: string, at: number) => { const c = chapterOf(placements, file); return c && c.start + at }
 export const fileTime = (placements: Placement[], file: string, t: number) => { const c = chapterOf(placements, file); return c && t - c.start }
 
-export const exportedFiles = (base: string) => [`${base}.xml`, `${base}.gpx`, `${base}.mp4`, `${base}_preview.jpg`]
+/** `gpx`: not for a route without positions */
+export const exportedFiles = (base: string, gpx = true) => [`${base}.xml`, ...gpx ? [`${base}.gpx`] : [], `${base}.mp4`, `${base}_preview.jpg`]
 /** the video has to be computed, that can take hours */
 export const isEncoded = (item: ExportItem) => !item.reuse && item.video !== 'keep' && item.video !== 'none'
 
@@ -83,7 +84,8 @@ export const createExportJob = (project: Project, placements: Placement[], track
             ...record ? { reuse: { video: recordedVideo(record), base: record.base, size: record.size, frames: record.frames, move: record.dir === target, keep: record.dir === target && !!record.video } } : {},
             id: c.id, title: c.name, base: bases[all.indexOf(c)], country: c.country, description: c.description, fps, pieces, preview,
             next: all.some(o => o.id === c.next) ? c.next : c.nextOutside, localized: c.localized,
-            parts: c.parts, range: { t0: c.t0, t1: c.t1 }, texts: textsOf(c, project), ...project.rights ? { rights: { fields: project.rights, years: yearsOf(project.created?.[c.id]) } } : {}, roads: usesRoads(project, c)
+            parts: c.parts, range: { t0: c.t0, t1: c.t1 }, texts: textsOf(c, project), ...project.rights ? { rights: { fields: project.rights, years: yearsOf(project.created?.[c.id]) } } : {}, roads: usesRoads(project, c),
+            ...project.imported?.program ? { program: project.imported.program } : {}
         }
     }
     const items = all.filter(c => only ? c.id === only : c.enabled).map(item)

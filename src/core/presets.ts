@@ -14,6 +14,9 @@ export const BUILT_IN = {
     h265: { ...STANDARD, codec: 'h265', crf: 25 }
 } satisfies Record<string, ExportSettings>
 
+/** The quick preview is only for watching once: small and as fast as possible. Frame rate and format of the picture are those of the project. Not a preset */
+export const quickSettings = ({ fps, cropTo16x9 }: ExportSettings): ExportSettings => ({ ...STANDARD, height: 480, crf: 26, speed: 'ultrafast', encoder: 'hardware', fps, cropTo16x9 })
+
 export const HEIGHTS = [0, 720, 1080, 1440, 2160] as const
 export const FRAME_RATES = [0, 24, 25, 30, 50, 60] as const
 export const CRF_RANGE = [14, 34] as const

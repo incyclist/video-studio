@@ -168,7 +168,7 @@ export interface StopSettings {
 export interface ExportSettings {
     codec: 'h264' | 'h265'
     /** 0: as recorded */
-    height: 0 | 720 | 1080 | 1440 | 2160
+    height: 0 | 480 | 720 | 1080 | 1440 | 2160
     /** 0: that of the recording, halved until it is 30 at most */
     fps: 0 | 24 | 25 | 30 | 50 | 60
     /** constant quality (`crf`, lower is better), or average `bitrate` in Mbit/s */
@@ -176,7 +176,7 @@ export interface ExportSettings {
     crf: number
     bitrate: number
     /** slower: smaller file with the same quality. Only for the software encoder. */
-    speed: 'fast' | 'medium' | 'slow'
+    speed: 'ultrafast' | 'fast' | 'medium' | 'slow'
     encoder: 'software' | 'hardware'
     cropTo16x9: boolean
 }

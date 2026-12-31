@@ -1,5 +1,5 @@
 import { pointAtRideTime, type Route } from './route'
-import type { InfoText, Interval, Licence, Translations } from './types'
+import type { InfoText, Interval, Translations } from './types'
 
 /** Incyclist shows a text for this long, seconds of the video */
 export const TEXT_SECONDS = 5
@@ -23,8 +23,7 @@ export const wrap = (text: string): string[] => text.trim().split(/\r?\n/).flatM
 
 /** a text at its place in the finished video */
 export interface PlacedText {
-    /** of the text, undefined: the licence at the beginning */
-    id?: string
+    id: string
     text: Translations
     /** metres */
     distance: number
@@ -34,20 +33,18 @@ export interface PlacedText {
     moved: boolean
 }
 
-export const placeTexts = (route: Route, range: Interval, texts: InfoText[], licence?: Licence): PlacedText[] => [
-    ...licence?.enabled && !isEmpty(licence.text) ? [{ text: licence.text, distance: 0, ms: 0, moved: false }] : [],
-    ...texts.filter(x => x.t >= range.t0 && x.t <= range.t1 && !isEmpty(x.text)).sort((a, b) => a.t - b.t).map(x => {
+export const placeTexts = (route: Route, range: Interval, texts: InfoText[]): PlacedText[] =>
+    texts.filter(x => x.t >= range.t0 && x.t <= range.t1 && !isEmpty(x.text)).sort((a, b) => a.t - b.t).map(x => {
         const p = pointAtRideTime(route, x.t)
         return { id: x.id, text: x.text, distance: p.distance, ms: p.ms, moved: p.t - x.t > 3 }
     })
-]
 
 /** what is visible at that time of the video: Incyclist takes the first one that fits */
 export const textAt = (placed: PlacedText[], ms: number): PlacedText | undefined => placed.find(p => ms >= p.ms && ms < p.ms + TEXT_SECONDS * 1000)
 
 export interface TextCheck { noEnglish: boolean, tooClose: boolean, long: boolean, moved: boolean }
 
-export const checkText = (placed: PlacedText[], id: string | undefined): TextCheck => {
+export const checkText = (placed: PlacedText[], id: string): TextCheck => {
     const i = placed.findIndex(p => p.id === id), p = placed[i]
     if (!p) return { noEnglish: false, tooClose: false, long: false, moved: false }
     return {

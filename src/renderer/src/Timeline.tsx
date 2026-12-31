@@ -1,6 +1,7 @@
 import { type MouseEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { rideTime, visibleParts } from '../../core/job'
 import { missingParts, span } from '../../core/privacy'
+import { textsOf } from '../../core/rights'
 import type { Issue } from '../../core/issues'
 import { gradientAt } from '../../core/track'
 import type { Cut, Interval } from '../../core/types'
@@ -8,7 +9,7 @@ import { COLORS as C, gradientColor } from './gradient'
 import { drawIcon, Icon } from './Icon'
 import { clock, duration, km, num, t } from './i18n'
 import {
-    addCandidate, addCut, cancelCut, chooseCandidate, currentSample, cutHere, endGroup, findsOfVideo, fullRange, LICENCE, matchTime, moveText, openCandidate, openText, seek, setEdge, setFindEdge, setStep, setView, showFind, showIssue, sinceZero, timeZero, toggleCut, updateCut, useStudio, viewRange
+    addCandidate, addCut, cancelCut, chooseCandidate, currentSample, cutHere, endGroup, findsOfVideo, fullRange, matchTime, moveText, openCandidate, openText, seek, setEdge, setFindEdge, setStep, setView, showFind, showIssue, sinceZero, timeZero, toggleCut, updateCut, useStudio, viewRange
 } from './store'
 import { cutNote } from './MapView'
 import { checkText, needsUser, TEXT_SECONDS } from '../../core/texts'
@@ -81,8 +82,9 @@ export const Timeline = () => {
         return { a: a - missing, b: b + missing }
     }
     /** at the place in the ride: in a removed part it is not where the text will appear */
+    const own = active ? textsOf(active, project) : []
     const texts = active ? placed.map(p => {
-        const id = p.id ?? LICENCE, from = Math.min(x(p.id ? project.infoTexts.find(i => i.id === p.id)?.t ?? active.t0 : active.t0) + 1, x(active.t1) - TEXT_W - 1)
+        const id = p.id, from = Math.min(x(own.find(i => i.id === id)?.t ?? active.t0) + 1, x(active.t1) - TEXT_W - 1)
         return { id, a: from, w: Math.max(TEXT_W, x(view.t0 + TEXT_SECONDS) - 2), text: p.text, open: needsUser(checkText(placed, p.id)) }
     }) : []
     /** wide enough to be seen and clicked */
@@ -386,7 +388,7 @@ export const Timeline = () => {
             updateCut(d.id, { [d.edge]: value }, group)
             seek(value)
         }
-        else if (d.kind === 'text') { if (d.id !== LICENCE && Math.abs(px - downX.current) > 2) moveText(d.id, timeAt(px - d.offset), `move-${d.id}`) }
+        else if (d.kind === 'text') { if (Math.abs(px - downX.current) > 2) moveText(d.id, timeAt(px - d.offset), `move-${d.id}`) }
         // a range is for a new video, or for the open one
         else if (tab === 'candidates' && Math.abs(px - downX.current) > 4) useStudio.setState({ cutEdge: undefined, selection: { t0: Math.min(d.from, at), t1: Math.max(d.from, at) } })
     }

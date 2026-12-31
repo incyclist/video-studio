@@ -1,6 +1,7 @@
 import type { ExportItem, ExportJob } from '../main/exporter'
 import { blursIn, type FilePart, partsOf } from './privacy'
 import { recordedVideo, videoKey } from './reuse'
+import { textsOf, yearsOf } from './rights'
 import { usesRoads } from './roadMatch'
 import { buildRoute, fileBases, type Fps, outputFps, type Piece, planPieces } from './route'
 import { findJoins, type Join, keptIntervals } from './suggest'
@@ -81,7 +82,7 @@ export const createExportJob = (project: Project, placements: Placement[], track
             ...record ? { reuse: { video: recordedVideo(record), base: record.base, size: record.size, frames: record.frames, move: record.dir === target, keep: record.dir === target && !!record.video } } : {},
             id: c.id, title: c.name, base: bases[all.indexOf(c)], country: c.country, description: c.description, fps, pieces, preview,
             next: all.some(o => o.id === c.next) ? c.next : c.nextOutside, localized: c.localized,
-            parts: c.parts, range: { t0: c.t0, t1: c.t1 }, texts: project.infoTexts, licence: project.licence, roads: usesRoads(project, c)
+            parts: c.parts, range: { t0: c.t0, t1: c.t1 }, texts: textsOf(c, project), ...project.rights ? { rights: { fields: project.rights, years: yearsOf(project.created?.[c.id]) } } : {}, roads: usesRoads(project, c)
         }
     }
     const items = all.filter(c => only ? c.id === only : c.enabled).map(item)

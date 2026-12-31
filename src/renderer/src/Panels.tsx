@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { locate } from '../../core/job'
 import { GOOD_MATCH, outsideRide } from '../../core/sync'
+import { textsOf } from '../../core/rights'
 import { removedByCuts } from '../../core/suggest'
 import { isEmpty } from '../../core/texts'
 import type { Candidate } from '../../core/types'
@@ -134,7 +135,7 @@ const HALF_HOUR = 1800
 const CandidateCard = ({ candidate: c }: { candidate: Candidate }) => {
     const { exported, chosenId, track, project: { cuts } } = useStudio(), chosen = c.id === chosenId, start = fullRange().t0
     const plan = usePlan(c), { picture, lost } = useThumbnail(c), card = useRef<HTMLDivElement>(null)
-    const texts = useStudio(s => s.project.infoTexts).filter(x => x.t >= c.t0 && x.t <= c.t1 && !isEmpty(x.text)).length
+    const texts = textsOf(c, useStudio(s => s.project)).filter(x => x.t >= c.t0 && x.t <= c.t1 && !isEmpty(x.text)).length
     const removed = removedByCuts(c, useStudio(s => s.placements), cuts).count
     useEffect(() => { if (chosen) card.current!.scrollIntoView({ block: 'nearest' }) }, [chosen])
     return <div ref={card} className={`card candidate ${chosen ? 'selected' : ''}`} onDoubleClick={() => openCandidate(c.id)}>

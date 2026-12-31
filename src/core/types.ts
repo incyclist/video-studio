@@ -1,5 +1,6 @@
 import { readSettings, STANDARD } from './presets'
 import type { Find, Searched } from './privacy'
+import type { LicenceId } from './rights'
 
 /**
  * All times named `t` are "ride time": seconds since the epoch, on the clock of the GPS recording.
@@ -197,9 +198,15 @@ export interface Decision extends Interval {
 /** by language, codes of two or three letters. Any language, not only those of this app */
 export type Translations = Record<string, string>
 /** Shown in Incyclist for some seconds at a place of the ride */
-export interface InfoText { id: string, t: number, text: Translations }
-/** the same at the beginning of every video */
-export interface Licence { enabled: boolean, text: Translations }
+export interface InfoText {
+    id: string
+    t: number
+    text: Translations
+    /** It is about copyright and licence and only appears in this video. `start`: at its beginning, whatever `t` is. `edited`: the user has changed the wording when the fields were like this (`rightsKey`), without it `text` is empty and follows the fields */
+    rights?: { video: string, start?: boolean, edited?: string }
+}
+/** Who owns the videos and what others may do with them. `text`: a sentence or a link */
+export interface Rights { holder?: string, licence?: LicenceId, custom?: { name: string, text?: string } }
 
 /** A video that was exported: as long as its content is the same, it does not have to be encoded again */
 export interface ExportRecord {
@@ -239,7 +246,9 @@ export interface Project {
     decisions: Decision[]
     candidates: Candidate[]
     infoTexts: InfoText[]
-    licence?: Licence
+    rights?: Rights
+    /** year of the first export, by id of the candidate. Not part of undo */
+    created?: Record<string, number>
     /** languages of the texts besides English. Undefined: not chosen yet */
     textLanguages?: string[]
     exportSettings: ExportSettings
@@ -278,5 +287,10 @@ export const readProject = (json: string): Project | undefined => {
     }
     // a suggestion that was left out had been replaced by a video of the user
     project.candidates = project.candidates.filter(c => c.enabled || !c.suggested).map(c => ({ ...c, enabled: true }))
+    // up to version 0.4 there was one text at the beginning of all videos
+    const { licence } = saved
+    delete (project as { licence?: unknown }).licence
+    if (licence?.enabled && Object.values(licence.text ?? {}).some(v => typeof v === 'string' && v.trim()))
+        project.infoTexts = [...project.candidates.map(c => ({ id: `rights-${c.id}`, t: c.t0, text: licence.text, rights: { video: c.id, start: true, edited: '' } })), ...project.infoTexts]
     return project
 }

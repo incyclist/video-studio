@@ -147,7 +147,8 @@ describe.skipIf(process.platform === 'win32')('builds that cannot be used', () =
     })
     test('too old', async () => { expect(await checkFfmpeg(script('echo "ffmpeg version 4.2.7 Copyright"'))).toMatchObject({ state: 'too-old', version: '4.2.7' }) })
     test('without H.264', async () => { expect(await checkFfmpeg(script('echo "ffmpeg version 9.1 Copyright"; echo " V....D libx264rgb  x"'))).toMatchObject({ state: 'no-encoder' }) })
-    test('without H.265', async () => { expect(await checkFfmpeg(script('echo "ffmpeg version 9.1 Copyright"; echo " V....D libx264  x"'))).toMatchObject({ state: 'ok', h265: false }) })
+    test('without H.265', async () => { expect(await checkFfmpeg(script('echo "ffmpeg version 9.1 Copyright"; echo " V....D libx264  x"'))).toMatchObject({ state: 'ok', h265: false, av1: false }) })
+    test('with one of the encoders for AV1', async () => { for (const name of ['libsvtav1', 'libaom-av1']) expect(await checkFfmpeg(script(`echo "ffmpeg version 9.1 Copyright"; echo " V....D libx264  x"; echo " V..... ${name}  x"`))).toMatchObject({ state: 'ok', av1: true }) })
     test('blocked archive: the unpacked file stays where it is until it is allowed', async () => {
         // the system refuses the interpreter of the script: the same error as for a blocked program
         const shell = path.join(dir, 'shell'), folder = path.join(dir, 'blocked'), archive = path.join(dir, 'blocked.tar'), own = path.join(dir, 'data', 'bin', NAME)

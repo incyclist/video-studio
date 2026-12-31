@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { lacksH265, problemOf, providerFor } from '../src/core/ffmpegGuide'
+import { lacks, problemOf, providerFor } from '../src/core/ffmpegGuide'
 
 test('one download per system', () => {
     const file = (platform: string, arch: string) => { const p = providerFor({ platform, arch }); return [p.site, p.file, p.where[1]].join(' | ') }
@@ -15,10 +15,10 @@ test('why a file cannot be used', () => {
     expect((['blocked', 'too-old', 'no-encoder'] as const).map(problemOf)).toEqual(['blocked', 'too-old', 'encoder'])
 })
 
-test('H.265 is only missing if a working ffmpeg says so', () => {
-    const ok = { state: 'ok', path: 'ffmpeg', version: '9.1' } as const
-    expect(lacksH265({ ...ok, h265: false })).toBe(true)
-    expect(lacksH265({ ...ok, h265: true })).toBe(false)
-    expect(lacksH265({ state: 'missing' })).toBe(false)
-    expect(lacksH265(undefined)).toBe(false)
+test('a codec is only missing if a working ffmpeg says so', () => {
+    const ok = { state: 'ok', path: 'ffmpeg', version: '9.1', h265: true, av1: false } as const
+    expect((['h264', 'h265', 'av1'] as const).map(c => lacks(ok, c))).toEqual([false, false, true])
+    expect(lacks({ ...ok, h265: false }, 'h265')).toBe(true)
+    expect(lacks({ state: 'missing' }, 'av1')).toBe(false)
+    expect(lacks(undefined, 'av1')).toBe(false)
 })

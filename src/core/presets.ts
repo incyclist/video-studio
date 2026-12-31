@@ -11,7 +11,8 @@ export const BUILT_IN = {
     high: { ...STANDARD, crf: 18, speed: 'slow' },
     uhd: { ...STANDARD, height: 2160 },
     fast: { ...STANDARD, encoder: 'hardware' },
-    h265: { ...STANDARD, codec: 'h265', crf: 25 }
+    h265: { ...STANDARD, codec: 'h265', crf: 25 },
+    av1: { ...STANDARD, codec: 'av1', crf: 30 }
 } satisfies Record<string, ExportSettings>
 
 /** The quick preview is only for watching once: small and as fast as possible. Frame rate and format of the picture are those of the project. Not a preset */
@@ -19,7 +20,16 @@ export const quickSettings = ({ fps, cropTo16x9 }: ExportSettings): ExportSettin
 
 export const HEIGHTS = [0, 720, 1080, 1440, 2160] as const
 export const FRAME_RATES = [0, 24, 25, 30, 50, 60] as const
-export const CRF_RANGE = [14, 34] as const
+/** `same`: what looks like CRF 22 of H.264, `step`: what changes the quality as much as one step there */
+const CRF = { h264: { range: [14, 34], same: 22, step: 1 }, h265: { range: [14, 34], same: 25, step: 1 }, av1: { range: [18, 48], same: 30, step: 1.5 } } as const
+export const crfRange = (codec: ExportSettings['codec']) => CRF[codec].range
+/** the CRF of H.264 that looks the same */
+export const crfAsH264 = ({ codec, crf }: Pick<ExportSettings, 'codec' | 'crf'>) => CRF.h264.same + (crf - CRF[codec].same) / CRF[codec].step
+/** another codec with the same quality */
+export const changeCodec = (s: Pick<ExportSettings, 'codec' | 'crf'>, codec: ExportSettings['codec']) => {
+    const { range: [min, max], same, step } = CRF[codec]
+    return { codec, crf: Math.min(max, Math.max(min, Math.round(same + (crfAsH264(s) - CRF.h264.same) * step))) }
+}
 export const BITRATE_RANGE = [1, 200] as const
 
 /** up to version 0.2 preview builds */
@@ -29,9 +39,10 @@ const OLD_QUALITY: Record<string, number> = { small: 26, normal: 22, high: 18 }
 export const readSettings = (raw: any): ExportSettings => {
     const one = <T>(values: readonly T[], value: unknown, fallback: T) => values.includes(value as T) ? value as T : fallback
     const between = ([min, max]: readonly [number, number], value: unknown, fallback: number) => typeof value === 'number' && value >= min && value <= max ? value : fallback
+    const codec = one(['h264', 'h265', 'av1'] as const, raw?.codec, STANDARD.codec)
     return {
-        codec: one(['h264', 'h265'], raw?.codec, STANDARD.codec), height: one(HEIGHTS, raw?.height, STANDARD.height), fps: one(FRAME_RATES, raw?.fps, STANDARD.fps),
-        mode: one(['quality', 'bitrate'], raw?.mode, STANDARD.mode), crf: between(CRF_RANGE, raw?.crf, OLD_QUALITY[raw?.quality] ?? STANDARD.crf), bitrate: between(BITRATE_RANGE, raw?.bitrate, STANDARD.bitrate),
+        codec, height: one(HEIGHTS, raw?.height, STANDARD.height), fps: one(FRAME_RATES, raw?.fps, STANDARD.fps),
+        mode: one(['quality', 'bitrate'], raw?.mode, STANDARD.mode), crf: between(crfRange(codec), raw?.crf, OLD_QUALITY[raw?.quality] ?? STANDARD.crf), bitrate: between(BITRATE_RANGE, raw?.bitrate, STANDARD.bitrate),
         speed: one(['fast', 'medium', 'slow'], raw?.speed, STANDARD.speed), encoder: one(['software', 'hardware'], raw?.encoder, STANDARD.encoder), cropTo16x9: raw?.cropTo16x9 !== false
     }
 }

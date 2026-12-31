@@ -3,6 +3,7 @@ import path from 'node:path'
 import { exportedFiles, isEncoded } from '../core/job'
 import type { HeadTrack } from '../core/heads'
 import { encodedPieces } from '../core/reuse'
+import { crfAsH264 } from '../core/presets'
 import { distanceAt, rideOf } from '../core/program'
 import { copyrightTag, type Years } from '../core/rights'
 import { buildRoute, type Fps, type Piece, pointAtRideTime, toRouteGpx, toRouteXml } from '../core/route'
@@ -74,30 +75,38 @@ export interface ExportedRoute { missing?: boolean, dir: string, base: string, k
 type EncoderArgs = (s: ExportSettings) => string[]
 const rate = (s: ExportSettings) => ['-b:v', `${s.bitrate}M`, '-maxrate', `${s.bitrate * 1.5}M`, '-bufsize', `${s.bitrate * 2}M`]
 /** hvc1: players of Apple and Chromium do not accept the default tag of ffmpeg */
-const format = (s: ExportSettings) => s.codec === 'h265' ? ['-profile:v', 'main', '-tag:v', 'hvc1'] : ['-profile:v', 'high']
-const name = (s: ExportSettings) => s.codec === 'h265' ? 'hevc' : 'h264'
+const format = (s: ExportSettings) => s.codec === 'av1' ? [] : s.codec === 'h265' ? ['-profile:v', 'main', '-tag:v', 'hvc1'] : ['-profile:v', 'high']
+const name = (s: ExportSettings) => s.codec === 'h265' ? 'hevc' : s.codec
+/** graphics cards have about the same scale for AV1 as for H.264 */
+const level = (s: ExportSettings) => s.codec === 'av1' ? Math.round(crfAsH264(s)) : s.crf
 
 const HARDWARE: EncoderArgs[] = [
     s => ['-c:v', `${name(s)}_videotoolbox`, ...(s.mode === 'bitrate' ? rate(s) : ['-q:v', String(110 - 2 * s.crf)]), '-allow_sw', '0'],
-    s => ['-c:v', `${name(s)}_nvenc`, '-preset', s.speed === 'ultrafast' ? 'p1' : 'p5', '-rc', 'vbr', ...(s.mode === 'bitrate' ? rate(s) : ['-cq', String(s.crf + 1), '-b:v', '0'])],
-    s => ['-c:v', `${name(s)}_qsv`, ...(s.mode === 'bitrate' ? rate(s) : ['-global_quality', String(s.crf + 1)])],
-    s => ['-c:v', `${name(s)}_amf`, ...(s.mode === 'bitrate' ? ['-rc', 'vbr_peak', ...rate(s)] : ['-rc', 'cqp', '-qp_i', String(s.crf), '-qp_p', String(s.crf + 2)])]
+    s => ['-c:v', `${name(s)}_nvenc`, '-preset', s.speed === 'ultrafast' ? 'p1' : 'p5', '-rc', 'vbr', ...(s.mode === 'bitrate' ? rate(s) : ['-cq', String(level(s) + 1), '-b:v', '0'])],
+    s => ['-c:v', `${name(s)}_qsv`, ...(s.mode === 'bitrate' ? rate(s) : ['-global_quality', String(level(s) + 1)])],
+    s => ['-c:v', `${name(s)}_amf`, ...(s.mode === 'bitrate' ? ['-rc', 'vbr_peak', ...rate(s)] : ['-rc', 'cqp', ...s.codec === 'av1' ? ['-qp_i', String(s.crf * 4), '-qp_p', String(s.crf * 4 + 8)] : ['-qp_i', String(s.crf), '-qp_p', String(s.crf + 2)]])]
+]
+/** The best first. Many builds for Windows have libaom only: it would need days for a ride if it were not in its fast mode */
+const SOFTWARE_AV1: EncoderArgs[] = [
+    // does not accept a maximum together with a bitrate
+    s => ['-c:v', 'libsvtav1', '-preset', { ultrafast: '12', fast: '10', medium: '8', slow: '6' }[s.speed], ...(s.mode === 'bitrate' ? ['-b:v', `${s.bitrate}M`] : ['-crf', String(s.crf)])],
+    s => ['-c:v', 'libaom-av1', '-usage', 'realtime', '-cpu-used', { ultrafast: '8', fast: '8', medium: '7', slow: '6' }[s.speed], '-row-mt', '1', '-tiles', '4x2', ...(s.mode === 'bitrate' ? rate(s) : ['-crf', String(s.crf), '-b:v', '0'])]
 ]
 const software: EncoderArgs = s => ['-c:v', s.codec === 'h265' ? 'libx265' : 'libx264', '-preset', s.speed, ...(s.mode === 'bitrate' ? rate(s) : ['-crf', String(s.crf)]),
     ...(s.codec === 'h265' ? ['-x265-params', 'log-level=error:open-gop=0'] : [])]
 
-/** first hardware encoder that really works on this computer */
+/** the first encoder that really works on this computer */
 const chooseEncoder = async (settings: ExportSettings, signal?: AbortSignal): Promise<string[]> => {
-    if (settings.encoder === 'hardware') {
-        for (const encoder of HARDWARE) {
-            const args = [...encoder(settings), ...format(settings)]
-            try {
-                await runFfmpeg(['-f', 'lavfi', '-i', 'color=gray:s=1280x720:r=30:d=0.3', '-pix_fmt', 'yuv420p', ...args, '-f', 'null', '-'], { signal, stallTimeout: 15_000 })
-                return args
-            }
-            catch (err) { if (signal?.aborted) throw err }
+    const av1 = settings.codec === 'av1'
+    for (const encoder of [...settings.encoder === 'hardware' ? HARDWARE : [], ...av1 ? SOFTWARE_AV1 : []]) {
+        const args = [...encoder(settings), ...format(settings)]
+        try {
+            await runFfmpeg(['-f', 'lavfi', '-i', 'color=gray:s=1280x720:r=30:d=0.3', '-pix_fmt', 'yuv420p', ...args, '-f', 'null', '-'], { signal, stallTimeout: 15_000 })
+            return args
         }
+        catch (err) { if (signal?.aborted) throw err }
     }
+    if (av1) throw new Error('This ffmpeg cannot write AV1')
     return [...software(settings), ...format(settings)]
 }
 

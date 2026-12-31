@@ -1,6 +1,6 @@
 import { iso1A2Code } from '@rapideditor/country-coder'
 import { create } from 'zustand'
-import { lacksH265 } from '../../core/ffmpegGuide'
+import { CODEC_NAMES, lacks } from '../../core/ffmpegGuide'
 import { parseGpx } from '../../core/gpx'
 import type { AddonProblem, AddonState } from '../../core/addon'
 import { headAt, pictureTime } from '../../core/heads'
@@ -1195,7 +1195,10 @@ export const runExport = (only?: string, save = false) => guarded(undefined, asy
     // the question above has named the files
     const found = await findVideos(plan), job = foreign.length ? plan : await confirmExport(plan, found, dir && await window.studio.freeSpace(dir).catch(() => undefined) || undefined)
     if (!job) return
-    if (job.items.some(isEncoded) && project.exportSettings.codec === 'h265' && lacksH265(ffmpeg)) throw new Error(t('Dieses ffmpeg kann kein H.265 schreiben. Bitte H.264 in den Exporteinstellungen wählen.', 'This ffmpeg cannot write H.265. Please choose H.264 in the export settings.'))
+    if (job.items.some(isEncoded) && lacks(ffmpeg, project.exportSettings.codec)) {
+        const codec = CODEC_NAMES[project.exportSettings.codec]
+        throw new Error(t(`Dieses ffmpeg kann kein ${codec} schreiben. Bitte H.264 in den Exporteinstellungen wählen.`, `This ffmpeg cannot write ${codec}. Please choose H.264 in the export settings.`))
+    }
     startProgress(job.items.length)
     // at once for every video: the finished ones are not encoded again after the others were cancelled
     const visible = hasPrivacy(get()), blurred = Object.fromEntries(job.items.map(i => [i.id, privacyOf(project.candidates.find(c => c.id === i.id)!).blurred]))

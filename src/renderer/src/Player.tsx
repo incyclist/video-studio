@@ -9,11 +9,11 @@ import { clock, num, t } from './i18n'
 import { Icon } from './Icon'
 import { openPlaceMenu } from './Menu'
 import { TextPreview } from './Texts'
-import { activeCandidate, currentSample, endHere, ffmpegMissing, fullRange, seek, sinceZero, startHere, toggleCut, useStudio } from './store'
+import { activeCandidate, currentSample, endHere, ffmpegMissing, fullRange, isFixed, seek, sinceZero, startHere, toggleCut, useStudio } from './store'
 
 export const Player = () => {
     const { time, playing, skipCuts, placements, project, media, track, tab, step, activeId, speed, started } = useStudio()
-    const noFfmpeg = useStudio(ffmpegMissing)
+    const noFfmpeg = useStudio(ffmpegMissing), fixed = useStudio(isFixed)
     const video = useRef<HTMLVideoElement>(null)
     /** the time the player has set itself: no seek needed */
     const reported = useRef(0)
@@ -94,7 +94,7 @@ export const Player = () => {
                 {[1, 10].map(d => <button key={d} className="ghost" onClick={() => seek(time + d, true)}>{d} s<Icon name="chevron-right" /></button>)}
                 <button className="ghost" title={t('Einzelbild (Alt+Pfeil)', 'Single frame (Alt+arrow)')} onClick={() => seek(time + 1 / 30, true)}><Icon name="step-forward" />{t('Bild', 'Frame')}</button>
             </div>
-            {editing && !testing && <label className="skip" title={t('Schnitte überspringen', 'Skip cuts')}><input type="checkbox" checked={skipCuts} onChange={e => useStudio.setState({ skipCuts: e.target.checked })} /><Icon name="scissors" /><span>{t('Schnitte überspringen', 'Skip cuts')}</span></label>}
+            {editing && !testing && !fixed && <label className="skip" title={t('Schnitte überspringen', 'Skip cuts')}><input type="checkbox" checked={skipCuts} onChange={e => useStudio.setState({ skipCuts: e.target.checked })} /><Icon name="scissors" /><span>{t('Schnitte überspringen', 'Skip cuts')}</span></label>}
             {candidate && step === 'privacy' && <FindControls />}
             {overview && track && <div className="edges">
                 <button onClick={() => startHere()}><Icon name="log-in" />{started === undefined ? t('Video hier starten', 'Start video here') : t('Neu beginnen', 'Start again')} <kbd>I</kbd></button>

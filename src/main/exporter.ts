@@ -3,14 +3,15 @@ import path from 'node:path'
 import { exportedFiles, isEncoded } from '../core/job'
 import type { HeadTrack } from '../core/heads'
 import { encodedPieces } from '../core/reuse'
+import { distanceAt, rideOf } from '../core/program'
 import { copyrightTag, type Years } from '../core/rights'
 import { buildRoute, type Fps, type Piece, pointAtRideTime, toRouteGpx, toRouteXml } from '../core/route'
 import type { RideTrack } from '../core/track'
 import { placeTexts } from '../core/texts'
-import type { Candidate, ExportSettings, InfoText, Interval, Rights, RoutePart } from '../core/types'
+import type { Candidate, ExportSettings, InfoText, Interval, Program, Rights, RoutePart } from '../core/types'
 import { createBlur } from './blur'
 import { CancelledError, runDecoding, runFfmpeg } from './ffmpeg'
-import { readCopyright, readVideoInfo } from './media'
+import { readCopyright, readVideoInfo, seekArgs, squarePixels } from './media'
 import { PREVIEW_CROP, previewPicture } from './picture'
 
 export interface ExportItem {
@@ -42,6 +43,8 @@ export interface ExportItem {
     rights?: { fields: Rights, years: Years }
     /** the track was matched to the roads of OpenStreetMap */
     roads?: boolean
+    /** a route without positions */
+    program?: Program
 }
 
 export interface ExportJob {
@@ -162,8 +165,8 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
                 const source = (await readVideoInfo(piece.path)).video
                 const blur = piece.blurs && source && createBlur(piece.blurs, { ...source, crop: settings.cropTo16x9 }, writtenHeight(source, settings), piece.start, fps, piece.frames)
                 // the first picture is number 0, also if it begins a moment later
-                const chain = [`fps=${fps.num}/${fps.den}${blur ? ':start_time=0' : ''}`, ...filters(settings)].join(',')
-                await runDecoding(source?.codec, decoder => ['-y', ...decoder, '-ss', piece.start.toFixed(4), '-i', piece.path,
+                const chain = [`fps=${fps.num}/${fps.den}${blur ? ':start_time=0' : ''}`, ...squarePixels(piece.path), ...filters(settings)].join(',')
+                await runDecoding(source?.codec, decoder => ['-y', ...decoder, ...seekArgs(piece.path, piece.start.toFixed(4)), '-i', piece.path,
                     ...blur ? [...blur.input, '-filter_complex', `[0:v:0]${chain}[in];${blur.graph}`, '-map', '[out]'] : ['-map', '0:v:0', '-vf', chain], '-an', '-dn', '-sn', '-map_metadata', '-1',
                     '-frames:v', String(piece.frames), ...encoder,
                     // short distance between key frames: Incyclist jumps within the video. No B-frames: the pieces are joined without gaps
@@ -203,11 +206,14 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
                 await rename(joined, video)
             }
             await writeFile(preview, pictures[index])
-            await writeFile(gpx, toRouteGpx(item.title, route, item.roads))
+            if (!item.program) await writeFile(gpx, toRouteGpx(item.title, route, item.roads))
+            // its distances are not those of the points
+            const ride = item.program && rideOf(item.program, route.duration), begin = item.pieces[0].t - item.pieces[0].start
+            const metres = (t: number) => ride ? distanceAt(ride, t - begin) : pointAtRideTime(route, t).distance
             await writeFile(xml, toRouteXml({
                 ...item, preview: path.basename(preview), video: path.relative(dirOf(item), video).replaceAll('\\', '/'),
-                parts: item.parts.map(p => ({ name: p.name, start: pointAtRideTime(route, p.t0).distance, end: pointAtRideTime(route, p.t1).distance })).filter(p => p.end > p.start),
-                texts: placeTexts(route, item.range, item.texts)
+                parts: item.parts.map(p => ({ name: p.name, start: metres(p.t0), end: metres(p.t1) })).filter(p => p.end > p.start),
+                texts: placeTexts(route, item.range, item.texts).map(p => ride ? { ...p, distance: metres(item.texts.find(x => x.id === p.id)!.t) } : p)
             }, route, fps))
             for (const f of files) await rm(f, { force: true })
             for (const f of [xml, gpx, video, preview]) written.add(plain(f))
@@ -218,7 +224,7 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
         // the title has changed: the old files would show the route twice
         for (const item of job.items) {
             if (!item.reuse?.move || item.reuse.base === item.base) continue
-            for (const f of exportedFiles(item.reuse.base).map(f => path.join(dirOf(item), f))) if (!written.has(plain(f))) await rm(f, { force: true })
+            for (const f of exportedFiles(item.reuse.base, !item.program).map(f => path.join(dirOf(item), f))) if (!written.has(plain(f))) await rm(f, { force: true })
         }
         return results
     }

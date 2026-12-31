@@ -5,7 +5,7 @@ import { GOOD_MATCH } from '../../core/sync'
 import { getLang, num, t } from './i18n'
 import { Icon, type IconName } from './Icon'
 import logo from './logo.svg'
-import { addFiles, ffmpegMissing, searchPosition, openFfmpegSetup, openProject, openRoute, openTab, editVideo, redo, restoreUnfinished, saveProject, showOverview, undo, useCertainMatch, useStudio } from './store'
+import { addFiles, ffmpegMissing, isFixed, searchPosition, openFfmpegSetup, openProject, openRoute, openTab, editVideo, redo, restoreUnfinished, saveProject, showOverview, undo, useCertainMatch, useStudio } from './store'
 
 export const chooseGpx = async () => { const f = await window.studio.chooseGpx(); if (f) await addFiles([f]) }
 export const chooseVideos = async () => addFiles(await window.studio.chooseVideos())
@@ -23,15 +23,17 @@ const nameOf = (file: string) => file.split(/[\\/]/).at(-1)!.replace(/\.ivsproj$
 export const useProjectName = () => useStudio(s => s.file ? nameOf(s.file) : s.rideName)
 
 export const Toolbar = ({ empty }: { empty: boolean }) => {
-    const { tab, activeId, file, project, saved, undoStack, redoStack, recordings, track, syncInfo } = useStudio(), certain = useCertainMatch(), name = useProjectName(), save = useStudio(canSave)
+    const { tab, activeId, file, project, saved, undoStack, redoStack, recordings, track, syncInfo } = useStudio(), certain = useCertainMatch(), name = useProjectName(), save = useStudio(canSave), fixed = useStudio(isFixed)
     const loaded = !!track && recordings.length > 0
     const { candidates } = project, editing = tab === 'candidates' && candidates.some(c => c.id === activeId), first = t('Zuerst Fahrt und Aufnahmen einlesen', 'Load the ride and the recordings first')
-    const steps: { label: string, active: boolean, done: boolean, open: () => void, missing?: string, note?: string }[] = [
+    const all: { label: string, active: boolean, done: boolean, open: () => void, missing?: string, note?: string }[] = [
         { label: t('Einlesen', 'Load'), active: tab === 'files', done: loaded, open: () => openTab('files') },
         { label: t('Referenzpunkt', 'Reference point'), active: tab === 'sync', done: loaded && (certain || (!!syncInfo && syncInfo.confidence >= GOOD_MATCH)), open: () => openTab('sync'), missing: loaded ? undefined : first, note: certain ? t('optional', 'optional') : undefined },
         { label: t('Videos festlegen', 'Choose videos'), active: tab === 'candidates' && !editing, done: editing, open: showOverview, missing: loaded ? undefined : first },
         { label: t('Bearbeiten', 'Edit'), active: editing, done: false, open: editVideo, missing: !loaded ? first : candidates.length ? undefined : t('Zuerst ein Video festlegen', 'Choose a video first') }
     ]
+    // nothing to match and nothing to choose
+    const steps = fixed ? [all[0], all[3]] : all
     const tool = (icon: IconName, label: string, key: string, run: () => void, disabled: boolean) => <button className="square" title={`${label} (${key})`} aria-label={label} disabled={disabled} onClick={run}><Icon name={icon} /></button>
     return <header>
         <div className="project">{!empty && <><img src={logo} alt="Incyclist Video Studio" title="Incyclist Video Studio" /><strong>{name || t('Neues Projekt', 'New project')}</strong>
@@ -97,7 +99,7 @@ export const StartView = () => {
                     {others.map(b => <div className="item" key={b.name}><Icon name="film" /><span><strong>{b.folder || t('Ohne Ordner', 'No folder')}</strong><small>{new Date(b.changed).toLocaleString(getLang(), { dateStyle: 'medium', timeStyle: 'short' })} · {count(b.videos)}</small></span><button onClick={() => restoreUnfinished(b.name)}>{t('Öffnen', 'Open')}</button></div>)}
                 </div></>}
             <button onClick={openProject}><Icon name="folder-open" />{t('Projekt öffnen …', 'Open project …')}</button>
-            <button onClick={() => openRoute()} title={t('Eine Videoroute von Incyclist, um sie zu verbessern', 'A video route of Incyclist, to improve it')}><Icon name="route" />{t('Incyclist-Route öffnen (XML) …', 'Open Incyclist route (XML) …')}</button>
+            <button onClick={() => openRoute()} title={t('Eine Videoroute von Incyclist, um sie zu verbessern, oder eine im Format EPM/EPP, um sie umzuwandeln', 'A video route of Incyclist, to improve it, or one in the format EPM/EPP, to convert it')}><Icon name="route" />{t('Route öffnen (XML, EPM) …', 'Open route (XML, EPM) …')}</button>
             {noFfmpeg && <div className="info warn"><Icon name="triangle-alert" /><div><strong>{t('ffmpeg fehlt noch', 'ffmpeg is still missing')}</strong>
                 <p className="muted">{t('Das kostenlose Programm wird für Vorschau und Export gebraucht. Einmal einrichten genügt.', 'This free program is needed for preview and export. You set it up only once.')}</p>
                 <button onClick={openFfmpegSetup}>{t('Einrichten …', 'Set up …')}</button></div></div>}

@@ -10,7 +10,7 @@ import { CandidatesPanel, FilesPanel, SyncPanel } from './Panels'
 import { Player } from './Player'
 import { PrivacyDialog } from './Privacy'
 import { ProfileView } from './ProfileView'
-import { addCandidate, addCut, addFiles, addTextHere, blurHere, cancelBox, cancelCut, cancelFollow, closeFfmpegSetup, deleteSelected, dismiss, endHere, explainCutting, followBox, isEditing, listenToMain, loadAddon, loadFfmpeg, loadPresets, loadUnfinished, newProject, nextFind, openAddonDialog, openFfmpegSetup, openProject, openRoute, redo, saveProject, seek, setFfmpeg, startHere, type Tab, undo, useStudio } from './store'
+import { addCandidate, addCut, addFiles, addTextHere, blurHere, cancelBox, cancelCut, cancelFollow, closeFfmpegSetup, deleteSelected, dismiss, endHere, explainCutting, followBox, isEditing, isFixed, listenToMain, loadAddon, loadFfmpeg, loadPresets, loadUnfinished, newProject, nextFind, openAddonDialog, openFfmpegSetup, openProject, openRoute, redo, saveProject, seek, setFfmpeg, startHere, type Tab, undo, useStudio } from './store'
 import { Timeline } from './Timeline'
 
 const PANELS: Record<Tab, () => React.ReactNode> = { files: FilesPanel, sync: SyncPanel, candidates: CandidatesPanel }
@@ -18,7 +18,7 @@ const PANELS: Record<Tab, () => React.ReactNode> = { files: FilesPanel, sync: Sy
 const onKey = (e: KeyboardEvent) => {
     const target = e.target as HTMLElement
     const typing = target.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select')
-    const { time, playing, selection, selectedId, tab, tool, cutEdge, step, box, following } = useStudio.getState(), editing = isEditing(), privacy = editing && step === 'privacy', overview = tab === 'candidates' && !editing
+    const { time, playing, selection, selectedId, tab, tool, cutEdge, step, box, following } = useStudio.getState(), editing = isEditing(), privacy = editing && step === 'privacy', overview = tab === 'candidates' && !editing, fixed = isFixed(useStudio.getState())
     const ctrl = e.ctrlKey || e.metaKey, key = e.key.toLowerCase()
     if (ctrl && key === 's') { e.preventDefault(); void saveProject(); return }
     // nothing behind an open dialog
@@ -29,8 +29,8 @@ const onKey = (e: KeyboardEvent) => {
             ' ': () => useStudio.setState({ playing: !playing }),
             arrowleft: () => seek(time - (e.altKey ? 1 / 30 : e.shiftKey ? 10 : 1), true),
             arrowright: () => seek(time + (e.altKey ? 1 / 30 : e.shiftKey ? 10 : 1), true),
-            i: () => overview ? startHere() : editing && useStudio.setState({ selection: { t0: time, t1: Math.max(time + 1, selection?.t1 ?? 0) } }),
-            o: () => overview ? endHere() : editing && useStudio.setState({ selection: { t0: Math.min(time - 1, selection?.t0 ?? time - 1), t1: time } }),
+            i: () => fixed ? undefined : overview ? startHere() : editing && useStudio.setState({ selection: { t0: time, t1: Math.max(time + 1, selection?.t1 ?? 0) } }),
+            o: () => fixed ? undefined : overview ? endHere() : editing && useStudio.setState({ selection: { t0: Math.min(time - 1, selection?.t0 ?? time - 1), t1: time } }),
             x: () => overview ? explainCutting() : editing && selection && addCut(selection),
             s: () => { if (selection && overview) addCandidate(selection) },
             t: () => addTextHere(),
@@ -49,7 +49,7 @@ const inText = (command: 'undo' | 'redo', run: () => void) => () => { if (isText
 
 export const App = () => {
     const { tab, busy, cancel, messages, project, undoStack, redoStack, recordings, track, step, activeId, menu, exportProgress, ffmpeg, ffmpegDialog, addon, addonDialog } = useStudio()
-    const [lang, showLang] = useState(getLang()), name = useProjectName(), save = useStudio(canSave)
+    const [lang, showLang] = useState(getLang()), name = useProjectName(), save = useStudio(canSave), fixed = useStudio(isFixed)
     const [head, setHead] = useState<HTMLElement | null>(null), [foot, setFoot] = useState<HTMLElement | null>(null)
     const Panel = PANELS[tab]
     const empty = !recordings.length && !track, blocked = !!busy || !!exportProgress || ffmpegDialog
@@ -88,9 +88,9 @@ export const App = () => {
 
     return <div className={`app ${empty ? 'empty' : ''}`} onDragOver={e => e.preventDefault()} onDrop={drop}>
         <Toolbar empty={empty} />
-        {empty ? <StartView /> : <div className={`work ${testing ? 'testing' : ''}`}>
+        {empty ? <StartView /> : <div className={`work ${testing ? 'testing' : ''} ${fixed ? 'fixed' : ''}`}>
             <Player />
-            <MapView />
+            {!fixed && <MapView />}
             <aside>
                 <div className="panel-head" ref={setHead} />
                 <PanelParts.Provider value={{ head, foot }}><div className="panel" key={`${tab}-${activeId}-${step}`}><Panel /></div></PanelParts.Provider>

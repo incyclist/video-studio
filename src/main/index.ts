@@ -134,6 +134,7 @@ const startExport = async (job: ExportJob) => {
 
 const handlers: Record<string, (...args: any[]) => unknown> = {
     chooseVideos: () => choose({ properties: ['openFile', 'multiSelections'], filters: [VIDEO_FILTER] }),
+    chooseRouteVideo: async () => (await choose({ properties: ['openFile'], filters: [{ name: 'Video', extensions: [...VIDEO_FILTER.extensions, 'avi', 'AVI'] }] }))[0],
     chooseVideoFolder: () => choose({ properties: ['openDirectory'] }),
     chooseImage: async () => (await choose({ properties: ['openFile'], filters: [{ name: 'JPG, PNG, WebP', extensions: ['jpg', 'jpeg', 'png', 'webp', 'JPG', 'JPEG', 'PNG', 'WEBP'] }] }))[0],
     expand: (paths: string[]) => expandFolders(paths),
@@ -184,7 +185,7 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
         return target
     },
     openRoute: async (file?: string) => {
-        file ??= (await choose({ properties: ['openFile'], filters: [{ name: 'XML', extensions: ['xml', 'XML'] }] }))[0]
+        file ??= (await choose({ properties: ['openFile'], filters: [{ name: 'XML, EPM', extensions: ['xml', 'epm', 'XML', 'EPM'] }] }))[0]
         return file && readRouteFiles(file)
     },
     openProject: async () => {

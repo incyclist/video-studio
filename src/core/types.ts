@@ -226,7 +226,17 @@ export interface ExportRecord {
 }
 
 /** An existing route instead of recordings and a ride. Kept here, because its files can be replaced by an export */
-export interface ImportedVideo { name: string, points: TrackPoint[], chunks: { at: number, duration: number, t0: number }[] }
+export interface ImportedVideo {
+    name: string
+    points: TrackPoint[]
+    chunks: { at: number, duration: number, t0: number }[]
+    /** It has no positions, only this is known. `points` are on a line somewhere in the sea then, and neither the video nor the track can be changed */
+    program?: Program
+    /** it comes from another program and is converted */
+    foreign?: boolean
+}
+/** Speed and elevation as they are in the file. `distance`: metres until this frame, `dpf`: metres per frame from here on */
+export interface Program { fps: number, start?: number, end?: number, mappings: { frame: number, distance?: number, dpf?: number }[], altitudes: [distance: number, height: number][] }
 
 /** What is made unrecognizable. `blur`: in the preview and in the export, `unfinished`: the last search has not reached its end */
 export interface Privacy { blur: boolean, finds: Find[], searched: Searched[], unfinished?: boolean }

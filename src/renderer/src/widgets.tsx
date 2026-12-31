@@ -28,12 +28,12 @@ export const TimeInput = ({ value, label, zero, onChange }: { value: number, lab
 
 /** the same calculation as in the export */
 export const usePlan = (range: Interval | undefined) => {
-    const { track, placements, project } = useStudio(), { cuts, markers, corrections, decisions, exportSettings: { fps } } = project
+    const { track, placements, project } = useStudio(), { cuts, markers, corrections, decisions, imported, exportSettings: { fps } } = project
     const plan = useMemo(() => {
         if (!track || !range) return undefined
         const plan = planCandidate(range, { cuts, markers, exportSettings: { fps } }, placements, track)
-        return { ...plan, route: planRoute(plan, track), problems: findProblems(track, plan.kept, plan.joins) }
-    }, [track, placements, cuts, markers, fps, range?.t0, range?.t1])
+        return { ...plan, route: planRoute(plan, track), problems: imported?.program ? [] : findProblems(track, plan.kept, plan.joins) }
+    }, [track, placements, cuts, markers, fps, imported, range?.t0, range?.t1])
     return useMemo(() => {
         if (!plan || !range) return undefined
         const issues = listIssues([...plan.problems, ...roadProblems(corrections, plan.kept)], { corrections, cuts, markers, decisions }, range)

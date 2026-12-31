@@ -25,13 +25,15 @@ const ImportedPanel = () => {
     const c = recordings[0]?.chapters[0], progress = media[videoFiles[0]]?.progress ?? 0, cuts = imported!.chunks.length - 1
     return <>
         {noFfmpeg && <FfmpegNotice text={t('ffmpeg fehlt noch. Vorschau und Export warten darauf.', 'ffmpeg is still missing. Preview and export are waiting for it.')} />}
-        <h2>{t('Incyclist-Route', 'Incyclist route')}</h2>
+        <h2>{imported!.foreign ? t('EPM-Route', 'EPM route') : t('Incyclist-Route', 'Incyclist route')}</h2>
         <div className="card"><strong>{imported!.name}</strong>
             {track && <small>{km(sum(imported!.chunks.map(c => currentSample(track, c.t0 + c.duration)!.dist - currentSample(track, c.t0)!.dist)))} · {duration(sum(imported!.chunks.map(c => c.duration)))}{cuts > 0 && ` · ${cuts} ${cuts === 1 ? t('Schnitt', 'cut') : t('Schnitte', 'cuts')}`}</small>}
             {c && <small>{c.width}×{c.height} · {num(c.fps)} fps</small>}
             {c && progress < 1 && !noFfmpeg && <progress value={progress} title={t('Vorschau wird erstellt', 'Creating the preview')} />}</div>
         {!c && <Info kind="warn">{t('Das Video wurde nicht gefunden.', 'The video was not found.')}</Info>}
-        <p className="muted">{t('Texte, Angaben, Vorschaubild und Höhenprofil kannst du ändern, ohne dass das Video neu berechnet wird. Neue Schnitte, ein anderer Start oder ein anderes Ende brauchen einen neuen Export.', 'You can change texts, details, preview image and elevation profile without encoding the video again. New cuts, another start or another end need a new export.')}</p>
+        {/\.avi$/i.test(videoFiles[0] ?? '') && <p className="muted">{t('Incyclist braucht das Video als MP4: Es wird beim Export umgewandelt, das Original bleibt unverändert.', 'Incyclist needs the video as MP4: it is converted by the export, the original stays as it is.')}</p>}
+        {imported!.program ? <p className="muted">{t('Diese Route hat keine Positionen, deshalb gibt es keine Karte und keine Schnitte. Entfernung, Tempo und Höhe werden unverändert übernommen. Ändern kannst du Texte, Angaben, Vorschaubild und Exporteinstellungen.', 'This route has no positions, so there is no map and there are no cuts. Distance, speed and elevation are taken over unchanged. You can change texts, details, preview image and export settings.')}</p>
+            : <p className="muted">{t('Texte, Angaben, Vorschaubild und Höhenprofil kannst du ändern, ohne dass das Video neu berechnet wird. Neue Schnitte, ein anderer Start oder ein anderes Ende brauchen einen neuen Export.', 'You can change texts, details, preview image and elevation profile without encoding the video again. New cuts, another start or another end need a new export.')}</p>}
         {c && <Foot><button className="primary" onClick={editVideo}>{t('Weiter: Bearbeiten', 'Next: edit')} →</button></Foot>}
     </>
 }

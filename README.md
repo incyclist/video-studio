@@ -67,10 +67,15 @@ Your changes are kept when you search again.
 **Faces can be missed**, for example small, dark or half hidden ones. Watch the video before you share it: you are responsible for what you publish.
 The search runs on your computer, the recordings are not changed or uploaded. Imported preview images are not blurred.
 
-**Improve an existing route:** *Open Incyclist route (XML)* on the start screen or in the *File* menu, or drop the XML file onto the window. Texts, details, preview image,
+**Improve an existing route:** *Open route (XML, EPM)* on the start screen or in the *File* menu, or drop the XML file onto the window. Texts, details, preview image,
 elevation profile and the match of picture and place can be changed without encoding the video again. New cuts, another start or end, or another video format need a new export
 into another folder. The id of the route stays the same, so Incyclist knows that it is the same route. Before the original files are replaced the app asks. Only routes in the
-`<gpx-import>` format with a GPX file can be opened, not the older `<kwt>` format.
+`<gpx-import>` format with a GPX file can be opened, and routes without positions in the older `<kwt>` format.
+
+**Convert an EPM/EPP route:** open the EPM file in the same way. The EPP file (version 7) has to be next to it. The export writes an XML file for Incyclist, a preview image and the video as MP4.
+AVI videos are always converted, an MP4 can stay as it is. The original files are never changed.
+- If the EPM file contains positions, the route becomes a normal one with map, cuts, elevation profile and everything else.
+- Without positions there is no map and nothing can be cut. Distance, speed and elevation are taken over unchanged. You can change title, texts, copyright, licence, preview image and export settings.
 
 Every change is saved automatically. If you begin something else, the last five unfinished projects are offered on the start screen.
 
@@ -106,7 +111,7 @@ npm install
 npm run testdata   # simulated ride with known truth: videos + bad GPX, in testdata/
 npm run dev
 npm test           # includes a complete export that is loaded with the parser of incyclist-services
-npm run build && node test/ui.mjs && node test/ui-videos.mjs && node test/ui-gps.mjs && node test/ui-privacy.mjs   # drive the real app
+npm run build && node test/ui.mjs && node test/ui-videos.mjs && node test/ui-gps.mjs && node test/ui-privacy.mjs && node test/ui-epm.mjs   # drive the real app
 npm run dist       # installer for this computer
 ```
 

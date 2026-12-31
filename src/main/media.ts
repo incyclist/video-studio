@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { type FileHandle, mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -5,7 +6,7 @@ import { groupChapters, lrvNames, type ScannedFile } from '../core/chapters'
 import { parseTelemetry } from '../core/gpmf'
 import { type ByteSource, type Mp4Info, readMp4 } from '../core/mp4'
 import type { MotionSignal, Recording, TrackPoint } from '../core/types'
-import { runDecoding, runFfmpeg } from './ffmpeg'
+import { ffmpegPath, runDecoding, runFfmpeg } from './ffmpeg'
 
 const withFile = async <T>(file: string, fn: (src: ByteSource) => Promise<T>): Promise<T> => {
     const handle: FileHandle = await open(file, 'r')
@@ -23,7 +24,27 @@ const withFile = async <T>(file: string, fn: (src: ByteSource) => Promise<T>): P
     finally { await handle.close() }
 }
 
-export const readVideoInfo = (file: string): Promise<Mp4Info> => withFile(file, readMp4)
+const isAvi = (file: string) => /\.avi$/i.test(file)
+
+/** ffmpeg writes what it knows about a file, and complains that nothing has to be done with it */
+const readAvi = async (file: string): Promise<Mp4Info> => {
+    const { mtimeMs } = await stat(file)
+    const text = await new Promise<string>(resolve => execFile(ffmpegPath(), ['-hide_banner', '-nostdin', '-i', file], { windowsHide: true, timeout: 30_000 }, (_, __, stderr) => resolve(stderr)))
+    const time = /Duration: (\d+):(\d+):([\d.]+)/.exec(text), line = /Stream #.*: Video: .*/.exec(text)?.[0] ?? ''
+    const codec = /Video: (\w+)/.exec(line)?.[1], size = /, (\d+)x(\d+)/.exec(line), rate = /([\d.]+) fps/.exec(line) ?? /([\d.]+) tbr/.exec(line)
+    if (!time || !codec || !size || !rate) throw new Error('The video cannot be read')
+    const duration = Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3]), fps = Number(rate[1]), height = Number(size[2])
+    // the pixels of old films are not square
+    const [, a, b] = /SAR (\d+):(\d+)/.exec(line) ?? [undefined, 1, 1], width = Math.floor(Number(size[1]) * (Number(a) / Number(b) || 1) / 2) * 2
+    return { created: Math.floor(mtimeMs / 1000), duration, video: { codec, width, height, fps, frames: Math.round(duration * fps), duration } }
+}
+/** has to come first for such a film */
+export const squarePixels = (file: string): string[] => isAvi(file) ? ["scale='trunc(iw*sar/2)*2':ih", 'setsar=1'] : []
+
+/** Input options to begin at a time. At the start of an AVI ffmpeg would go to the second key frame, several seconds later */
+export const seekArgs = (file: string, time: string): string[] => isAvi(file) && Number(time) < 0.2 ? [] : ['-ss', time]
+
+export const readVideoInfo = (file: string): Promise<Mp4Info> => isAvi(file) ? readAvi(file) : withFile(file, readMp4)
 
 /** who owns it, as it is written in the file */
 export const readCopyright = async (file: string, signal?: AbortSignal): Promise<string | undefined> => {
@@ -53,6 +74,7 @@ const readTelemetry = async (rec: Recording): Promise<void> => {
     const gps: TrackPoint[] = [], starts: number[] = [], vibration: number[] = []
     let complete = true
     for (const chapter of rec.chapters) {
+        if (isAvi(chapter.path)) return
         await withFile(chapter.path, async src => {
             const samples = (await readMp4(src)).telemetry
             if (!samples?.length) { complete = false; return }

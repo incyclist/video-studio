@@ -26,6 +26,8 @@ export interface StudioApi {
     /** `process.platform` and `process.arch` */
     system: { platform: string, arch: string }
     chooseVideos(): Promise<string[]>
+    /** also those that Incyclist cannot play */
+    chooseRouteVideo(): Promise<string | undefined>
     chooseVideoFolder(): Promise<string[]>
     chooseImage(): Promise<string | undefined>
     /** replaces folders by the videos, GPX and TCX files in them */

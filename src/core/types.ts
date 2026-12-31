@@ -166,17 +166,17 @@ export interface StopSettings {
 }
 
 export interface ExportSettings {
-    codec: 'h264' | 'h265'
+    codec: 'h264' | 'h265' | 'av1'
     /** 0: as recorded */
-    height: 0 | 720 | 1080 | 1440 | 2160
+    height: 0 | 480 | 720 | 1080 | 1440 | 2160
     /** 0: that of the recording, halved until it is 30 at most */
     fps: 0 | 24 | 25 | 30 | 50 | 60
-    /** constant quality (`crf`, lower is better), or average `bitrate` in Mbit/s */
+    /** constant quality (`crf`, lower is better, every codec has its own scale), or average `bitrate` in Mbit/s */
     mode: 'quality' | 'bitrate'
     crf: number
     bitrate: number
     /** slower: smaller file with the same quality. Only for the software encoder. */
-    speed: 'fast' | 'medium' | 'slow'
+    speed: 'ultrafast' | 'fast' | 'medium' | 'slow'
     encoder: 'software' | 'hardware'
     cropTo16x9: boolean
 }
@@ -226,7 +226,17 @@ export interface ExportRecord {
 }
 
 /** An existing route instead of recordings and a ride. Kept here, because its files can be replaced by an export */
-export interface ImportedVideo { name: string, points: TrackPoint[], chunks: { at: number, duration: number, t0: number }[] }
+export interface ImportedVideo {
+    name: string
+    points: TrackPoint[]
+    chunks: { at: number, duration: number, t0: number }[]
+    /** It has no positions, only this is known. `points` are on a line somewhere in the sea then, and neither the video nor the track can be changed */
+    program?: Program
+    /** it comes from another program and is converted */
+    foreign?: boolean
+}
+/** Speed and elevation as they are in the file. `distance`: metres until this frame, `dpf`: metres per frame from here on */
+export interface Program { fps: number, start?: number, end?: number, mappings: { frame: number, distance?: number, dpf?: number }[], altitudes: [distance: number, height: number][] }
 
 /** What is made unrecognizable. `blur`: in the preview and in the export, `unfinished`: the last search has not reached its end */
 export interface Privacy { blur: boolean, finds: Find[], searched: Searched[], unfinished?: boolean }

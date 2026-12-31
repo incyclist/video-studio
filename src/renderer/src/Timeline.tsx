@@ -9,7 +9,7 @@ import { COLORS as C, gradientColor } from './gradient'
 import { drawIcon, Icon } from './Icon'
 import { clock, duration, km, num, t } from './i18n'
 import {
-    addCandidate, addCut, cancelCut, chooseCandidate, currentSample, cutHere, endGroup, findsOfVideo, fullRange, matchTime, moveText, openCandidate, openText, seek, setEdge, setFindEdge, setStep, setView, showFind, showIssue, sinceZero, timeZero, toggleCut, updateCut, useStudio, viewRange
+    addCandidate, addCut, cancelCut, chooseCandidate, currentSample, cutHere, endGroup, findsOfVideo, fullRange, isFixed, matchTime, moveText, openCandidate, openText, seek, setEdge, setFindEdge, setStep, setView, showFind, showIssue, sinceZero, timeZero, toggleCut, updateCut, useStudio, viewRange
 } from './store'
 import { cutNote } from './MapView'
 import { checkText, needsUser, TEXT_SECONDS } from '../../core/texts'
@@ -48,7 +48,7 @@ export const drawPosition = (g: CanvasRenderingContext2D, x: number, height: num
 }
 
 export const Timeline = () => {
-    const state = useStudio()
+    const state = useStudio(), fixed = useStudio(isFixed)
     const { track, points, placements, project, time, view, selection, selectedId, tool, tab, step: editing, activeId, chosenId, issueId, started, cutEdge, textId } = state
     const active = tab === 'candidates' ? project.candidates.find(c => c.id === activeId) : undefined
     const overview = tab === 'candidates' && !active
@@ -390,7 +390,7 @@ export const Timeline = () => {
         }
         else if (d.kind === 'text') { if (Math.abs(px - downX.current) > 2) moveText(d.id, timeAt(px - d.offset), `move-${d.id}`) }
         // a range is for a new video, or for the open one
-        else if (tab === 'candidates' && Math.abs(px - downX.current) > 4) useStudio.setState({ cutEdge: undefined, selection: { t0: Math.min(d.from, at), t1: Math.max(d.from, at) } })
+        else if (tab === 'candidates' && !fixed && Math.abs(px - downX.current) > 4) useStudio.setState({ cutEdge: undefined, selection: { t0: Math.min(d.from, at), t1: Math.max(d.from, at) } })
     }
     const up = (e: PointerEvent) => {
         const { px, py } = position(e), d = drag.current
@@ -460,6 +460,7 @@ export const Timeline = () => {
         </div>
         <div className="tracks" data-hint={!track ? t('Hier erscheinen Geschwindigkeit und Höhenprofil', 'Speed and elevation will appear here')
             : tool === 'match' ? t('Die Stelle anklicken, an der das Bild aufgenommen wurde', 'Click the place where the picture was taken')
+                : fixed ? t('Klick: dorthin springen · Rechtsklick: Infotext einfügen · Mausrad: Zoom', 'Click: go there · Right-click: add an info text · Wheel: zoom')
                 : `${overview ? t('Rechtsklick: Video starten oder beenden · Ränder ziehen: Start und Ende ändern', 'Right-click: start or end a video · Drag the edges: change start and end')
                     : active && editing === 'texts' ? t('Marke ziehen: Text verschieben · Rechtsklick: Infotext einfügen, Schnitt beginnen', 'Drag a mark: move the text · Right-click: add an info text, start a cut')
                     : blurring ? t('Klick auf einen Balken: Stelle zeigen · Rechtsklick: Beginn und Ende ändern · Mausrad: Zoom', 'Click a bar: show the place · Right-click: change start and end · Wheel: zoom')
@@ -467,7 +468,7 @@ export const Timeline = () => {
         <div className="names">
             <span style={{ top: RULER, height: CANDIDATES }}>{active ? t('Video, Texte', 'Video, texts') : t('Videos', 'Videos')}</span>
             <span style={{ top: CLIP_Y, height: CLIPS }}>{blurring ? t('Unkenntlich', 'Blurred') : t('Aufnahmen', 'Recordings')}</span>
-            <span style={{ top: STOP_Y, height: STOPS }}>{active ? t('Schnitte, Aufg.', 'Cuts, tasks') : t('Stopps', 'Stops')}</span>
+            <span style={{ top: STOP_Y, height: STOPS }}>{fixed ? '' : active ? t('Schnitte, Aufg.', 'Cuts, tasks') : t('Stopps', 'Stops')}</span>
             {limits && <>
                 <span style={{ top: speedY }}>{t('Tempo', 'Speed')}<br />0–{num(limits.max)} km/h</span>
                 <span style={{ top: eleY }}>{t('Höhe', 'Elevation')}<br />{num(limits.low)}–{num(limits.high)} m</span>

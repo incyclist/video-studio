@@ -3,14 +3,16 @@ import path from 'node:path'
 import { exportedFiles, isEncoded } from '../core/job'
 import type { HeadTrack } from '../core/heads'
 import { encodedPieces } from '../core/reuse'
+import { crfAsH264 } from '../core/presets'
+import { distanceAt, rideOf } from '../core/program'
 import { copyrightTag, type Years } from '../core/rights'
 import { buildRoute, type Fps, type Piece, pointAtRideTime, toRouteGpx, toRouteXml } from '../core/route'
 import type { RideTrack } from '../core/track'
 import { placeTexts } from '../core/texts'
-import type { Candidate, ExportSettings, InfoText, Interval, Rights, RoutePart } from '../core/types'
+import type { Candidate, ExportSettings, InfoText, Interval, Program, Rights, RoutePart } from '../core/types'
 import { createBlur } from './blur'
 import { CancelledError, runDecoding, runFfmpeg } from './ffmpeg'
-import { readCopyright, readVideoInfo } from './media'
+import { readCopyright, readVideoInfo, seekArgs, squarePixels } from './media'
 import { PREVIEW_CROP, previewPicture } from './picture'
 
 export interface ExportItem {
@@ -42,10 +44,14 @@ export interface ExportItem {
     rights?: { fields: Rights, years: Years }
     /** the track was matched to the roads of OpenStreetMap */
     roads?: boolean
+    /** a route without positions */
+    program?: Program
 }
 
 export interface ExportJob {
     dir: string
+    /** a quick preview, see `createQuickJob` */
+    quick?: boolean
     settings: ExportSettings
     items: ExportItem[]
     /** are never overwritten */
@@ -69,36 +75,44 @@ export interface ExportedRoute { missing?: boolean, dir: string, base: string, k
 type EncoderArgs = (s: ExportSettings) => string[]
 const rate = (s: ExportSettings) => ['-b:v', `${s.bitrate}M`, '-maxrate', `${s.bitrate * 1.5}M`, '-bufsize', `${s.bitrate * 2}M`]
 /** hvc1: players of Apple and Chromium do not accept the default tag of ffmpeg */
-const format = (s: ExportSettings) => s.codec === 'h265' ? ['-profile:v', 'main', '-tag:v', 'hvc1'] : ['-profile:v', 'high']
-const name = (s: ExportSettings) => s.codec === 'h265' ? 'hevc' : 'h264'
+const format = (s: ExportSettings) => s.codec === 'av1' ? [] : s.codec === 'h265' ? ['-profile:v', 'main', '-tag:v', 'hvc1'] : ['-profile:v', 'high']
+const name = (s: ExportSettings) => s.codec === 'h265' ? 'hevc' : s.codec
+/** graphics cards have about the same scale for AV1 as for H.264 */
+const level = (s: ExportSettings) => s.codec === 'av1' ? Math.round(crfAsH264(s)) : s.crf
 
 const HARDWARE: EncoderArgs[] = [
     s => ['-c:v', `${name(s)}_videotoolbox`, ...(s.mode === 'bitrate' ? rate(s) : ['-q:v', String(110 - 2 * s.crf)]), '-allow_sw', '0'],
-    s => ['-c:v', `${name(s)}_nvenc`, '-preset', 'p5', '-rc', 'vbr', ...(s.mode === 'bitrate' ? rate(s) : ['-cq', String(s.crf + 1), '-b:v', '0'])],
-    s => ['-c:v', `${name(s)}_qsv`, ...(s.mode === 'bitrate' ? rate(s) : ['-global_quality', String(s.crf + 1)])],
-    s => ['-c:v', `${name(s)}_amf`, ...(s.mode === 'bitrate' ? ['-rc', 'vbr_peak', ...rate(s)] : ['-rc', 'cqp', '-qp_i', String(s.crf), '-qp_p', String(s.crf + 2)])]
+    s => ['-c:v', `${name(s)}_nvenc`, '-preset', s.speed === 'ultrafast' ? 'p1' : 'p5', '-rc', 'vbr', ...(s.mode === 'bitrate' ? rate(s) : ['-cq', String(level(s) + 1), '-b:v', '0'])],
+    s => ['-c:v', `${name(s)}_qsv`, ...(s.mode === 'bitrate' ? rate(s) : ['-global_quality', String(level(s) + 1)])],
+    s => ['-c:v', `${name(s)}_amf`, ...(s.mode === 'bitrate' ? ['-rc', 'vbr_peak', ...rate(s)] : ['-rc', 'cqp', ...s.codec === 'av1' ? ['-qp_i', String(s.crf * 4), '-qp_p', String(s.crf * 4 + 8)] : ['-qp_i', String(s.crf), '-qp_p', String(s.crf + 2)]])]
+]
+/** The best first. Many builds for Windows have libaom only: it would need days for a ride if it were not in its fast mode */
+const SOFTWARE_AV1: EncoderArgs[] = [
+    // does not accept a maximum together with a bitrate
+    s => ['-c:v', 'libsvtav1', '-preset', { ultrafast: '12', fast: '10', medium: '8', slow: '6' }[s.speed], ...(s.mode === 'bitrate' ? ['-b:v', `${s.bitrate}M`] : ['-crf', String(s.crf)])],
+    s => ['-c:v', 'libaom-av1', '-usage', 'realtime', '-cpu-used', { ultrafast: '8', fast: '8', medium: '7', slow: '6' }[s.speed], '-row-mt', '1', '-tiles', '4x2', ...(s.mode === 'bitrate' ? rate(s) : ['-crf', String(s.crf), '-b:v', '0'])]
 ]
 const software: EncoderArgs = s => ['-c:v', s.codec === 'h265' ? 'libx265' : 'libx264', '-preset', s.speed, ...(s.mode === 'bitrate' ? rate(s) : ['-crf', String(s.crf)]),
     ...(s.codec === 'h265' ? ['-x265-params', 'log-level=error:open-gop=0'] : [])]
 
-/** first hardware encoder that really works on this computer */
+/** the first encoder that really works on this computer */
 const chooseEncoder = async (settings: ExportSettings, signal?: AbortSignal): Promise<string[]> => {
-    if (settings.encoder === 'hardware') {
-        for (const encoder of HARDWARE) {
-            const args = [...encoder(settings), ...format(settings)]
-            try {
-                await runFfmpeg(['-f', 'lavfi', '-i', 'color=gray:s=1280x720:r=30:d=0.3', '-pix_fmt', 'yuv420p', ...args, '-f', 'null', '-'], { signal, stallTimeout: 15_000 })
-                return args
-            }
-            catch (err) { if (signal?.aborted) throw err }
+    const av1 = settings.codec === 'av1'
+    for (const encoder of [...settings.encoder === 'hardware' ? HARDWARE : [], ...av1 ? SOFTWARE_AV1 : []]) {
+        const args = [...encoder(settings), ...format(settings)]
+        try {
+            await runFfmpeg(['-f', 'lavfi', '-i', 'color=gray:s=1280x720:r=30:d=0.3', '-pix_fmt', 'yuv420p', ...args, '-f', 'null', '-'], { signal, stallTimeout: 15_000 })
+            return args
         }
+        catch (err) { if (signal?.aborted) throw err }
     }
+    if (av1) throw new Error('This ffmpeg cannot write AV1')
     return [...software(settings), ...format(settings)]
 }
 
 const filters = (s: ExportSettings) => [
     ...(s.cropTo16x9 ? [PREVIEW_CROP] : []),
-    `scale=-2:'${s.height ? `min(${s.height},ih)` : 'trunc(ih/2)*2'}':flags=lanczos:out_range=tv`, 'setsar=1', 'format=yuv420p'
+    `scale=-2:'${s.height ? `min(${s.height},ih)` : 'trunc(ih/2)*2'}':flags=${s.speed === 'ultrafast' ? 'fast_bilinear' : 'lanczos'}:out_range=tv`, 'setsar=1', 'format=yuv420p'
 ]
 
 /** what `filters` makes of the height */
@@ -128,7 +142,7 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
         catch (err) { throw signal?.aborted ? new CancelledError() : new Error(`"${item.title}": ${(err as Error).message}`) }
     }
     const encoder = job.items.some(isEncoded) ? await chooseEncoder(settings, signal) : []
-    await mkdir(job.dir, { recursive: true })
+    for (const dir of [job.dir, ...job.items.map(dirOf)]) await mkdir(dir, { recursive: true })
     const temp = path.join(job.dir, `.incyclist-export-${process.pid}-${Date.now()}`)
     await mkdir(temp)
     const results: ExportedRoute[] = [], written = new Set<string>()
@@ -160,8 +174,8 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
                 const source = (await readVideoInfo(piece.path)).video
                 const blur = piece.blurs && source && createBlur(piece.blurs, { ...source, crop: settings.cropTo16x9 }, writtenHeight(source, settings), piece.start, fps, piece.frames)
                 // the first picture is number 0, also if it begins a moment later
-                const chain = [`fps=${fps.num}/${fps.den}${blur ? ':start_time=0' : ''}`, ...filters(settings)].join(',')
-                await runDecoding(source?.codec, decoder => ['-y', ...decoder, '-ss', piece.start.toFixed(4), '-i', piece.path,
+                const chain = [`fps=${fps.num}/${fps.den}${blur ? ':start_time=0' : ''}`, ...squarePixels(piece.path), ...filters(settings)].join(',')
+                await runDecoding(source?.codec, decoder => ['-y', ...decoder, ...seekArgs(piece.path, piece.start.toFixed(4)), '-i', piece.path,
                     ...blur ? [...blur.input, '-filter_complex', `[0:v:0]${chain}[in];${blur.graph}`, '-map', '[out]'] : ['-map', '0:v:0', '-vf', chain], '-an', '-dn', '-sn', '-map_metadata', '-1',
                     '-frames:v', String(piece.frames), ...encoder,
                     // short distance between key frames: Incyclist jumps within the video. No B-frames: the pieces are joined without gaps
@@ -201,11 +215,14 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
                 await rename(joined, video)
             }
             await writeFile(preview, pictures[index])
-            await writeFile(gpx, toRouteGpx(item.title, route, item.roads))
+            if (!item.program) await writeFile(gpx, toRouteGpx(item.title, route, item.roads))
+            // its distances are not those of the points
+            const ride = item.program && rideOf(item.program, route.duration), begin = item.pieces[0].t - item.pieces[0].start
+            const metres = (t: number) => ride ? distanceAt(ride, t - begin) : pointAtRideTime(route, t).distance
             await writeFile(xml, toRouteXml({
                 ...item, preview: path.basename(preview), video: path.relative(dirOf(item), video).replaceAll('\\', '/'),
-                parts: item.parts.map(p => ({ name: p.name, start: pointAtRideTime(route, p.t0).distance, end: pointAtRideTime(route, p.t1).distance })).filter(p => p.end > p.start),
-                texts: placeTexts(route, item.range, item.texts)
+                parts: item.parts.map(p => ({ name: p.name, start: metres(p.t0), end: metres(p.t1) })).filter(p => p.end > p.start),
+                texts: placeTexts(route, item.range, item.texts).map(p => ride ? { ...p, distance: metres(item.texts.find(x => x.id === p.id)!.t) } : p)
             }, route, fps))
             for (const f of files) await rm(f, { force: true })
             for (const f of [xml, gpx, video, preview]) written.add(plain(f))
@@ -216,7 +233,7 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
         // the title has changed: the old files would show the route twice
         for (const item of job.items) {
             if (!item.reuse?.move || item.reuse.base === item.base) continue
-            for (const f of exportedFiles(item.reuse.base).map(f => path.join(dirOf(item), f))) if (!written.has(plain(f))) await rm(f, { force: true })
+            for (const f of exportedFiles(item.reuse.base, !item.program).map(f => path.join(dirOf(item), f))) if (!written.has(plain(f))) await rm(f, { force: true })
         }
         return results
     }

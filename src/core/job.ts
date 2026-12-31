@@ -1,4 +1,5 @@
 import type { ExportItem, ExportJob } from '../main/exporter'
+import { quickSettings } from './presets'
 import { blursIn, type FilePart, partsOf } from './privacy'
 import { recordedVideo, videoKey } from './reuse'
 import { textsOf, yearsOf } from './rights'
@@ -27,7 +28,8 @@ const chapterOf = (placements: Placement[], file: string) => {
 export const rideTime = (placements: Placement[], file: string, at: number) => { const c = chapterOf(placements, file); return c && c.start + at }
 export const fileTime = (placements: Placement[], file: string, t: number) => { const c = chapterOf(placements, file); return c && t - c.start }
 
-export const exportedFiles = (base: string) => [`${base}.xml`, `${base}.gpx`, `${base}.mp4`, `${base}_preview.jpg`]
+/** `gpx`: not for a route without positions */
+export const exportedFiles = (base: string, gpx = true) => [`${base}.xml`, ...gpx ? [`${base}.gpx`] : [], `${base}.mp4`, `${base}_preview.jpg`]
 /** the video has to be computed, that can take hours */
 export const isEncoded = (item: ExportItem) => !item.reuse && item.video !== 'keep' && item.video !== 'none'
 
@@ -82,9 +84,25 @@ export const createExportJob = (project: Project, placements: Placement[], track
             ...record ? { reuse: { video: recordedVideo(record), base: record.base, size: record.size, frames: record.frames, move: record.dir === target, keep: record.dir === target && !!record.video } } : {},
             id: c.id, title: c.name, base: bases[all.indexOf(c)], country: c.country, description: c.description, fps, pieces, preview,
             next: all.some(o => o.id === c.next) ? c.next : c.nextOutside, localized: c.localized,
-            parts: c.parts, range: { t0: c.t0, t1: c.t1 }, texts: textsOf(c, project), ...project.rights ? { rights: { fields: project.rights, years: yearsOf(project.created?.[c.id]) } } : {}, roads: usesRoads(project, c)
+            parts: c.parts, range: { t0: c.t0, t1: c.t1 }, texts: textsOf(c, project), ...project.rights ? { rights: { fields: project.rights, years: yearsOf(project.created?.[c.id]) } } : {}, roads: usesRoads(project, c),
+            ...project.imported?.program ? { program: project.imported.program } : {}
         }
     }
     const items = all.filter(c => only ? c.id === only : c.enabled).map(item)
     return { dir: dir ?? items[0].dir!, track, settings: project.exportSettings, items, recordings: placements.flatMap(p => p.rec.chapters.map(c => c.path)) }
+}
+
+/** A small and fast version of the same videos. `main` decides on the folder, there is only one preview per video */
+export const createQuickJob = (project: Project, placements: Placement[], track: RideTrack, only?: string): ExportJob => {
+    const job = createExportJob({ ...project, exportSettings: quickSettings(project.exportSettings) }, placements, track, 'quick', only)
+    // the camera has written a small version of the same recording
+    const small = new Map(placements.flatMap(p => p.rec.chapters.flatMap(c => c.lrv ? [[c.path, c.lrv] as const] : [])))
+    const mark = (title: string) => `${title} (Preview)`
+    return {
+        ...job, quick: true,
+        items: job.items.map(({ dir: _, key: __, ...item }) => ({
+            ...item, base: `${item.base}_quick`, video: 'replace' as const, title: mark(item.title), pieces: item.pieces.map(p => ({ ...p, path: small.get(p.path) ?? p.path })),
+            ...item.localized?.title ? { localized: { ...item.localized, title: { ...item.localized.title, all: Object.fromEntries(Object.entries(item.localized.title.all).map(([l, v]) => [l, mark(v)])) } } } : {}
+        }))
+    }
 }

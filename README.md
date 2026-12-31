@@ -43,11 +43,14 @@ The dialog can also search again or use an installed program that you choose, an
      They are written to the XML and to the metadata of every video that the app writes. A video that stays as it is, for example that of an opened route, is never changed.
    - **Privacy** – only if you have turned it on, see [Blurring faces](#blurring-faces).
    - **Export** – plays the result without the cuts, with elevation profile, gradient and speed, and exports it, or all videos together. There are presets for the video format
-     (H.264 or H.265, resolution, frame rate, quality or bitrate, software or graphics card). Your own can be saved and used for new projects.
+     (H.264, H.265 or AV1, resolution, frame rate, quality or bitrate, software or graphics card). Your own can be saved and used for new projects.
      Before it starts you see the estimated size and the free space. *Only XML and GPX* leaves out the video: create it later with another export into the same folder.
      If there is already a video with this name, you can keep it. It is not changed, only the files next to it are written. The app compares its length with the route.
      Later you can change title, texts, cut markers, preview image or profile and press *Update the exported route*: the exported video stays as it is.
      It is encoded again only if start, end, cuts, reference point or video format have changed.
+   - **Quick preview** (button in *Export*) – a small 480p version of the video, created as fast as possible, to ride it in Incyclist before the long export. If the camera has written LRV files,
+     they are used and it is much faster. Nothing is asked: it is written to `Incyclist Video Studio/Quick preview` in your videos folder, and the next one replaces it.
+     The route has *(Preview)* in its title and the same id as the exported route, so the final version takes its place in Incyclist.
 
 ### Blurring faces
 
@@ -64,10 +67,15 @@ Your changes are kept when you search again.
 **Faces can be missed**, for example small, dark or half hidden ones. Watch the video before you share it: you are responsible for what you publish.
 The search runs on your computer, the recordings are not changed or uploaded. Imported preview images are not blurred.
 
-**Improve an existing route:** *Open Incyclist route (XML)* on the start screen or in the *File* menu, or drop the XML file onto the window. Texts, details, preview image,
+**Improve an existing route:** *Open route (XML, EPM)* on the start screen or in the *File* menu, or drop the XML file onto the window. Texts, details, preview image,
 elevation profile and the match of picture and place can be changed without encoding the video again. New cuts, another start or end, or another video format need a new export
 into another folder. The id of the route stays the same, so Incyclist knows that it is the same route. Before the original files are replaced the app asks. Only routes in the
-`<gpx-import>` format with a GPX file can be opened, not the older `<kwt>` format.
+`<gpx-import>` format with a GPX file can be opened, and routes without positions in the older `<kwt>` format.
+
+**Convert an EPM/EPP route:** open the EPM file in the same way. The EPP file (version 7) has to be next to it. The export writes an XML file for Incyclist, a preview image and the video as MP4.
+AVI videos are always converted, an MP4 can stay as it is. The original files are never changed.
+- If the EPM file contains positions, the route becomes a normal one with map, cuts, elevation profile and everything else.
+- Without positions there is no map and nothing can be cut. Distance, speed and elevation are taken over unchanged. You can change title, texts, copyright, licence, preview image and export settings.
 
 Every change is saved automatically. If you begin something else, the last five unfinished projects are offered on the start screen.
 
@@ -86,7 +94,8 @@ Recordings and videos never leave the computer. The models that find faces are l
 
 - Export has no sound: Incyclist changes the playback speed all the time.
 - Output is H.264 with 24–30 fps unless you choose something else, always with one key frame per second and no B-frames.
-- H.265 files are smaller, but not every device can play them. Try a short video in Incyclist first.
+- H.265 and AV1 files are smaller, but not every device can play them. Try a short video in Incyclist first.
+- AV1 needs an ffmpeg with SVT-AV1 or libaom. With libaom, which is what the “essentials” build for Windows has, the files are about a quarter larger than with SVT-AV1.
 - Incyclist calculates distances and speeds from the exported GPX file, so that file contains the cleaned positions, one point per second of the video,
   and its time is the time within the video. Keep it next to the XML.
 - At a cut marker (`<cut time="…"/>`) Incyclist closes the gap in the distance. Without a marker it takes them as ridden
@@ -103,7 +112,7 @@ npm install
 npm run testdata   # simulated ride with known truth: videos + bad GPX, in testdata/
 npm run dev
 npm test           # includes a complete export that is loaded with the parser of incyclist-services
-npm run build && node test/ui.mjs && node test/ui-videos.mjs && node test/ui-gps.mjs && node test/ui-privacy.mjs   # drive the real app
+npm run build && node test/ui.mjs && node test/ui-videos.mjs && node test/ui-gps.mjs && node test/ui-privacy.mjs && node test/ui-epm.mjs   # drive the real app
 npm run dist       # installer for this computer
 ```
 

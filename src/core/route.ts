@@ -6,7 +6,7 @@ import type { Placement } from './sync'
 import { rightsFields, type Years } from './rights'
 import { type RideTrack, sampleTrack } from './track'
 import { wrap } from './texts'
-import type { Candidate, Interval, LocalizedText, Rights, Translations } from './types'
+import type { Candidate, Interval, LocalizedText, Rights, Translations, Program } from './types'
 
 export interface Fps { num: number, den: number }
 
@@ -199,38 +199,42 @@ export interface RouteDescription {
     texts?: { distance: number, text: Translations }[]
     localized?: Candidate['localized']
     rights?: { fields: Rights, years: Years }
+    /** a route without positions: written in the format that has none */
+    program?: Program
 }
 
 /** a real line break in an attribute would be lost, Incyclist reads the two characters \n */
 const textAttributes = (text: Translations) => Object.entries(text).filter(([, v]) => v.trim()).sort(([a], [b]) => Number(b === 'en') - Number(a === 'en'))
     .map(([lang, v]) => ` ${lang}="${escapeXml(wrap(v).join('\\n')).replaceAll(/[\u0000-\u001f]/g, ' ')}"`).join('')
 
-/** The points of this format are in the GPX file next to it */
+/** The points are in the GPX file next to it, unless the route has none */
 export const toRouteXml = (d: RouteDescription, route: Route, fps: Fps): string => {
+    const { program } = d, root = program ? 'kwt' : 'gpx-import', attributes = (all: object) => Object.entries(all).map(([k, v]) => ` ${k}="${v}"`).join('')
     const tag = (name: string, value: string | number) => `\t<${name}>${escapeXml(String(value))}</${name}>`
     const translated = (name: string, value: string, other?: LocalizedText) => other
         ? `\t<${name}${Object.entries({ ...other.all, [other.lang]: value }).map(([l, v]) => ` ${l}="${escapeXml(v)}"`).join('')} />` : tag(name, value)
     const list = (name: string, items: string[]) => items.length ? [`\t<${name}>`, ...items.map(i => `\t\t${i}`), `\t</${name}>`] : []
     return [
         '<?xml version="1.0" encoding="utf-8" standalone="yes"?>',
-        '<gpx-import>',
+        `<${root}>`,
         tag('name', d.base),
         tag('id', d.id),
         ...(d.country ? [tag('country', d.country)] : []),
         translated('title', d.title, d.localized?.title),
         ...(d.description ? [translated('description1', d.description, d.localized?.description)] : []),
         tag('video-file-path', d.video ?? `${d.base}.mp4`),
-        tag('gpx-file-path', `${d.base}.gpx`),
+        ...program ? [] : [tag('gpx-file-path', `${d.base}.gpx`)],
         tag('preview', d.preview),
         ...(d.next ? [tag('next-video', d.next)] : []),
         ...(d.rights ? rightsFields(d.rights.fields, d.rights.years).map(([name, value]) => tag(name, value)) : []),
-        tag('framerate', (fps.num / fps.den).toFixed(6)),
-        tag('start-frame', 0),
-        tag('end-frame', route.frames),
-        ...list('cuts', route.points.filter(p => p.cut).map(p => `<cut time="${cutTime(p.ms)}" />`)),
+        // the frames of the original file: the time in the video is the same, also if it has another frame rate now
+        tag('framerate', program ? program.fps : (fps.num / fps.den).toFixed(6)),
+        ...program ? [...program.start === undefined ? [] : [tag('start-frame', program.start)], ...program.end === undefined ? [] : [tag('end-frame', program.end)]] : [tag('start-frame', 0), tag('end-frame', route.frames)],
+        ...program ? [...list('mappings', program.mappings.map(m => `<mapping${attributes(m)} />`)), ...list('altitudes', program.altitudes.map(([distance, height]) => `<altitude${attributes({ distance, height: Number(height.toFixed(3)) })} />`))] : [],
+        ...list('cuts', program ? [] : route.points.filter(p => p.cut).map(p => `<cut time="${cutTime(p.ms)}" />`)),
         ...list('informations', (d.texts ?? []).map(x => `<information distance="${Math.round(x.distance)}"${textAttributes(x.text)} />`)),
         ...list('segments', d.parts.map(p => `<segment name="${escapeXml(p.name)}" start="${Math.round(p.start)}" end="${Math.round(p.end)}" />`)),
-        '</gpx-import>', ''
+        `</${root}>`, ''
     ].join('\n')
 }
 

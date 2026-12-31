@@ -15,7 +15,7 @@ export const setMenu = ({ lang, disabled, hidden }: MenuState, run: (action: Men
     Menu.setApplicationMenu(Menu.buildFromTemplate([
         ...mac ? [{ role: 'appMenu' as const }] : [],
         { label: t('Datei', 'File'), submenu: [
-            item('new', t('Neues Projekt', 'New project')), item('open', t('Projekt öffnen …', 'Open project …')), item('import', t('Incyclist-Route öffnen …', 'Open Incyclist route …')), item('save', t('Speichern', 'Save'), 'CmdOrCtrl+S'),
+            item('new', t('Neues Projekt', 'New project')), item('open', t('Projekt öffnen …', 'Open project …')), item('import', t('Route öffnen (XML, EPM) …', 'Open route (XML, EPM) …')), item('save', t('Speichern', 'Save'), 'CmdOrCtrl+S'),
             ...mac ? [] : [line, { role: 'quit' as const, label: t('Beenden', 'Quit') }]
         ] },
         { label: t('Bearbeiten', 'Edit'), submenu: [

@@ -32,7 +32,9 @@ export const runFfmpeg = (args: string[], { signal, onProgress, onData, input, s
         if (quitting || signal?.aborted) return reject(new CancelledError())
         if (!binary) return reject(new Error('ffmpeg is missing'))
         const p = spawn(binary, ['-hide_banner', '-nostdin', '-v', 'error', '-stats_period', '0.5', '-progress', 'pipe:2', ...args],
-            { stdio: [input ? 'pipe' : 'ignore', onData ? 'pipe' : 'ignore', 'pipe'], windowsHide: true })
+            { stdio: [input ? 'pipe' : 'ignore', onData ? 'pipe' : 'ignore', 'pipe'], windowsHide: true,
+                // SVT-AV1 reports its settings as if they were errors
+                env: { ...process.env, SVT_LOG: '1' } })
         running.add(p)
         // the computer should stay usable while a video is processed
         try { if (p.pid) os.setPriority(p.pid, os.constants.priority.PRIORITY_BELOW_NORMAL) } catch { /* not allowed: does not matter */ }
@@ -92,7 +94,7 @@ export const resetHardwareDecoding = () => { hardwareDecoding = true }
  * A hardware decoder can also hang without an error, e.g. in a virtual machine: it is not used again then.
  */
 export const runDecoding = async (codec: string | undefined, args: (decoder: string[]) => string[], options: RunOptions = {}): Promise<void> => {
-    if (hardwareDecoding && codec !== 'avc1') {
+    if (hardwareDecoding && codec !== 'avc1' && codec !== 'h264') {
         try { return await runFfmpeg(args(['-hwaccel', 'auto']), { stallTimeout: 20_000, ...options }) }
         catch (err) {
             if (err instanceof CancelledError) throw err

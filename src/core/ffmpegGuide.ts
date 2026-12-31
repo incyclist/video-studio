@@ -1,5 +1,6 @@
 // What the user has to download to get ffmpeg. The names on these pages change: keep all of them here.
 import type { FfmpegState } from '../main/ffmpegSetup'
+import type { ExportSettings } from './types'
 
 export interface FfmpegProvider {
     /** who offers it */
@@ -43,4 +44,6 @@ export type FfmpegProblem = 'wrong' | 'blocked' | 'too-old' | 'encoder'
 export const problemOf = (state: Exclude<FfmpegState['state'], 'ok' | 'missing'>): FfmpegProblem =>
     state === 'blocked' || state === 'too-old' ? state : state === 'no-encoder' ? 'encoder' : 'wrong'
 
-export const lacksH265 = (ffmpeg: FfmpegState | undefined) => ffmpeg?.state === 'ok' && !ffmpeg.h265
+/** H.264 is always there */
+export const lacks = (ffmpeg: FfmpegState | undefined, codec: ExportSettings['codec']) => ffmpeg?.state === 'ok' && codec !== 'h264' && !ffmpeg[codec]
+export const CODEC_NAMES = { h264: 'H.264', h265: 'H.265', av1: 'AV1' }

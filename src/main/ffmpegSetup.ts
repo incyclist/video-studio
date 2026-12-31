@@ -7,7 +7,7 @@ import path from 'node:path'
 /** What the user interface needs to know about the ffmpeg of the user, which is not part of this app */
 export type FfmpegState =
     /** `copied`: the own copy of this app, unpacked from an archive which is not needed any more */
-    | { state: 'ok', path: string, version: string, h265: boolean, copied?: boolean }
+    | { state: 'ok', path: string, version: string, h265: boolean, av1: boolean, copied?: boolean }
     | { state: 'missing' }
     /** `not-ffmpeg`: does not start or is something else, `blocked`: the system does not allow to start it, `no-encoder`: cannot write H.264 */
     | { state: 'not-ffmpeg' | 'blocked' | 'too-old' | 'no-encoder' | 'no-ffmpeg-in-archive' | 'unreadable', path: string, version?: string }
@@ -53,7 +53,7 @@ export const checkFfmpeg = async (file: string): Promise<FfmpegState> => {
     if (!recent) return { state: 'too-old', path: file, version }
     const list = await run(file, ['-hide_banner', '-encoders'])
     const has = (encoder: string) => !(list instanceof Error) && new RegExp(`^ V\\S+ +${encoder} `, 'm').test(list.out)
-    return has('libx264') ? { state: 'ok', path: file, version, h265: has('libx265') } : { state: 'no-encoder', path: file, version }
+    return has('libx264') ? { state: 'ok', path: file, version, h265: has('libx265'), av1: has('libsvtav1') || has('libaom-av1') } : { state: 'no-encoder', path: file, version }
 }
 
 /** Where ffmpeg is usually found if it has been installed */

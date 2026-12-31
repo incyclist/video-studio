@@ -5,7 +5,7 @@ import { parseGpx } from '../src/core/gpx'
 import { subtract } from '../src/core/intervals'
 import { planCandidate, planRoute } from '../src/core/job'
 import { listIssues, reopen, solve } from '../src/core/issues'
-import { BUILT_IN, readPresets, readSettings, sameSettings, STANDARD } from '../src/core/presets'
+import { BUILT_IN, changeCodec, readPresets, readSettings, sameSettings, STANDARD } from '../src/core/presets'
 import { findProblems } from '../src/core/problems'
 import { buildRoute, cutTime, fileBase, fileBases, outputFps, toRouteGpx, toRouteXml } from '../src/core/route'
 import { encodedPieces, exportState, videoKey } from '../src/core/reuse'
@@ -507,7 +507,7 @@ describe('files', () => {
         const { low, high } = estimateSize(STANDARD, source)
         expect([low, high].map(b => Math.round(b / 1e9))).toEqual([11, 29])
         expect(estimateSize(STANDARD, { ...source, width: 1920, height: 1080 })).toEqual({ low, high })
-        for (const s of [BUILT_IN.small, BUILT_IN.h265]) expect(estimateSize(s, source).high).toBeLessThan(high)
+        for (const s of [BUILT_IN.small, BUILT_IN.h265, BUILT_IN.av1]) expect(estimateSize(s, source).high).toBeLessThan(high)
         for (const s of [BUILT_IN.high, BUILT_IN.uhd]) expect(estimateSize(s, source).low).toBeGreaterThan(low)
         const bitrate = estimateSize({ ...STANDARD, mode: 'bitrate', bitrate: 8 }, { ...source, seconds: 1000 })
         expect((bitrate.low + bitrate.high) / 2).toBeCloseTo(1e9, -3)
@@ -521,6 +521,12 @@ describe('files', () => {
     test('export presets', () => {
         for (const settings of Object.values(BUILT_IN)) expect(readSettings(JSON.parse(JSON.stringify(settings)))).toEqual(settings)
         expect(readSettings({ codec: 'x', height: 5, crf: 99, bitrate: 'a', encoder: 'hardware' })).toEqual({ ...STANDARD, encoder: 'hardware' })
+        // every codec has its own scale
+        for (const codec of ['h264', 'h265', 'av1'] as const) {
+            expect(changeCodec(STANDARD, codec).crf).toBe({ h264: 22, h265: 25, av1: 30 }[codec])
+            expect(changeCodec(changeCodec({ codec: 'h264', crf: 26 }, codec), 'h264')).toEqual({ codec: 'h264', crf: 26 })
+        }
+        expect(readSettings({ codec: 'av1', crf: 45 }).crf).toBe(45)
         expect(sameSettings(STANDARD, { ...STANDARD, bitrate: 50 })).toBe(true)
         expect(sameSettings(STANDARD, { ...STANDARD, mode: 'bitrate' })).toBe(false)
         const file = { presets: [{ id: 'a', name: 'Tacx', settings: { ...STANDARD, mode: 'bitrate' as const, bitrate: 20 } }], defaultId: 'a' }

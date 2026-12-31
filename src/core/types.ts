@@ -166,12 +166,12 @@ export interface StopSettings {
 }
 
 export interface ExportSettings {
-    codec: 'h264' | 'h265'
+    codec: 'h264' | 'h265' | 'av1'
     /** 0: as recorded */
     height: 0 | 480 | 720 | 1080 | 1440 | 2160
     /** 0: that of the recording, halved until it is 30 at most */
     fps: 0 | 24 | 25 | 30 | 50 | 60
-    /** constant quality (`crf`, lower is better), or average `bitrate` in Mbit/s */
+    /** constant quality (`crf`, lower is better, every codec has its own scale), or average `bitrate` in Mbit/s */
     mode: 'quality' | 'bitrate'
     crf: number
     bitrate: number

@@ -68,11 +68,14 @@ describe('export formats', () => {
         return { ...video!, bytes: readFileSync(route.video).length }
     }
 
-    test('H.264, H.265, frame rate, bitrate, and the graphics card if there is one', async () => {
+    test('H.264, H.265, AV1, frame rate, bitrate, and the graphics card if there is one', async () => {
         const standard = await run('standard', {}, file('photo.jpg'))
         expect(standard).toMatchObject({ codec: 'avc1', height: 360, fps: 30 })
         expect(await run('h265', { codec: 'h265' })).toMatchObject({ codec: 'hvc1', height: 360, fps: 30 })
         expect(await run('original', { height: 0, fps: 60 })).toMatchObject({ codec: 'avc1', height: 360, fps: 60 })
+        expect(await run('av1', { codec: 'av1', crf: 30 })).toMatchObject({ codec: 'av01', height: 360, fps: 30 })
+        expect((await run('av1-bitrate', { codec: 'av1', mode: 'bitrate', bitrate: 1 })).bytes * 8 / 6).toBeLessThan(1.5e6)
+        expect(await run('hardware-av1', { encoder: 'hardware', codec: 'av1', crf: 30 })).toMatchObject({ codec: 'av01' })
         const small = await run('bitrate', { mode: 'bitrate', bitrate: 1 })
         expect(small.bytes * 8 / 6).toBeLessThan(1.5e6)
         expect(await run('hardware', { encoder: 'hardware' })).toMatchObject({ codec: 'avc1' })

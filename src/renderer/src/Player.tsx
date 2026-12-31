@@ -3,6 +3,8 @@ import { locate } from '../../core/job'
 import { keptIntervals } from '../../core/suggest'
 import { gradientAt } from '../../core/track'
 import { BlurPreview } from './BlurPreview'
+import { FindFrames, spotIn } from './FindFrames'
+import { FindControls } from './Finds'
 import { clock, num, t } from './i18n'
 import { Icon } from './Icon'
 import { openPlaceMenu } from './Menu'
@@ -74,9 +76,10 @@ export const Player = () => {
     const slope = track && s ? gradientAt(track, s.dist) : 0
 
     return <section className="player">
-        <div className="screen" onContextMenu={e => { e.preventDefault(); if (track && tab === 'candidates' && !testing) openPlaceMenu(e, time, true) }}>
+        <div className="screen" onContextMenu={e => { e.preventDefault(); if (track && tab === 'candidates' && !testing) openPlaceMenu(e, time, true, undefined, location && spotIn(e, e.currentTarget.getBoundingClientRect(), size)) }}>
             <video ref={video} muted playsInline preload="auto" onLoadedMetadata={e => setSize({ width: e.currentTarget.videoWidth, height: e.currentTarget.videoHeight })} style={{ visibility: location && source?.url ? 'visible' : 'hidden' }} />
             {location && source?.url && candidate && <BlurPreview file={location.chapter.path} at={location.time} {...size} />}
+            {location && source?.url && candidate && step === 'privacy' && !playing && <FindFrames file={location.chapter.path} at={location.time} {...size} />}
             {!location && <p className="overlay">{placements.length ? t('Kamera war hier aus', 'Camera was off here') : t('Noch keine Aufnahme geladen', 'No recording loaded yet')}</p>}
             {location && !source?.url && <p className="overlay">{source?.error ?? (noFfmpeg ? t('Die Vorschau braucht ffmpeg', 'The preview needs ffmpeg') : `${t('Vorschau wird erstellt', 'Creating the preview')} … ${num((source?.progress ?? 0) * 100)} %`)}</p>}
             {candidate && (step === 'texts' || testing) && <TextPreview candidate={candidate} playing={playing} />}
@@ -92,6 +95,7 @@ export const Player = () => {
                 <button className="ghost" title={t('Einzelbild (Alt+Pfeil)', 'Single frame (Alt+arrow)')} onClick={() => seek(time + 1 / 30, true)}><Icon name="step-forward" />{t('Bild', 'Frame')}</button>
             </div>
             {editing && !testing && <label className="skip" title={t('Schnitte überspringen', 'Skip cuts')}><input type="checkbox" checked={skipCuts} onChange={e => useStudio.setState({ skipCuts: e.target.checked })} /><Icon name="scissors" /><span>{t('Schnitte überspringen', 'Skip cuts')}</span></label>}
+            {candidate && step === 'privacy' && <FindControls />}
             {overview && track && <div className="edges">
                 <button onClick={() => startHere()}><Icon name="log-in" />{started === undefined ? t('Video hier starten', 'Start video here') : t('Neu beginnen', 'Start again')} <kbd>I</kbd></button>
                 <button className={started !== undefined ? 'primary' : ''} disabled={started === undefined} title={started === undefined ? t('Zuerst ein Video starten', 'Start a video first') : undefined} onClick={() => endHere()}><Icon name="log-out" />{t('Video hier beenden', 'End video here')} <kbd>O</kbd></button>

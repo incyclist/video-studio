@@ -11,13 +11,14 @@ export const privacyText = (videos: PrivacyState[], position?: { done: number, t
     const found = sum('found'), blurred = sum('blurred'), missing = sum('missing'), several = videos.length > 1, finished = videos.filter(v => !v.missing).length
     const say = (de: string, en: string) => `${name}: ${t(de, en)}`
     if (position) return say(`Suche läuft noch, ${duration(position.done)} von ${duration(position.total)}. Exportiert wird mit dem, was bis jetzt gefunden ist.`, `still searching, ${duration(position.done)} of ${duration(position.total)}. The export uses what has been found so far.`)
+    if (blurred && videos.every(v => !v.searched)) return say(`nicht gesucht. ${blurred} ${blurred === 1 ? 'Stelle' : 'Stellen'} von Hand unkenntlich.`, `not searched for. ${blurred} ${blurred === 1 ? 'blur' : 'blurs'} set by hand.`)
     if (!found && videos.every(v => !v.searched)) return say('nicht gesucht, nichts wird unkenntlich gemacht.', 'not searched for, nothing is blurred.')
     if (found && !videos.some(v => v.blur)) return say('bleiben sichtbar, „Unkenntlich machen“ ist aus.', 'stay visible, “Blur” is off.')
     if (several) return finished === videos.length ? `${name}: ${t(`in ${videos.length} Videos ${count(blurred)}.`, `${count(blurred)} in ${videos.length} videos.`)} ${missed()}`
         : say(`${finished} von ${videos.length} Videos ganz durchsucht, ${count(blurred)}.`, `${finished} of ${videos.length} videos fully searched, ${count(blurred)}.`)
     if (missing) return say(`${count(blurred)}, ${duration(missing)} min sind nicht durchsucht.`, `${count(blurred)}, ${duration(missing)} min have not been searched.`)
     if (!found) return say('keine gefunden, nichts wird unkenntlich gemacht.', 'none found, nothing is blurred.')
-    if (!blurred) return say(`${found} Stellen gefunden, keine wird unkenntlich gemacht.`, `${found} places found, none is blurred.`)
+    if (!blurred) return say(`${found} ${found === 1 ? 'Stelle' : 'Stellen'} gefunden, keine wird unkenntlich gemacht.`, `${found} ${found === 1 ? 'place' : 'places'} found, none is blurred.`)
     return `${name}: ${count(blurred)}. ${missed()}`
 }
 

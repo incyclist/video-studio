@@ -1,5 +1,6 @@
 import type { AddonProblem, AddonState } from '../core/addon'
-import type { HeadTrack } from '../core/heads'
+import type { Followed } from '../core/follow'
+import type { HeadTrack, PathPoint } from '../core/heads'
 import type { MatchRequest, MatchResult } from '../core/match'
 import type { FilePart } from '../core/privacy'
 import type { TerrainSample } from '../core/track'
@@ -58,6 +59,11 @@ export interface StudioApi {
     /** undefined: stopped */
     searchFaces(part: FilePart): Promise<HeadTrack[] | undefined>
     stopSearch(): Promise<void>
+    /** follows what is in the box in both directions, not beyond the part. undefined: cancelled */
+    follow(task: FilePart & { box: PathPoint }): Promise<Followed | undefined>
+    cancelFollow(): Promise<void>
+    /** a small picture of one place, without blur */
+    detail(file: string, place: PathPoint): Promise<string>
     terrain(points: { t: number, lat: number, lng: number }[]): Promise<TerrainSample[]>
     /** compares the ride with the roads of the map. undefined: cancelled */
     roads(request: MatchRequest): Promise<MatchResult | undefined>

@@ -1,15 +1,16 @@
 /** Finds faces and people with the models of the add-on. Used by the worker. */
-import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
-import { type Box, FOLLOW_RATE, HeadFinder, type HeadTrack, pictureTime, readFaces, readPeople, SEARCH_HEIGHT, SEARCH_RATE, TILE, withoutDoubles } from '../core/heads'
+import { type Box, FOLLOW_RATE, HeadFinder, type HeadTrack, readFaces, readPeople, SEARCH_HEIGHT, SEARCH_RATE, TILE, withoutDoubles } from '../core/heads'
+import type { Followed } from '../core/follow'
+import { pictures, type PicturesOf } from './pictures'
 
 /** `addon`: folder with the models, `runtime`: folder with the program that runs them */
-export interface SearchTask { ffmpeg: string, addon: string, runtime: string, file: string, from: number, to: number, width: number, height: number, fps: number, hardware: boolean }
+export interface SearchTask extends PicturesOf { addon: string, runtime: string }
 /** only starts the models and takes the time */
 export interface MeasureTask { measure: true, addon: string, runtime: string }
-export type SearchReply = { type: 'measured', rate: number } | { type: 'progress', at: number } | { type: 'done', heads: HeadTrack[] } | { type: 'error', message: string }
+export type SearchReply = { type: 'measured', rate: number } | { type: 'followed', followed: Followed } | { type: 'progress', at: number } | { type: 'done', heads: HeadTrack[] } | { type: 'error', message: string }
 
 interface Tensor { data: Float32Array, dims: readonly number[] }
 interface Session { inputMetadata: readonly { shape?: readonly (number | string)[] }[], inputNames: string[], outputNames: string[], run(feeds: Record<string, unknown>): Promise<Record<string, Tensor>> }
@@ -51,34 +52,16 @@ const findPeople = async ({ ort, people }: Models, image: Buffer, width: number,
 }
 
 export const search = async (task: SearchTask, onProgress: (at: number) => void): Promise<HeadTrack[]> => {
-    const height = SEARCH_HEIGHT, width = Math.round(task.width / task.height * height / 2) * 2, bytes = width * height * 3
+    const height = SEARCH_HEIGHT, width = Math.round(task.width / task.height * height / 2) * 2
     const models = await load(task), finder = new HeadFinder(width, height)
     const size = Number(models.people.inputMetadata[0]?.shape?.[2]) || 640
-    const p = spawn(task.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', ...task.hardware ? ['-hwaccel', 'auto'] : [], '-ss', task.from.toFixed(6), '-i', task.file, '-t', (task.to - task.from).toFixed(4), '-map', '0:v:0',
-        '-vf', `fps=${FOLLOW_RATE}:round=up:start_time=0,scale=${width}:${height}:flags=area,setsar=1`, '-pix_fmt', 'bgr24', '-f', 'rawvideo', 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
-    let errors = ''
-    p.stderr.setEncoding('utf8').on('data', (text: string) => { errors = (errors + text).slice(-1000) })
-    const ended = new Promise<number | null>((resolve, reject) => { p.on('error', reject); p.on('close', resolve) })
-    ended.catch(() => { /* reported below */ })
-    let image = Buffer.allocUnsafe(bytes), filled = 0, n = 0
-    for await (const chunk of p.stdout as AsyncIterable<Buffer>) {
-        for (let at = 0; at < chunk.length;) {
-            const part = Math.min(bytes - filled, chunk.length - at)
-            chunk.copy(image, filled, at, at + part)
-            filled += part; at += part
-            if (filled < bytes) continue
-            filled = 0
-            const time = pictureTime(task.from + n / FOLLOW_RATE, task.fps, task.from)
-            if (n % FOLLOW_RATE === 0) onProgress(time)
-            if (n++ % (FOLLOW_RATE / SEARCH_RATE) && !finder.busy) continue
-            const faces = await findFaces(models, image, width, height), people: Box[] = []
-            for (const left of finder.tiles(time, faces)) people.push(...await findPeople(models, image, width, height, left, size))
-            finder.add(time, faces, people)
-        }
+    for await (const { n, time, image } of pictures({ ...task, width, height }, FOLLOW_RATE, 'bgr24')) {
+        if (n % FOLLOW_RATE === 0) onProgress(time)
+        if (n % (FOLLOW_RATE / SEARCH_RATE) && !finder.busy) continue
+        const faces = await findFaces(models, image, width, height), people: Box[] = []
+        for (const left of finder.tiles(time, faces)) people.push(...await findPeople(models, image, width, height, left, size))
+        finder.add(time, faces, people)
     }
-    const code = await ended
-    if (code !== 0) throw new Error(`ffmpeg: ${errors.trim() || `exit code ${code}`}`)
-    if (!n) throw new Error('No picture could be read')
     return finder.finish(task.from, task.to)
 }
 

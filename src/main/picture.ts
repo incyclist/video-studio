@@ -1,5 +1,5 @@
 import { open } from 'node:fs/promises'
-import type { HeadTrack } from '../core/heads'
+import type { HeadTrack, PathPoint } from '../core/heads'
 import { createBlur } from './blur'
 import { runFfmpeg } from './ffmpeg'
 import { readVideoInfo } from './media'
@@ -16,6 +16,16 @@ const imageFormat = async (file: string): Promise<string | undefined> => {
         return text.startsWith('\xff\xd8\xff') ? 'jpeg_pipe' : text.startsWith('\x89PNG') ? 'png_pipe' : text.startsWith('RIFF') && text.endsWith('WEBP') ? 'webp_pipe' : undefined
     }
     finally { await handle.close() }
+}
+
+/** A small square picture (JPEG) of one place in a video, without blur: the user has to see what it is */
+export const detailPicture = async (file: string, [at, x, y, size]: PathPoint): Promise<Buffer> => {
+    const chunks: Buffer[] = [], side = `min(min(iw,ih),max(40,ih*${(size * 1.8).toFixed(4)}))`
+    // a little earlier, so that rounding does not skip the picture
+    await runFfmpeg(['-ss', Math.max(0, at - 0.005).toFixed(3), '-i', file, '-map', '0:v:0', '-vf', `crop='${side}':'${side}':'iw*${x.toFixed(4)}-ow/2':'ih*${y.toFixed(4)}-oh/2',scale=128:128:flags=lanczos:out_range=pc,format=yuvj420p`,
+        '-frames:v', '1', '-c:v', 'mjpeg', '-q:v', '3', '-f', 'image2pipe', 'pipe:1'], { onData: c => chunks.push(c) })
+    if (!chunks.length) throw new Error('The picture could not be read')
+    return Buffer.concat(chunks)
 }
 
 /** Preview image (JPEG, 384×216) of an image file, or of a frame of a video */

@@ -18,6 +18,14 @@ export const locate = (placements: Placement[], t: number) => {
     return undefined
 }
 
+const chapterOf = (placements: Placement[], file: string) => {
+    for (const p of placements) { const chapter = p.rec.chapters.find(c => c.path === file); if (chapter) return { chapter, start: p.t0 + chapter.start - (chapter.offset ?? 0) } }
+    return undefined
+}
+/** the other way round: ride time of a moment of a file, undefined: the file is not in the project any more */
+export const rideTime = (placements: Placement[], file: string, at: number) => { const c = chapterOf(placements, file); return c && c.start + at }
+export const fileTime = (placements: Placement[], file: string, t: number) => { const c = chapterOf(placements, file); return c && t - c.start }
+
 export const exportedFiles = (base: string) => [`${base}.xml`, `${base}.gpx`, `${base}.mp4`, `${base}_preview.jpg`]
 /** the video has to be computed, that can take hours */
 export const isEncoded = (item: ExportItem) => !item.reuse && item.video !== 'keep' && item.video !== 'none'

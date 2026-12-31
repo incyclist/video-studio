@@ -1,8 +1,7 @@
-# A version tag builds the installers and puts them into a draft release. The maintainer reviews and publishes it.
-#   v1.2.3-beta.1  pre-release, with an unsigned Windows installer
-#   v1.2.3         stable release: the Windows installer is added by win-build.yml, signed
-# Mac is not part of a release for now. It can be built by hand.
-# Started by hand on a branch it is a trial: the same unsigned build on all systems, without a release.
+# Builds the installers and puts them into a draft release. Only the maintainer can start it, reviews and publishes it.
+#   npm run beta-release  pre-release, unsigned, for Windows, Mac and Linux. The tag is set when everything has been built
+#   tag v1.2.3            stable release: the Windows installer is added by win-build.yml, signed. Without Mac for now
+# Started by hand on a branch it is a trial: the same unsigned build, without a release.
 # See docs/release.md
 name: Release
 on:
@@ -14,6 +13,10 @@ on:
         description: 'Also build for Mac. Not part of a release for now, the runners can take long to start'
         type: boolean
         default: false
+      beta:
+        description: 'Leave empty. Set by "npm run beta-release"'
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -21,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       prerelease: ${{ steps.version.outputs.prerelease }}
+      tag: ${{ steps.version.outputs.tag }}
       systems: ${{ steps.systems.outputs.systems }}
     steps:
       - uses: actions/checkout@v7
@@ -28,7 +32,7 @@ jobs:
       - name: Select the systems
         id: systems
         env:
-          MAC: ${{ inputs.mac }}
+          MAC: ${{ inputs.mac || inputs.beta != '' }}
         run: |
           linux='{"name":"Linux","os":"ubuntu-latest","args":"--linux --x64"}'
           windows='{"name":"Windows","os":"windows-latest","args":"--win --x64"}'
@@ -36,15 +40,27 @@ jobs:
           systems="$linux,$windows"
           [ "$MAC" = true ] && systems="$systems,$mac"
           echo "systems=[$systems]" >> "$GITHUB_OUTPUT"
-      - name: Check the tag
+      - name: Check the version
         id: version
+        env:
+          BETA: ${{ inputs.beta }}
         run: |
-          if [ "$GITHUB_REF_TYPE" != tag ]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$GITHUB_REF_TYPE" != tag ] && [ -z "$BETA" ]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          [ "$GITHUB_ACTOR" = gdoumen ] || { echo "::error::Only the maintainer can start a release"; exit 1; }
+          if [ -n "$BETA" ]; then
+            [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::A beta is built from main"; exit 1; }
+            [[ "$BETA" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]] || { echo "::error::Not a beta version"; exit 1; }
+            if git rev-parse -q --verify "refs/tags/v$BETA" >/dev/null; then echo "::error::v$BETA exists already"; exit 1; fi
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "tag=v$BETA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           version=$(node -p "require('./package.json').version")
           [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::Tag $GITHUB_REF_NAME, but package.json has version $version"; exit 1; }
           git merge-base --is-ancestor HEAD origin/main || { echo "::error::The tag is not on main"; exit 1; }
           case "$version" in *-*) pre=true;; *) pre=false;; esac
           echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
+          echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
 
   build:
     needs: check
@@ -64,6 +80,12 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
       - run: npm ci
+      # the version of a beta is not in the repository
+      - if: ${{ inputs.beta }}
+        shell: bash
+        env:
+          BETA: ${{ inputs.beta }}
+        run: npm version "$BETA" --no-git-tag-version --allow-same-version
       - run: npm run testdata
       - run: npm test
       - run: npm run build
@@ -116,7 +138,7 @@ jobs:
 
   release:
     needs: [check, build]
-    if: ${{ github.ref_type == 'tag' }}
+    if: ${{ needs.check.outputs.tag != '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -128,19 +150,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PRERELEASE: ${{ needs.check.outputs.prerelease }}
+          TAG: ${{ needs.check.outputs.tag }}
+          BETA: ${{ inputs.beta }}
         run: |
-          cat > notes.md <<'EOF'
+          # a tag that a workflow creates does not start this workflow again
+          if [ -n "$BETA" ] && ! gh api "repos/$GH_REPO/git/ref/tags/$TAG" --silent 2>/dev/null; then
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
+          fi
+          mac='' open=''
+          if compgen -G 'files/*.dmg' >/dev/null; then
+            mac=$'\n| Mac with Apple chip (M1 or later) | `...-mac-arm64.dmg` |\n| Mac with Intel processor | `...-mac-x64.dmg` |'
+          fi
+          if [ -n "$BETA" ]; then
+            open=$'\nThis beta is not signed, so Windows and macOS warn when you open it for the first time:\n\n- Windows: *More info*, then *Run anyway*.\n- macOS: allow it in *System Settings → Privacy & Security* after the first attempt.\n'
+          fi
+          cat > notes.md <<EOF
           ## Which file do I need?
 
           | Computer | File |
           |---|---|
-          | Windows | `...-win-x64-setup.exe` |
-          | Linux | `...-linux-x86_64.AppImage` |
+          | Windows | \`...-win-x64-setup.exe\` |$mac
+          | Linux | \`...-linux-x86_64.AppImage\` |
+          $open
 
           Video Studio needs ffmpeg, a separate free program. The app helps you to set it up.
           EOF
-          flags=(--draft --verify-tag --title "Incyclist Video Studio ${GITHUB_REF_NAME#v}" --notes-file notes.md --generate-notes)
+          flags=(--draft --verify-tag --title "Incyclist Video Studio ${TAG#v}" --notes-file notes.md --generate-notes)
           [ "$PRERELEASE" = true ] && flags+=(--prerelease)
           # the draft may exist already, with the Windows installer
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" "${flags[@]}"
-          gh release upload "$GITHUB_REF_NAME" files/* --clobber
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" "${flags[@]}"
+          gh release upload "$TAG" files/* --clobber

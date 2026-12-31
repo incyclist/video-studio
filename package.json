@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "dist": "npm run build && electron-builder --publish never",
-    "testdata": "node scripts/make-test-ride.mjs"
+    "testdata": "node scripts/make-test-ride.mjs",
+    "beta-release": "node scripts/beta-release.mjs"
   },
   "devDependencies": {
     "@rapideditor/country-coder": "^6.0.0",

@@ -7,7 +7,11 @@ description: Prepare and check a release of Video Studio - choose the version, o
 
 `docs/release.md` describes the process and the repository settings. This is the order to work in, and what to check.
 
-**Only the maintainer** merges, pushes a tag `v*`, runs the signing script and publishes. Prepare these steps, give the
+**Beta:** no version pull request and no tag. Do step 1 (including: is everything that was merged really on `main`? A stacked pull
+request can end up in its base branch), step 3 if needed, then ask the maintainer to run `npm run beta-release`. Never run it
+yourself or start the workflow with `beta` in another way. Then continue with step 5. Steps 2 and 4 are for a stable release.
+
+**Only the maintainer** merges, starts a beta, pushes a tag `v*`, runs the signing script and publishes. Prepare these steps, give the
 exact command, and wait. Push a tag yourself only if the maintainer asks for it for this version.
 
 ## 1. Before the version
@@ -24,7 +28,7 @@ exact command, and wait. Push a tag yourself only if the maintainer asks for it 
 
 ## 2. Version
 
-- First release of a new state for testers: `x.y.0-beta.1`, then `-beta.2` and so on. Stable: the same version without suffix.
+- Stable: the version of the last beta without suffix.
 - New functions raise y, only fixes raise z. Saved projects or exports that stop working need the maintainer's decision.
 - Branch `chore/release-<version>`, `npm version <version> --no-git-tag-version`, then open a draft pull request.
 - For a stable release also check the README: installation, signing, supported systems.
@@ -62,7 +66,7 @@ Stable release: the maintainer now runs the signing script, which adds the Windo
 
 Download into an empty folder outside of the repository: `gh release download v<version> --repo incyclist/video-studio --dir <dir>`
 
-- **Complete:** `win-x64-setup.exe` and `linux-x86_64.AppImage`, both with the right version. Mac is not released for now.
+- **Complete:** `win-x64-setup.exe` and `linux-x86_64.AppImage`, a beta also `mac-arm64.dmg` and `mac-x64.dmg`, all with the right version.
   None is much larger or smaller than in the last release.
 - **Pre-release flag** is set for a version with suffix, and only then. The release is still a draft.
 - **No ffmpeg:** `<file>.AppImage --appimage-extract` in an empty folder, then look for `ffmpeg`. `libffmpeg.so` is a part of

@@ -2,7 +2,7 @@
   "name": "incyclist-video-studio",
   "productName": "Incyclist Video Studio",
   "desktopName": "incyclist-video-studio.desktop",
-  "version": "0.4.0-beta.5",
+  "version": "0.4.0-beta.6",
   "description": "Creates Incyclist video routes (XML + MP4 + preview) from GoPro footage and a Garmin GPX recording",
   "author": "Incyclist community",
   "license": "MIT",

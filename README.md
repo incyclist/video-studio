@@ -93,7 +93,7 @@ Recordings and videos never leave the computer. The models that find faces are l
 ## Good to know
 
 - Export has no sound: Incyclist changes the playback speed all the time.
-- Output is H.264 with 24–30 fps unless you choose something else, always with one key frame per second and no B-frames.
+- Output is H.264 with 24–30 fps and one key frame per second unless you choose something else, always without B-frames.
 - H.265 and AV1 files are smaller, but not every device can play them. Try a short video in Incyclist first.
 - AV1 needs an ffmpeg with SVT-AV1 or libaom. With libaom, which is what the “essentials” build for Windows has, the files are about a quarter larger than with SVT-AV1.
 - Incyclist calculates distances and speeds from the exported GPX file, so that file contains the cleaned positions, one point per second of the video,

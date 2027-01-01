@@ -175,6 +175,8 @@ export interface ExportSettings {
     mode: 'quality' | 'bitrate'
     crf: number
     bitrate: number
+    /** distance of the key frames in seconds. Shorter: faster jumps within the video */
+    keyframes: 1 | 2 | 5.4 | 10
     /** slower: smaller file with the same quality. Only for the software encoder. */
     speed: 'ultrafast' | 'fast' | 'medium' | 'slow'
     encoder: 'software' | 'hardware'

@@ -7,6 +7,8 @@ const fileName = (file: string) => file.split(/[\\/]/).at(-1)!
 /** Everything that decides what a video file contains. Folders are left out: recordings can be moved. */
 export const videoKey = (pieces: Piece[], fps: Fps, s: ExportSettings): string => [
     `${fps.num}/${fps.den}`, s.codec, s.height, s.mode === 'bitrate' ? `${s.bitrate}M` : `crf${s.crf}`, s.encoder, s.encoder === 'software' ? s.speed : '', s.cropTo16x9 ? '16:9' : '',
+    // videos of older versions have one per second
+    ...s.keyframes === 1 ? [] : [`key${s.keyframes}`],
     // less than a frame is not a change
     ...pieces.map(p => `${fileName(p.path)}@${p.start.toFixed(2)}+${p.frames}${p.blurs ? `~${blurKey(p.blurs)}` : ''}`)
 ].join(' ')

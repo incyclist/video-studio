@@ -175,7 +175,11 @@ const accumulate = (x: Float64Array, y: Float64Array, known?: Uint8Array) => {
 }
 
 /** metres between two values of the shift along the road, and how much it resists to change */
-const SHIFT_STEP = 60, SHIFT_STIFFNESS = 30
+const SHIFT_STEP = 60, SHIFT_STIFFNESS = 10
+/** metres: the picture of the video has to fit to the place on the map. Where the way on the road is that much longer or shorter than the ride, or the rider would get that far ahead or behind, the GPS is kept. */
+const DETOUR = 20, OUT_OF_SYNC = 10
+/** seconds: shorter parts between two places without a road are not worth it */
+const MIN_ON_ROAD = 20
 /** metres: a place that does not fit better than this has less influence */
 const SHIFT_ERROR = 8
 
@@ -246,15 +250,14 @@ const findBreaks = (standing: Uint8Array, dist: Float64Array) => {
     return res.filter(([from, to]) => to - from >= LONG_BREAK)
 }
 
-/** `known`: gets the times of standing as they were before, because on the road they cannot be recognised as well */
-const followRoad = (x: Float64Array, y: Float64Array, t0: number, part: RoadPart, plane: LocalPlane, known: Uint8Array) => {
+/** Moves a part onto the road. `known` gets the times of standing as they were before, because on the road they cannot be recognised as well. If the rider would get ahead or behind somewhere nothing is moved, and the result tells when */
+const placeOnRoad = (x: Float64Array, y: Float64Array, t0: number, part: RoadPart, plane: LocalPlane, known: Uint8Array) => {
     const a = Math.max(0, Math.round(part.at[0][0] - t0)), b = Math.min(x.length - 1, Math.round(part.at.at(-1)![0] - t0)), n = b - a + 1
-    if (n < 3 || part.line.length < 2) return
+    if (n < 3 || part.line.length < 2) return []
     const lx = part.line.map(p => plane.x(p[1])), ly = part.line.map(p => plane.y(p[0])), along = [0]
     for (let i = 1; i < lx.length; i++) along.push(along[i - 1] + Math.hypot(lx[i] - lx[i - 1], ly[i] - ly[i - 1]))
     const { dist, standing } = distanceWithStops(x.slice(a, b + 1), y.slice(a, b + 1)), breaks = findBreaks(standing, dist)
     for (const [from, to] of breaks) standing.fill(1, from, to + 1)
-    standing.forEach((s, i) => { known[a + i] = s + 1 })
     // metres on the road for every second. The rides before and after a long break do not influence each other.
     const at = part.at.map(([t, s]): [i: number, s: number] => [Math.min(n - 1, Math.max(0, Math.round(t - t0) - a)), s]), target = new Float64Array(n)
     let from = 0, shift = (_: number) => 0
@@ -274,6 +277,17 @@ const followRoad = (x: Float64Array, y: Float64Array, t0: number, part: RoadPart
         rx[i] = lx[k] + (lx[k + 1] - lx[k]) * u
         ry[i] = ly[k] + (ly[k + 1] - ly[k]) * u
     }
+    // ahead or behind, in the direction of the road
+    const wrong: Interval[] = []
+    for (let i = 0; i < n; i++) {
+        const dx = rx[Math.min(n - 1, i + 2)] - rx[Math.max(0, i - 2)], dy = ry[Math.min(n - 1, i + 2)] - ry[Math.max(0, i - 2)], length = Math.hypot(dx, dy)
+        if (length < 1 || Math.abs((rx[i] - x[a + i]) * dx + (ry[i] - y[a + i]) * dy) / length <= OUT_OF_SYNC) continue
+        const t = t0 + a + i, last = wrong.at(-1)
+        if (last && t - last.t1 < 10) last.t1 = t + 2
+        else wrong.push({ t0: t - 2, t1: t + 2 })
+    }
+    if (wrong.length) return wrong
+    standing.forEach((s, i) => { known[a + i] = s + 1 })
     const fade = (i: number) => Math.min(n / 2, Math.max(ROAD_FADE, FADE_PER_METRE * Math.hypot(rx[i] - x[a + i], ry[i] - y[a + i])))
     // nothing to come from at the ends of the ride
     const start = a === 0 ? 0 : fade(0), end = b === x.length - 1 ? 0 : fade(n - 1)
@@ -281,6 +295,28 @@ const followRoad = (x: Float64Array, y: Float64Array, t0: number, part: RoadPart
         const w = 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, start ? i / start : 1, end ? (n - 1 - i) / end : 1))
         x[a + i] += (rx[i] - x[a + i]) * w
         y[a + i] += (ry[i] - y[a + i]) * w
+    }
+    return []
+}
+
+/** the road between the places where it is longer or shorter than the ride: a way around that nobody has ridden */
+const withoutDetours = (x: Float64Array, y: Float64Array, t0: number, part: RoadPart): RoadPart[] => {
+    const { dist } = distanceWithStops(x, y), index = (t: number) => Math.min(x.length - 1, Math.max(0, Math.round(t - t0))), res: RoadPart['at'][] = [[]]
+    part.at.forEach((place, i) => {
+        const before = part.at[i - 1]
+        if (before && Math.abs(place[1] - before[1] - dist[index(place[0])] + dist[index(before[0])]) > DETOUR) res.push([])
+        res.at(-1)!.push(place)
+    })
+    return res.filter(worthwhile).map(at => ({ ...part, at }))
+}
+const worthwhile = (at: RoadPart['at']) => at.length > 1 && at.at(-1)![0] - at[0][0] >= MIN_ON_ROAD
+
+/** Moves the ride onto the road where it stays in sync with the video, everywhere else the GPS is kept */
+const followRoad = (x: Float64Array, y: Float64Array, t0: number, part: RoadPart, plane: LocalPlane, known: Uint8Array) => {
+    const open = withoutDetours(x, y, t0, part)
+    for (let p = open.pop(); p; p = open.pop()) {
+        const wrong = placeOnRoad(x, y, t0, p, plane, known)
+        if (wrong.length) open.push(...withoutRanges(p, wrong).filter(({ at }) => worthwhile(at) && at.length < p!.at.length))
     }
 }
 

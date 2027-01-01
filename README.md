@@ -31,7 +31,7 @@ The dialog can also search again or use an installed program that you choose, an
    - **Tasks** – checklist of the problems that were found automatically (gradient spikes, jumps in speed, also at a cut, too slow, GPS gaps, missing cut markers).
      Accept the recommended solution, choose another one, or dismiss it. The same with a right-click on the mark in the timeline. If a solution was not
      enough, the task stays open and says so.
-   - **Track** – *Match whole video to road* moves the GPS points onto the road of OpenStreetMap that was ridden, without changing the playback speed. Places where another road is
+   - **Track** – *Match whole video to road* moves the GPS points onto the road of OpenStreetMap that was ridden, without changing the playback speed. The ride stays in sync with the video: where the road on the map is clearly longer or shorter than the ride, the GPS is kept. Places where another road is
      almost as likely become tasks. Wrong road: right-click the right one on the map (*Route along this road*). To use the GPS again, select a range in the timeline and press *Keep GPS*.
      Mark the start and end of a climb where you see it in the video, and the profile is moved to fit. Select a range in the timeline to smooth it,
      limit the gradient or even out the speed.

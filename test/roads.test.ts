@@ -63,13 +63,35 @@ describe('roads', { timeout: 60_000 }, () => {
         }
         const part = (list: number[], q: number) => [...list].sort((a, b) => a - b)[Math.floor(q * (list.length - 1))]
         console.info(`metres beside the road: ${part(before, 0.95).toFixed(1)} -> ${part(offs, 0.95).toFixed(1)}, change of speed: ${(part(changes, 0.95) * 100).toFixed(1)} %, at most ${(part(changes, 1) * 100).toFixed(1)} %`)
-        expect(part(offs, 0.98)).toBeLessThan(1)
+        // not everywhere: where the ride would get out of sync with the video the GPS is kept
+        expect(part(offs, 0.85)).toBeLessThan(1)
         expect(part(changes, 0.95)).toBeLessThan(0.12)
         expect(part(changes, 1)).toBeLessThan(0.35)
         expect(Math.abs(matched.stats.distance / ride.at(track.t1).s - 1)).toBeLessThan(0.02)
         expect(jumps(matched)).toBeLessThanOrEqual(jumps(track))
         // the same again changes nothing
         expect(match(corrections).corrections.filter(c => c.kind === 'road')).toHaveLength(1)
+    })
+
+    /** metres that the rider is ahead or behind at every second, measured in the direction of the ride */
+    const aheadOf = (matched: typeof track) => Array.from({ length: track.lat.length - 4 }, (_, k) => {
+        const i = k + 2, kx = 111195 * Math.cos(track.lat[i] * Math.PI / 180), dx = (track.lng[i + 2] - track.lng[i - 2]) * kx, dy = (track.lat[i + 2] - track.lat[i - 2]) * 111195, length = Math.hypot(dx, dy)
+        return length < 4 ? 0 : Math.abs((matched.lng[i] - track.lng[i]) * kx * dx + (matched.lat[i] - track.lat[i]) * 111195 * dy) / length
+    })
+
+    test('the ride stays in sync with the video', () => {
+        expect(Math.max(...aheadOf(buildTrack(points, settings, match().corrections)))).toBeLessThan(11)
+    })
+
+    test('a way around on the map does not move the ride ahead or behind', () => {
+        // the road goes 40 m to the side and back again
+        const at = road.findIndex(([lat, lng]) => nearestTime(track, lat, lng) > track.t0 + 300), [lat, lng] = road[at]
+        const around: Road = { penalty: 0, line: [...road.slice(0, at), [lat + 40 / 111195, lng], [lat + 40 / 111195, lng + 1e-5], ...road.slice(at + 1)] }
+        const plan = planMatch([], whole), result = matchRoads({ rides: ridesIn(track, plan), choices: [] }, [around]), matched = buildTrack(points, settings, withMatch(plan, 'match', result))
+        expect(Math.max(...aheadOf(matched))).toBeLessThan(11)
+        // and the rest of the ride is on the road
+        expect(away(sampleTrack(matched, track.t0 + 150), road)).toBeLessThan(1)
+        expect(away(sampleTrack(matched, track.t0 + 450), road)).toBeLessThan(1)
     })
 
     test('the user chooses the other road, and changes the mind', () => {

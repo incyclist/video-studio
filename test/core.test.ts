@@ -527,6 +527,7 @@ describe('files', () => {
         expect(sameSettings({ ...STANDARD, ...changeCodec(STANDARD, 'av1') }, BUILT_IN.av1)).toBe(true)
         expect(sameSettings({ ...BUILT_IN.av1, ...changeCodec(BUILT_IN.av1, 'h264') }, STANDARD)).toBe(true)
         expect(BUILT_IN.av1).toMatchObject({ crf: 50, keyframes: 5.4 })
+        expect(readSettings({ codec: 'av1', crf: 99 }).crf).toBe(50)
         expect(readSettings({ codec: 'av1', crf: 63 })).toMatchObject({ crf: 63, keyframes: 1 })
         expect(sameSettings(STANDARD, { ...STANDARD, bitrate: 50 })).toBe(true)
         expect(sameSettings(STANDARD, { ...STANDARD, mode: 'bitrate' })).toBe(false)

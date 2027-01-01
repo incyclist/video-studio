@@ -26,10 +26,12 @@ const CRF = { h264: { range: [14, 34], same: 22, step: 1 }, h265: { range: [14, 
 export const crfRange = (codec: ExportSettings['codec']) => CRF[codec].range
 /** the CRF of H.264 that is about as good */
 export const crfAsH264 = ({ codec, crf }: Pick<ExportSettings, 'codec' | 'crf'>) => CRF.h264.same + (crf - CRF[codec].same) / CRF[codec].step
+/** the standard settings of a codec */
+const standardOf = (codec: ExportSettings['codec']): ExportSettings => codec === 'h264' ? STANDARD : BUILT_IN[codec]
 /** Another codec: H.264 and H.265 with the same quality. AV1 is for small files and has its own standard */
 export const changeCodec = (s: Pick<ExportSettings, 'codec' | 'crf'>, codec: ExportSettings['codec']) => {
     if (s.codec !== codec && (s.codec === 'av1' || codec === 'av1')) {
-        const { crf, keyframes } = codec === 'h264' ? STANDARD : BUILT_IN[codec]
+        const { crf, keyframes } = standardOf(codec)
         return { codec, crf, keyframes }
     }
     const { range: [min, max], same, step } = CRF[codec]
@@ -47,7 +49,7 @@ export const readSettings = (raw: any): ExportSettings => {
     const codec = one(['h264', 'h265', 'av1'] as const, raw?.codec, STANDARD.codec)
     return {
         codec, height: one(HEIGHTS, raw?.height, STANDARD.height), fps: one(FRAME_RATES, raw?.fps, STANDARD.fps),
-        mode: one(['quality', 'bitrate'], raw?.mode, STANDARD.mode), crf: between(crfRange(codec), raw?.crf, OLD_QUALITY[raw?.quality] ?? STANDARD.crf), bitrate: between(BITRATE_RANGE, raw?.bitrate, STANDARD.bitrate), keyframes: one(KEYFRAMES, raw?.keyframes, STANDARD.keyframes),
+        mode: one(['quality', 'bitrate'], raw?.mode, STANDARD.mode), crf: between(crfRange(codec), raw?.crf, OLD_QUALITY[raw?.quality] ?? standardOf(codec).crf), bitrate: between(BITRATE_RANGE, raw?.bitrate, STANDARD.bitrate), keyframes: one(KEYFRAMES, raw?.keyframes, STANDARD.keyframes),
         speed: one(['fast', 'medium', 'slow'], raw?.speed, STANDARD.speed), encoder: one(['software', 'hardware'], raw?.encoder, STANDARD.encoder), cropTo16x9: raw?.cropTo16x9 !== false
     }
 }

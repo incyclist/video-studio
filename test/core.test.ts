@@ -522,11 +522,12 @@ describe('files', () => {
         for (const settings of Object.values(BUILT_IN)) expect(readSettings(JSON.parse(JSON.stringify(settings)))).toEqual(settings)
         expect(readSettings({ codec: 'x', height: 5, crf: 99, bitrate: 'a', encoder: 'hardware' })).toEqual({ ...STANDARD, encoder: 'hardware' })
         // every codec has its own scale
-        for (const codec of ['h264', 'h265', 'av1'] as const) {
-            expect(changeCodec(STANDARD, codec).crf).toBe({ h264: 22, h265: 25, av1: 30 }[codec])
-            expect(changeCodec(changeCodec({ codec: 'h264', crf: 26 }, codec), 'h264')).toEqual({ codec: 'h264', crf: 26 })
-        }
-        expect(readSettings({ codec: 'av1', crf: 45 }).crf).toBe(45)
+        expect(changeCodec({ codec: 'h264', crf: 26 }, 'h265')).toEqual({ codec: 'h265', crf: 29 })
+        expect(changeCodec({ codec: 'h265', crf: 29 }, 'h264')).toEqual({ codec: 'h264', crf: 26 })
+        expect(sameSettings({ ...STANDARD, ...changeCodec(STANDARD, 'av1') }, BUILT_IN.av1)).toBe(true)
+        expect(sameSettings({ ...BUILT_IN.av1, ...changeCodec(BUILT_IN.av1, 'h264') }, STANDARD)).toBe(true)
+        expect(BUILT_IN.av1).toMatchObject({ crf: 50, keyframes: 5.4 })
+        expect(readSettings({ codec: 'av1', crf: 63 })).toMatchObject({ crf: 63, keyframes: 1 })
         expect(sameSettings(STANDARD, { ...STANDARD, bitrate: 50 })).toBe(true)
         expect(sameSettings(STANDARD, { ...STANDARD, mode: 'bitrate' })).toBe(false)
         const file = { presets: [{ id: 'a', name: 'Tacx', settings: { ...STANDARD, mode: 'bitrate' as const, bitrate: 20 } }], defaultId: 'a' }
@@ -639,7 +640,9 @@ describe('an exported video is used again', () => {
     test('as long as the picture is the same', () => {
         expect(videoKey(change(1, { marker: false, path: '/moved/GH01.MP4', t: 1010, start: 9.001 }), fps, STANDARD)).toBe(key)
         expect(videoKey(pieces, fps, { ...STANDARD, bitrate: 99 })).toBe(key)
-        for (const other of [videoKey(change(0, { start: 2 }), fps, STANDARD), videoKey(change(0, { frames: 80 }), fps, STANDARD), videoKey(pieces.slice(1), fps, STANDARD), videoKey(pieces, { num: 60, den: 1 }, STANDARD), videoKey(pieces, fps, { ...STANDARD, crf: 30 })]) expect(other).not.toBe(key)
+        // otherwise everything that older versions have exported would be encoded again
+        expect(key).not.toContain('key')
+        for (const other of [videoKey(change(0, { start: 2 }), fps, STANDARD), videoKey(change(0, { frames: 80 }), fps, STANDARD), videoKey(pieces.slice(1), fps, STANDARD), videoKey(pieces, { num: 60, den: 1 }, STANDARD), videoKey(pieces, fps, { ...STANDARD, crf: 30 }), videoKey(pieces, fps, { ...STANDARD, keyframes: 2 })]) expect(other).not.toBe(key)
         const record = { dir: '/x', base: 'x', key, frames: [90, 60, 60], size: 1 }
         expect([exportState(undefined, key, true), exportState(record, key, false), exportState(record, key, true), exportState(record, 'other', true)]).toEqual(['new', 'new', 'ready', 'changed'])
     })

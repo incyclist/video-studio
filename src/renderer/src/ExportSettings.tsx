@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { CODEC_NAMES, lacks } from '../../core/ffmpegGuide'
-import { BITRATE_RANGE, BUILT_IN, changeCodec, crfRange, FRAME_RATES, HEIGHTS, sameSettings } from '../../core/presets'
+import { BITRATE_RANGE, BUILT_IN, changeCodec, crfRange, FRAME_RATES, HEIGHTS, KEYFRAMES, sameSettings } from '../../core/presets'
 import type { ExportSettings } from '../../core/types'
 import { num, t } from './i18n'
 import { deletePreset, edit, savePreset, setDefaultPreset, useStudio } from './store'
@@ -47,6 +47,8 @@ export const ExportSettingsForm = ({ seconds }: { seconds?: number }) => {
                 : <label className="field">{t('Bitrate', 'Bitrate')}<span className="row"><input type="number" aria-label={t('Bitrate', 'Bitrate')} min={BITRATE_RANGE[0]} max={BITRATE_RANGE[1]} key={s.bitrate} defaultValue={s.bitrate} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }}
                     onBlur={e => { const v = Number(e.target.value); if (v) set({ bitrate: Math.min(BITRATE_RANGE[1], Math.max(BITRATE_RANGE[0], v)) }) }} /> Mbit/s</span></label>}
             {s.mode === 'bitrate' && <p className="muted">≈ {num(s.bitrate * (seconds ?? 600) / 8)} MB {seconds === undefined && t('pro 10 Minuten', 'per 10 minutes')}</p>}
+            <label className="field">{t('Keyframes', 'Key frames')}<select value={s.keyframes} onChange={e => set({ keyframes: Number(e.target.value) as ExportSettings['keyframes'] })}>
+                {KEYFRAMES.map(k => <option key={k} value={k}>{k === 1 ? t('Jede Sekunde (springt am schnellsten)', 'Every second (fastest jumps)') : t(`Alle ${num(k, k % 1 ? 1 : 0)} Sekunden`, `Every ${num(k, k % 1 ? 1 : 0)} seconds`)}</option>)}</select></label>
             <label className="field">{t('Berechnung', 'Encoding')}<select value={s.encoder} onChange={e => set({ encoder: e.target.value as ExportSettings['encoder'] })}>
                 <option value="software">{t('Software (beste Qualität)', 'Software (best quality)')}</option><option value="hardware">{t('Grafikkarte (schneller)', 'Graphics card (faster)')}</option></select></label>
             {s.encoder === 'software' && <label className="field">{t('Tempo', 'Speed')}<select value={s.speed} onChange={e => set({ speed: e.target.value as ExportSettings['speed'] })}>

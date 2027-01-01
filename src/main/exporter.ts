@@ -84,7 +84,7 @@ const HARDWARE: EncoderArgs[] = [
     s => ['-c:v', `${name(s)}_videotoolbox`, ...(s.mode === 'bitrate' ? rate(s) : ['-q:v', String(110 - 2 * s.crf)]), '-allow_sw', '0'],
     s => ['-c:v', `${name(s)}_nvenc`, '-preset', s.speed === 'ultrafast' ? 'p1' : 'p5', '-rc', 'vbr', ...(s.mode === 'bitrate' ? rate(s) : ['-cq', String(level(s) + 1), '-b:v', '0'])],
     s => ['-c:v', `${name(s)}_qsv`, ...(s.mode === 'bitrate' ? rate(s) : ['-global_quality', String(level(s) + 1)])],
-    s => ['-c:v', `${name(s)}_amf`, ...(s.mode === 'bitrate' ? ['-rc', 'vbr_peak', ...rate(s)] : ['-rc', 'cqp', ...s.codec === 'av1' ? ['-qp_i', String(s.crf * 4), '-qp_p', String(s.crf * 4 + 8)] : ['-qp_i', String(s.crf), '-qp_p', String(s.crf + 2)]])]
+    s => ['-c:v', `${name(s)}_amf`, ...(s.mode === 'bitrate' ? ['-rc', 'vbr_peak', ...rate(s)] : ['-rc', 'cqp', ...s.codec === 'av1' ? ['-qp_i', String(s.crf * 4), '-qp_p', String(Math.min(255, s.crf * 4 + 8))] : ['-qp_i', String(s.crf), '-qp_p', String(s.crf + 2)]])]
 ]
 /** The best first. Many builds for Windows have libaom only: it would need days for a ride if it were not in its fast mode */
 const SOFTWARE_AV1: EncoderArgs[] = [
@@ -178,8 +178,8 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
                 await runDecoding(source?.codec, decoder => ['-y', ...decoder, ...seekArgs(piece.path, piece.start.toFixed(4)), '-i', piece.path,
                     ...blur ? [...blur.input, '-filter_complex', `[0:v:0]${chain}[in];${blur.graph}`, '-map', '[out]'] : ['-map', '0:v:0', '-vf', chain], '-an', '-dn', '-sn', '-map_metadata', '-1',
                     '-frames:v', String(piece.frames), ...encoder,
-                    // short distance between key frames: Incyclist jumps within the video. No B-frames: the pieces are joined without gaps
-                    '-g', String(Math.round(frameRate)), '-bf', '0', '-video_track_timescale', String(fps.num), file],
+                    // Incyclist jumps within the video, to key frames it is fastest. No B-frames: the pieces are joined without gaps
+                    '-g', String(Math.round(frameRate * settings.keyframes)), '-bf', '0', '-video_track_timescale', String(fps.num), file],
                     { signal, input: blur && blur.frames, onProgress: (s, size) => {
                         const progress = Math.min(1, (done + s * frameRate) / total)
                         onProgress({ item: index, step: 'video', progress, overall: (before + progress * total) / all, bytes: bytes + size })

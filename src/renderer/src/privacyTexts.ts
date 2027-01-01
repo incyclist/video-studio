@@ -18,7 +18,6 @@ export const privacyText = (videos: PrivacyState[], position?: { done: number, t
         : say(`${finished} von ${videos.length} Videos ganz durchsucht, ${count(blurred)}.`, `${finished} of ${videos.length} videos fully searched, ${count(blurred)}.`)
     if (missing) return say(`${count(blurred)}, ${duration(missing)} min sind nicht durchsucht.`, `${count(blurred)}, ${duration(missing)} min have not been searched.`)
     if (!found) return say('keine gefunden, nichts wird unkenntlich gemacht.', 'none found, nothing is blurred.')
-    if (!blurred) return say(`${found} ${found === 1 ? 'Stelle' : 'Stellen'} gefunden, keine wird unkenntlich gemacht.`, `${found} ${found === 1 ? 'place' : 'places'} found, none is blurred.`)
     return `${name}: ${count(blurred)}. ${missed()}`
 }
 

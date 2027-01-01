@@ -88,6 +88,11 @@ const ownFaces = (faces: Box[], people: Box[]): Map<Box, Box> => {
     return res
 }
 
+/** score of a clear face, and of a person: usually over the whole time, and at its best */
+const CLEAR_FACE = 0.55, LIKELY_PERSON = 0.4, CLEAR_PERSON = 0.6, BEST_PERSON = 0.7
+/** seen as a face this often */
+const OFTEN = 3
+
 interface Seen { at: number, person: Box, face?: Box }
 interface Track { seen: Seen[] }
 
@@ -97,6 +102,16 @@ const predict = (t: Track, at: number): Box => {
     // not longer than the last known movement is worth
     const f = Math.min(at - b.at, 0.4) / (b.at - a.at), size = Math.min(1.6, Math.max(0.6, 1 + (b.person.h / a.person.h - 1) * f))
     return { ...b.person, x: b.person.x + (b.person.x - a.person.x) * f, y: b.person.y + (b.person.y - a.person.y) * f, w: b.person.w * size, h: b.person.h * size }
+}
+
+/**
+ * Signs, hedges and flowers look like a person with a face for a moment. So at least one of both has to be clear:
+ * the face, on something that usually looks like a person, or the person. Or the face was seen several times on somebody.
+ */
+const isSomebody = ({ seen }: Track) => {
+    const hits = seen.flatMap(s => s.face?.score ?? []), people = seen.map(s => s.person.score).sort((a, b) => a - b), usual = people[people.length >> 1], best = people.at(-1)!
+    if (!hits.length) return false
+    return (Math.max(...hits) >= CLEAR_FACE && usual >= LIKELY_PERSON) || (usual >= CLEAR_PERSON && best >= BEST_PERSON) || (hits.length >= OFTEN && best >= CLEAR_PERSON)
 }
 
 /** a person that has not been seen for this time (s) is a new one afterwards */
@@ -152,7 +167,7 @@ export class HeadFinder {
     finish(from: number, to: number): HeadTrack[] {
         this.done.push(...this.active)
         this.active = []
-        return this.done.splice(0).filter(t => t.seen.some(s => s.face)).map(t => this.cover(t, from, to))
+        return this.done.splice(0).filter(isSomebody).map(t => this.cover(t, from, to))
     }
 
     private cover({ seen }: Track, from: number, to: number): HeadTrack {

@@ -60,6 +60,21 @@ describe('following heads', () => {
         for (let i = 0; i < 10; i++) finder.add(i / 10, [box(500, 500, 30, 30)], [])
         expect(finder.finish(0, 1)).toEqual([])
     })
+    test('something that looks like a face on a person only for a moment is not blurred, somebody far away is', () => {
+        const found = (seen: [face: number | undefined, person: number][]) => {
+            const finder = new HeadFinder(1920)
+            seen.forEach(([f, p], i) => finder.add(i / 10, f ? [box(900, 400, 28, 36, f)] : [], [box(900, 530, 120, 310, p)]))
+            return finder.finish(0, 5).length
+        }
+        // a hedge, a sign at a house, a stop sign
+        expect(found([[0.4, 0.5], [0.35, 0.5]])).toBe(0)
+        expect(found([[0.48, 0.7], [undefined, 0.5], [undefined, 0.4], [undefined, 0.5]])).toBe(0)
+        expect(found([[0.82, 0.5], ...Array.from({ length: 8 }, (): [number, number] => [0.7, 0.19])])).toBe(0)
+        // somebody small, the face is hardly visible; and one who is only seen once, but clearly
+        expect(found([[0.31, 0.74], ...Array.from({ length: 20 }, (): [undefined, number] => [undefined, 0.63])])).toBe(1)
+        expect(found([[0.35, 0.65], [0.33, 0.5], [0.34, 0.47], [undefined, 0.45]])).toBe(1)
+        expect(found([[0.85, 0.8]])).toBe(1)
+    })
     test('two people who pass each other both stay covered', () => {
         const finder = new HeadFinder(1920), x = (who: number, i: number) => who ? 1100 - i * 15 : 800 + i * 15, y = (who: number) => who ? 380 : 400
         for (let i = 0; i < 25; i++) finder.add(i / 10, [0, 1].map(who => box(x(who, i), y(who), 28, 36, who ? 0.95 : 0.5)), [0, 1].map(who => box(x(who, i), y(who) + 130, 160, 310)))
@@ -95,7 +110,7 @@ describe('parts', () => {
     })
     test('state and blurs', () => {
         const privacy = withFinds(empty, { file: 'a', from: 0, to: 10, model: '1' }, [find('x', 2, 3), { ...find('y', 5, 6), off: true }])
-        expect(privacyState(privacy, [{ file: 'a', from: 0, to: 15 }])).toEqual({ blur: true, found: 2, blurred: 1, missing: 5, total: 15, searched: true })
+        expect(privacyState(privacy, [{ file: 'a', from: 0, to: 15 }])).toEqual({ blur: true, found: 1, blurred: 1, missing: 5, total: 15, searched: true })
         expect(privacyState(undefined, [{ file: 'a', from: 0, to: 15 }])).toEqual({ blur: false, found: 0, blurred: 0, missing: 15, total: 15, searched: false })
         expect(blursIn(privacy, { file: 'a', from: 0, to: 10 })).toHaveLength(1)
         expect(blursIn({ ...privacy, blur: false }, { file: 'a', from: 0, to: 10 })).toBeUndefined()

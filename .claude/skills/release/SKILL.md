@@ -57,6 +57,7 @@ After the merge, hand over: `git switch main && git pull && git tag v<version> &
 
 Then follow the workflow: `gh run list --repo incyclist/video-studio --workflow release.yml --limit 1` and `gh run watch <id>`.
 
+- Beta: no runner for Mac. The draft with Windows and Linux is there, ask the maintainer to run `npm run beta-release -- mac`.
 - It fails because of a runner or a download: `gh run rerun <id> --failed`.
 - It fails because of the code: fix it in a pull request and use the **next** version. Never move or reuse a tag.
 
@@ -66,7 +67,7 @@ Stable release: the maintainer now runs the signing script, which adds the Windo
 
 Download into an empty folder outside of the repository: `gh release download v<version> --repo incyclist/video-studio --dir <dir>`
 
-- **Complete:** `win-x64-setup.exe` and `linux-x86_64.AppImage`, a beta also `mac-arm64.dmg` and `mac-x64.dmg`, all with the right version.
+- **Complete:** `win-x64-setup.exe` and `linux-x86_64.AppImage`, a beta also `mac-arm64.dmg` and `mac-x64.dmg` (added later), all with the right version.
   None is much larger or smaller than in the last release.
 - **Pre-release flag** is set for a version with suffix, and only then. The release is still a draft.
 - **No ffmpeg:** `<file>.AppImage --appimage-extract` in an empty folder, then look for `ffmpeg`. `libffmpeg.so` is a part of

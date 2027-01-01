@@ -1,6 +1,8 @@
 # Builds the installers and puts them into a draft release. Only the maintainer can start it, reviews and publishes it.
-#   npm run beta-release  pre-release, unsigned, for Windows, Mac and Linux. The tag is set when everything has been built
-#   tag v1.2.3            stable release: the Windows installer is added by win-build.yml, signed. Without Mac for now
+#   npm run beta-release         pre-release, unsigned. The draft is created with Windows and Linux, Mac is added as soon as it has been built:
+#                                the runners for Mac are often not available
+#   npm run beta-release -- mac  builds only Mac, for the last beta, and adds it to its release
+#   tag v1.2.3                   stable release: the Windows installer is added by win-build.yml, signed. Without Mac for now
 # Started by hand on a branch it is a trial: the same unsigned build, without a release.
 # See docs/release.md
 name: Release
@@ -11,6 +13,10 @@ on:
     inputs:
       mac:
         description: 'Also build for Mac. Not part of a release for now, the runners can take long to start'
+        type: boolean
+        default: false
+      mac_only:
+        description: 'Build only for Mac'
         type: boolean
         default: false
       beta:
@@ -25,32 +31,25 @@ jobs:
     outputs:
       prerelease: ${{ steps.version.outputs.prerelease }}
       tag: ${{ steps.version.outputs.tag }}
-      systems: ${{ steps.systems.outputs.systems }}
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      - name: Select the systems
-        id: systems
-        env:
-          MAC: ${{ inputs.mac || inputs.beta != '' }}
-        run: |
-          linux='{"name":"Linux","os":"ubuntu-latest","args":"--linux --x64"}'
-          windows='{"name":"Windows","os":"windows-latest","args":"--win --x64"}'
-          mac='{"name":"Mac","os":"macos-latest","args":"--mac --arm64 --x64"}'
-          systems="$linux,$windows"
-          [ "$MAC" = true ] && systems="$systems,$mac"
-          echo "systems=[$systems]" >> "$GITHUB_OUTPUT"
       - name: Check the version
         id: version
         env:
           BETA: ${{ inputs.beta }}
+          MAC_ONLY: ${{ inputs.mac_only }}
         run: |
           if [ "$GITHUB_REF_TYPE" != tag ] && [ -z "$BETA" ]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           [ "$GITHUB_ACTOR" = gdoumen ] || { echo "::error::Only the maintainer can start a release"; exit 1; }
           if [ -n "$BETA" ]; then
             [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::A beta is built from main"; exit 1; }
             [[ "$BETA" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]] || { echo "::error::Not a beta version"; exit 1; }
-            if git rev-parse -q --verify "refs/tags/v$BETA" >/dev/null; then echo "::error::v$BETA exists already"; exit 1; fi
+            exists=false
+            git rev-parse -q --verify "refs/tags/v$BETA" >/dev/null && exists=true
+            if [ "$MAC_ONLY" = true ]; then
+              [ "$exists" = true ] || { echo "::error::v$BETA does not exist yet"; exit 1; }
+            elif [ "$exists" = true ]; then echo "::error::v$BETA exists already"; exit 1; fi
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
             echo "tag=v$BETA" >> "$GITHUB_OUTPUT"
             exit 0
@@ -64,14 +63,15 @@ jobs:
 
   build:
     needs: check
+    if: ${{ !inputs.mac_only }}
     name: Build (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.check.outputs.systems) }}
+        include:
+          - { name: Linux, os: ubuntu-latest, args: '--linux --x64' }
+          - { name: Windows, os: windows-latest, args: '--win --x64' }
     runs-on: ${{ matrix.os }}
-    # only the Mac build gets the signing secrets
-    environment: ${{ matrix.name == 'Mac' && github.ref_type == 'tag' && 'mac-signing' || '' }}
     timeout-minutes: 60
     env:
       SKIP: ${{ matrix.name == 'Windows' && needs.check.outputs.prerelease == 'false' }}
@@ -90,34 +90,8 @@ jobs:
       - run: npm test
       - run: npm run build
       - name: Build the installer
-        if: ${{ matrix.name != 'Mac' && env.SKIP != 'true' }}
+        if: ${{ env.SKIP != 'true' }}
         run: npx electron-builder --publish never ${{ matrix.args }}
-      - name: Build the Mac app
-        if: ${{ matrix.name == 'Mac' }}
-        env:
-          PRERELEASE: ${{ needs.check.outputs.prerelease }}
-          CSC_LINK: ${{ secrets.CERT_MAC }}
-          CSC_KEY_PASSWORD: ${{ secrets.CERTIFICATE_PASSWORD_MAC }}
-          APPLE_DEVELOPER: ${{ secrets.APPLE_DEVELOPER }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-        run: |
-          if [ -n "$CSC_LINK" ]; then
-            npx electron-builder --publish never ${{ matrix.args }} \
-              -c.mac.identity="$APPLE_DEVELOPER ($APPLE_TEAM_ID)" -c.mac.hardenedRuntime=true -c.mac.notarize=true
-            for app in dist/mac*/*.app; do
-              codesign --verify --deep --strict "$app"
-              xcrun stapler validate "$app"
-              spctl --assess --type execute --verbose "$app"
-            done
-          elif [ "$PRERELEASE" = true ]; then
-            echo "::warning::No signing secrets: this pre-release contains an unsigned Mac app"
-            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
-            CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --publish never ${{ matrix.args }}
-          else
-            echo "::error::A stable release needs the signing secrets of the environment mac-signing"; exit 1
-          fi
       # ffmpeg is a separate program with its own license, which the user downloads
       - name: Check that the app does not contain ffmpeg
         if: ${{ env.SKIP != 'true' }}
@@ -130,7 +104,6 @@ jobs:
         with:
           name: installer-${{ matrix.name }}
           path: |
-            dist/*.dmg
             dist/*.exe
             dist/*.AppImage
           if-no-files-found: error
@@ -157,10 +130,7 @@ jobs:
           if [ -n "$BETA" ] && ! gh api "repos/$GH_REPO/git/ref/tags/$TAG" --silent 2>/dev/null; then
             gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
           fi
-          mac='' open=''
-          if compgen -G 'files/*.dmg' >/dev/null; then
-            mac=$'\n| Mac with Apple chip (M1 or later) | `...-mac-arm64.dmg` |\n| Mac with Intel processor | `...-mac-x64.dmg` |'
-          fi
+          open=''
           if [ -n "$BETA" ]; then
             open=$'\nThis beta is not signed, so Windows and macOS warn when you open it for the first time:\n\n- Windows: *More info*, then *Run anyway*.\n- macOS: allow it in *System Settings → Privacy & Security* after the first attempt.\n'
           fi
@@ -169,7 +139,7 @@ jobs:
 
           | Computer | File |
           |---|---|
-          | Windows | \`...-win-x64-setup.exe\` |$mac
+          | Windows | \`...-win-x64-setup.exe\` |
           | Linux | \`...-linux-x86_64.AppImage\` |
           $open
 
@@ -180,3 +150,83 @@ jobs:
           # the draft may exist already, with the Windows installer
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" "${flags[@]}"
           gh release upload "$TAG" files/* --clobber
+
+  # last: a missing runner must not hold up the others
+  mac:
+    name: Build (Mac)
+    needs: [check, build, release]
+    # the jobs before it are skipped in a trial or if only Mac is built
+    if: ${{ !cancelled() && (inputs.mac || inputs.mac_only || inputs.beta != '') && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    runs-on: macos-latest
+    # only this job gets the signing secrets
+    environment: ${{ github.ref_type == 'tag' && 'mac-signing' || '' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        # main can be further than the release by now
+        with: { ref: '${{ needs.check.outputs.tag || github.sha }}' }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - if: ${{ inputs.beta }}
+        env:
+          BETA: ${{ inputs.beta }}
+        run: npm version "$BETA" --no-git-tag-version --allow-same-version
+      - run: npm run testdata
+      - run: npm test
+      - run: npm run build
+      - name: Build the Mac app
+        env:
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+          CSC_LINK: ${{ secrets.CERT_MAC }}
+          CSC_KEY_PASSWORD: ${{ secrets.CERTIFICATE_PASSWORD_MAC }}
+          APPLE_DEVELOPER: ${{ secrets.APPLE_DEVELOPER }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+        run: |
+          if [ -n "$CSC_LINK" ]; then
+            npx electron-builder --publish never --mac --arm64 --x64 \
+              -c.mac.identity="$APPLE_DEVELOPER ($APPLE_TEAM_ID)" -c.mac.hardenedRuntime=true -c.mac.notarize=true
+            for app in dist/mac*/*.app; do
+              codesign --verify --deep --strict "$app"
+              xcrun stapler validate "$app"
+              spctl --assess --type execute --verbose "$app"
+            done
+          elif [ "$PRERELEASE" = true ]; then
+            echo "::warning::No signing secrets: this pre-release contains an unsigned Mac app"
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+            CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --publish never --mac --arm64 --x64
+          else
+            echo "::error::A stable release needs the signing secrets of the environment mac-signing"; exit 1
+          fi
+      - name: Check that the app does not contain ffmpeg
+        run: |
+          found=$(find dist -type f \( -iname 'ffmpeg' -o -ipath '*ffmpeg-static*' \))
+          if [ -n "$found" ]; then echo "$found"; exit 1; fi
+      - uses: actions/upload-artifact@v7
+        with: { name: installer-Mac, path: 'dist/*.dmg', if-no-files-found: error, retention-days: 7 }
+
+  release-mac:
+    name: Add Mac to the release
+    needs: [check, mac]
+    if: ${{ !cancelled() && needs.mac.result == 'success' && needs.check.outputs.tag != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with: { name: installer-Mac, path: files }
+      - name: Add the files and the lines in the notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          gh release upload "$TAG" files/* --clobber
+          gh release view "$TAG" --json body --jq .body | tr -d '\r' > old.md
+          # the maintainer may have changed the notes: only the two lines are added, below the one for Windows
+          if ! grep -q 'mac-arm64\.dmg' old.md && grep -q '^| Windows |' old.md; then
+            awk '{ print } /^\| Windows \|/ { print "| Mac with Apple chip (M1 or later) | `...-mac-arm64.dmg` |"; print "| Mac with Intel processor | `...-mac-x64.dmg` |" }' old.md > new.md
+            gh release edit "$TAG" --notes-file new.md
+          fi

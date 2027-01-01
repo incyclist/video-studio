@@ -6,7 +6,7 @@ import path from 'node:path'
 import ffmpeg from 'ffmpeg-static'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { ADDON_VERSION } from '../src/core/addon'
-import { type Box, clipTrack, HeadFinder, headAt } from '../src/core/heads'
+import { type Box, clipTrack, HeadFinder, headAt, isFace } from '../src/core/heads'
 import { STANDARD } from '../src/core/presets'
 import { bestMoment, blursIn, divide, type Find, lengthOf, missingParts, privacyState, span, withBox, withCorrections, withEdge, withFinds } from '../src/core/privacy'
 import { videoKey } from '../src/core/reuse'
@@ -29,12 +29,14 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }))
 const box = (x: number, y: number, w: number, h: number, score = 0.9): Box => ({ x, y, w, h, score })
 
 describe('following heads', () => {
+    /** every face passes the second look, unless `look` says something else */
+    const see = (finder: HeadFinder, at: number, faces: Box[], people: Box[], look = (_: Box) => true) => { for (const { face, confirm } of finder.add(at, faces, people)) if (look(face)) confirm() }
     // somebody comes closer and leaves the picture on the right
     const person = (i: number) => { const h = 200 + i * 20; return box(900 + i * 40, 560, h * 0.4, h) }
     const face = (i: number) => { const p = person(i); return box(p.x, p.y - p.h * 0.42, p.h * 0.1, p.h * 0.12) }
     const run = (seen: (i: number) => boolean, hasFace: (i: number) => boolean) => {
         const finder = new HeadFinder(1920)
-        for (let i = 0; i < 25; i++) finder.add(i / 10, hasFace(i) && seen(i) ? [face(i)] : [], seen(i) ? [person(i)] : [])
+        for (let i = 0; i < 25; i++) see(finder, i / 10, hasFace(i) && seen(i) ? [face(i)] : [], seen(i) ? [person(i)] : [])
         return finder.finish(0, 2.4)
     }
 
@@ -57,27 +59,37 @@ describe('following heads', () => {
     test('no face, no find: a sign on a pole or somebody seen from behind', () => expect(run(() => true, () => false)).toEqual([]))
     test('a face without a person is not blurred', () => {
         const finder = new HeadFinder(1920)
-        for (let i = 0; i < 10; i++) finder.add(i / 10, [box(500, 500, 30, 30)], [])
+        for (let i = 0; i < 10; i++) see(finder, i / 10, [box(500, 500, 30, 30)], [])
         expect(finder.finish(0, 1)).toEqual([])
     })
-    test('something that looks like a face on a person only for a moment is not blurred, somebody far away is', () => {
-        const found = (seen: [face: number | undefined, person: number][]) => {
+    test('what is not a face when it is enlarged is not blurred, and no sign that looks like one', () => {
+        const found = (person: number, look: boolean) => {
             const finder = new HeadFinder(1920)
-            seen.forEach(([f, p], i) => finder.add(i / 10, f ? [box(900, 400, 28, 36, f)] : [], [box(900, 530, 120, 310, p)]))
-            return finder.finish(0, 5).length
+            for (let i = 0; i < 8; i++) see(finder, i / 10, [box(900, 400, 28, 36, 0.8)], [box(900, 530, 120, 310, person)], () => look)
+            return finder.finish(0, 1).length
         }
-        // a hedge, a sign at a house, a stop sign
-        expect(found([[0.4, 0.5], [0.35, 0.5]])).toBe(0)
-        expect(found([[0.48, 0.7], [undefined, 0.5], [undefined, 0.4], [undefined, 0.5]])).toBe(0)
-        expect(found([[0.82, 0.5], ...Array.from({ length: 8 }, (): [number, number] => [0.7, 0.19])])).toBe(0)
-        // somebody small, the face is hardly visible; and one who is only seen once, but clearly
-        expect(found([[0.31, 0.74], ...Array.from({ length: 20 }, (): [undefined, number] => [undefined, 0.63])])).toBe(1)
-        expect(found([[0.35, 0.65], [0.33, 0.5], [0.34, 0.47], [undefined, 0.45]])).toBe(1)
-        expect(found([[0.85, 0.8]])).toBe(1)
+        expect(found(0.9, false)).toBe(0)
+        expect(found(0.9, true)).toBe(1)
+        expect(found(0.25, true)).toBe(0)
+        // scores of a cyclist, a car behind a pole and a parked motorbike
+        expect([[0.81, 0.89, 0.88], [0.04, 0.12, 0.19], [0.33, 0.57, 0.85]].map(isFace)).toEqual([true, false, false])
+    })
+    test('somebody with a bike has two boxes and stays one find, the blur follows the face', () => {
+        const finder = new HeadFinder(1920), x = (i: number) => 900 - i * 10
+        // the face belongs to one box or the other
+        for (let i = 0; i < 20; i++) see(finder, i / 20, [box(x(i), 400, 28, 36)], i % 6 < 3 ? [box(x(i), 530, 100, 310), box(x(i) - 60, 530, 300, 320)] : [box(x(i) - 40, 530, 260, 320)])
+        const heads = finder.finish(0, 1)
+        expect(heads).toHaveLength(1)
+        for (let i = 0; i < 20; i++) expect(Math.abs(headAt(heads[0], i / 20)!.x * 1920 - x(i)), `picture ${i}`).toBeLessThan(6)
+    })
+    test('two people close together are two finds', () => {
+        const finder = new HeadFinder(1920)
+        for (let i = 0; i < 20; i++) see(finder, i / 20, [0, 60].map(d => box(900 + d + i, 400, 28, 36)), [0, 60].map(d => box(900 + d + i, 530, 120, 310)))
+        expect(finder.finish(0, 1)).toHaveLength(2)
     })
     test('two people who pass each other both stay covered', () => {
         const finder = new HeadFinder(1920), x = (who: number, i: number) => who ? 1100 - i * 15 : 800 + i * 15, y = (who: number) => who ? 380 : 400
-        for (let i = 0; i < 25; i++) finder.add(i / 10, [0, 1].map(who => box(x(who, i), y(who), 28, 36, who ? 0.95 : 0.5)), [0, 1].map(who => box(x(who, i), y(who) + 130, 160, 310)))
+        for (let i = 0; i < 25; i++) see(finder, i / 10, [0, 1].map(who => box(x(who, i), y(who), 28, 36, who ? 0.95 : 0.5)), [0, 1].map(who => box(x(who, i), y(who) + 130, 160, 310)))
         const heads = finder.finish(0, 2.4)
         for (let i = 0; i < 25; i++) for (const who of [0, 1]) expect(heads.some(h => { const s = headAt(h, i / 10); return s && Math.abs(s.x * 1920 - x(who, i)) < 8 }), `person ${who} in picture ${i}`).toBe(true)
     })

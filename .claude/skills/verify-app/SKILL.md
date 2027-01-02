@@ -1,14 +1,14 @@
 ---
 name: verify-app
-description: Verify a change of Video Studio with as few tests as possible - type check, the unit tests of the changed code and, only if the user can see the change, the one UI test that covers it. Use once before the first push of a change.
+description: Verify a change of Video Studio - type check, all unit tests and, only if the user can see the change, the one UI test that covers it. Use for every code change before it is pushed.
 ---
 
 # Verify a change
 
-Only test what the change can break. The CI runs all unit tests and the UI tests on every pull request that changes code; do not repeat that locally.
+Every code change gets all unit tests, but only a selected UI test, if any. The CI runs the other UI tests on every pull request that changes code; do not repeat that locally.
 
 1. **Type check.** `npm run typecheck`.
-2. **Unit tests of the changed code.** `npx vitest run test/<file>.test.ts`, not the complete `npm test`. If `testdata/truth.json` is missing: `npm run testdata`.
+2. **All unit tests.** `npm test`. While working, one file is enough: `npx vitest run test/<file>.test.ts`. If `testdata/truth.json` is missing: `npm run testdata`.
 3. **UI test, if at all.** Skip it if the user cannot see the change and no flow in the UI has changed. Otherwise run the **one** that covers it:
 
    | Test | Covers |
@@ -25,7 +25,7 @@ Only test what the change can break. The CI runs all unit tests and the UI tests
    On Linux the app runs on an invisible screen (needs `xvfb`), no window opens. `SHOW=1` shows it: only if the user asks for it. On Windows and Mac the windows are visible: ask before you start a UI test there.
    The app starts with an empty user folder, real projects are never touched.
 
-**Once per change.** Do not test again after the commit, the push or a rebase. After conflicts in a rebase: the type check, and the unit tests of a file whose logic was merged.
+**Once per state of the code.** A commit, a push or a rebase without conflicts is no reason to test again. Conflicts that were resolved in code are a change: type check and unit tests, no UI test.
 Repeat a UI test only after a failure was fixed. Then read the result of the CI, and only run locally what has failed there.
 
 ## Reading a UI test

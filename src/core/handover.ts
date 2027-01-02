@@ -84,8 +84,8 @@ const hash = () => {
     let a = 0xdeadbeef, b = 0x41c6ce57
     const add = (n: number) => { a = Math.imul(a ^ n, 2654435761); b = Math.imul(b ^ n, 1597334677) }
     return {
-        text: (s: string) => { for (let i = 0; i < s.length; i++) add(s.charCodeAt(i)) },
-        number: (v: number) => { add(v | 0); add(Math.round(v * 1e7) | 0) },
+        text: (s: string) => { for (let i = 0; i < s.length; i++) add(s.codePointAt(i)!) },
+        number: (v: number) => { add(Math.trunc(v)); add(Math.round(v * 1e7)) },
         end: () => (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0')
     }
 }
@@ -112,5 +112,5 @@ export const handoverStep = (state: RouteState | undefined, stamp: string | unde
     if (request && same(request)) return !request.waiting && now - Date.parse(request.at) < ANSWER_TIME ? 'answer' : 'wait'
     if (failed?.quick === quick) return 'retry'
     if (installed && same(installed)) return 'done'
-    return installed && installed.quick === quick ? 'update' : 'install'
+    return installed?.quick === quick ? 'update' : 'install'
 }

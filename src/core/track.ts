@@ -41,7 +41,7 @@ export interface RideTrack {
  */
 const findOutliers = (ts: number[], xs: number[], ys: number[]): Set<number> => {
     const res = new Set<number>()
-    const middle = (v: number[]) => v.sort((a, b) => a - b)[v.length >> 1]
+    const middle = (v: number[]) => v.toSorted((a, b) => a - b)[v.length >> 1]
     for (let i = 1; i < ts.length - 1; i++) {
         const errors: number[] = [], steps: number[] = []
         for (let k = 1; k <= 3 && i - k >= 0 && i + k < ts.length; k++) {
@@ -223,15 +223,19 @@ const ROAD_FADE = 10, FADE_PER_METRE = 1.5
 /** Metres since the start, with the last ones before a stop and the first ones behind it, which do not count as riding: they belong to the way on the road as well */
 const distanceWithStops = (x: Float64Array, y: Float64Array) => {
     const { standing } = accumulate(x, y), dist = new Float64Array(x.length)
-    for (let i = 1; i < x.length; i++) {
-        if (!standing[i]) { dist[i] = dist[i - 1] + Math.hypot(x[i] - x[i - 1], y[i] - y[i - 1]); continue }
+    let i = 1
+    while (i < x.length) {
+        if (!standing[i]) {
+            dist[i] = dist[i - 1] + Math.hypot(x[i] - x[i - 1], y[i] - y[i - 1])
+            i++
+            continue
+        }
         const from = i - 1
         let to = i
         while (to < x.length - 1 && standing[to + 1]) to++
         const dx = x[to] - x[from], dy = y[to] - y[from], length = Math.hypot(dx, dy)
         // only forwards: everything else is the drift of the position
         for (; i <= to; i++) dist[i] = Math.max(dist[i - 1], dist[from] + (length ? Math.min(length, ((x[i] - x[from]) * dx + (y[i] - y[from]) * dy) / length) : 0))
-        i--
     }
     return { dist, standing }
 }
@@ -250,51 +254,77 @@ const findBreaks = (standing: Uint8Array, dist: Float64Array) => {
     return res.filter(([from, to]) => to - from >= LONG_BREAK)
 }
 
-/** Moves a part onto the road. `known` gets the times of standing as they were before, because on the road they cannot be recognised as well. If the rider would get ahead or behind somewhere nothing is moved, and the result tells when */
-const placeOnRoad = (x: Float64Array, y: Float64Array, t0: number, part: RoadPart, plane: LocalPlane, known: Uint8Array) => {
-    const a = Math.max(0, Math.round(part.at[0][0] - t0)), b = Math.min(x.length - 1, Math.round(part.at.at(-1)![0] - t0)), n = b - a + 1
-    if (n < 3 || part.line.length < 2) return []
-    const lx = part.line.map(p => plane.x(p[1])), ly = part.line.map(p => plane.y(p[0])), along = [0]
-    for (let i = 1; i < lx.length; i++) along.push(along[i - 1] + Math.hypot(lx[i] - lx[i - 1], ly[i] - ly[i - 1]))
-    const { dist, standing } = distanceWithStops(x.slice(a, b + 1), y.slice(a, b + 1)), breaks = findBreaks(standing, dist)
-    for (const [from, to] of breaks) standing.fill(1, from, to + 1)
-    // metres on the road for every second. The rides before and after a long break do not influence each other.
-    const at = part.at.map(([t, s]): [i: number, s: number] => [Math.min(n - 1, Math.max(0, Math.round(t - t0) - a)), s]), target = new Float64Array(n)
+/** the line of a road, `along`: metres since its start */
+interface RoadLine { x: number[], y: number[], along: number[] }
+
+const roadLine = (line: RoadPart['line'], plane: LocalPlane): RoadLine => {
+    const x = line.map(p => plane.x(p[1])), y = line.map(p => plane.y(p[0])), along = [0]
+    for (let i = 1; i < x.length; i++) along.push(along[i - 1] + Math.hypot(x[i] - x[i - 1], y[i] - y[i - 1]))
+    return { x, y, along }
+}
+
+/** Metres on the road for every second. `at`: known ones, `breaks`: the rides before and after a long break do not influence each other */
+const metresOnRoad = (dist: Float64Array, at: [i: number, s: number][], breaks: [from: number, to: number][]) => {
+    const n = dist.length, res = new Float64Array(n)
     let from = 0, shift = (_: number) => 0
     for (const [stop, go] of [...breaks, [n - 1, n - 1]]) {
         const zero = dist[from], places = at.filter(([i]) => i >= from && i <= stop).map(([i, s]): [number, number] => [dist[i] - zero, s - dist[i]])
         if (places.length) { const own = shiftAlong(places, dist[stop] - zero); shift = d => own(d - zero) }
-        for (let i = from; i <= stop; i++) target[i] = Math.max(i > from ? target[i - 1] : -Infinity, dist[i] + shift(dist[i]))
+        for (let i = from; i <= stop; i++) res[i] = Math.max(i > from ? res[i - 1] : -Infinity, dist[i] + shift(dist[i]))
         from = go
     }
-    for (const [stop, go] of breaks) for (let i = stop + 1; i < go; i++) target[i] = target[stop] + (target[go] - target[stop]) * (i - stop) / (go - stop)
-    const rx = new Float64Array(n), ry = new Float64Array(n)
-    for (let i = 0, k = 0; i < n; i++) {
-        const s = target[i]
+    for (const [stop, go] of breaks) for (let i = stop + 1; i < go; i++) res[i] = res[stop] + (res[go] - res[stop]) * (i - stop) / (go - stop)
+    return res
+}
+
+/** the places on the road that are so many metres behind its start */
+const placesOnRoad = ({ x, y, along }: RoadLine, metres: Float64Array) => {
+    const rx = new Float64Array(metres.length), ry = new Float64Array(metres.length)
+    let k = 0
+    for (const [i, s] of metres.entries()) {
         while (k < along.length - 2 && along[k + 1] < s) k++
         while (k > 0 && along[k] > s) k--
         const u = (s - along[k]) / Math.max(0.01, along[k + 1] - along[k])
-        rx[i] = lx[k] + (lx[k + 1] - lx[k]) * u
-        ry[i] = ly[k] + (ly[k + 1] - ly[k]) * u
+        rx[i] = x[k] + (x[k + 1] - x[k]) * u
+        ry[i] = y[k] + (y[k + 1] - y[k]) * u
     }
-    // ahead or behind, in the direction of the road
-    const wrong: Interval[] = []
+    return { rx, ry }
+}
+
+/** when the rider would be ahead or behind, in the direction of the road. `x`, `y`: the ride, its first second is `t0` */
+const outOfSync = (x: Float64Array, y: Float64Array, rx: Float64Array, ry: Float64Array, t0: number): Interval[] => {
+    const n = rx.length, wrong: Interval[] = []
     for (let i = 0; i < n; i++) {
-        const dx = rx[Math.min(n - 1, i + 2)] - rx[Math.max(0, i - 2)], dy = ry[Math.min(n - 1, i + 2)] - ry[Math.max(0, i - 2)], length = Math.hypot(dx, dy)
-        if (length < 1 || Math.abs((rx[i] - x[a + i]) * dx + (ry[i] - y[a + i]) * dy) / length <= OUT_OF_SYNC) continue
-        const t = t0 + a + i, last = wrong.at(-1)
+        const before = Math.max(0, i - 2), after = Math.min(n - 1, i + 2)
+        const dx = rx[after] - rx[before], dy = ry[after] - ry[before], length = Math.hypot(dx, dy)
+        if (length < 1 || Math.abs((rx[i] - x[i]) * dx + (ry[i] - y[i]) * dy) / length <= OUT_OF_SYNC) continue
+        const t = t0 + i, last = wrong.at(-1)
         if (last && t - last.t1 < 10) last.t1 = t + 2
         else wrong.push({ t0: t - 2, t1: t + 2 })
     }
+    return wrong
+}
+
+/** Moves a part onto the road. `known` gets the times of standing as they were before, because on the road they cannot be recognised as well. If the rider would get ahead or behind somewhere nothing is moved, and the result tells when */
+const placeOnRoad = (x: Float64Array, y: Float64Array, t0: number, part: RoadPart, plane: LocalPlane, known: Uint8Array) => {
+    const a = Math.max(0, Math.round(part.at[0][0] - t0)), b = Math.min(x.length - 1, Math.round(part.at.at(-1)![0] - t0)), n = b - a + 1
+    if (n < 3 || part.line.length < 2) return []
+    // views: what is written to them changes the ride
+    const px = x.subarray(a, b + 1), py = y.subarray(a, b + 1)
+    const { dist, standing } = distanceWithStops(px, py), breaks = findBreaks(standing, dist)
+    for (const [from, to] of breaks) standing.fill(1, from, to + 1)
+    const at = part.at.map(([t, s]): [i: number, s: number] => [Math.min(n - 1, Math.max(0, Math.round(t - t0) - a)), s])
+    const { rx, ry } = placesOnRoad(roadLine(part.line, plane), metresOnRoad(dist, at, breaks))
+    const wrong = outOfSync(px, py, rx, ry, t0 + a)
     if (wrong.length) return wrong
     standing.forEach((s, i) => { known[a + i] = s + 1 })
-    const fade = (i: number) => Math.min(n / 2, Math.max(ROAD_FADE, FADE_PER_METRE * Math.hypot(rx[i] - x[a + i], ry[i] - y[a + i])))
+    const fade = (i: number) => Math.min(n / 2, Math.max(ROAD_FADE, FADE_PER_METRE * Math.hypot(rx[i] - px[i], ry[i] - py[i])))
     // nothing to come from at the ends of the ride
     const start = a === 0 ? 0 : fade(0), end = b === x.length - 1 ? 0 : fade(n - 1)
     for (let i = 0; i < n; i++) {
         const w = 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, start ? i / start : 1, end ? (n - 1 - i) / end : 1))
-        x[a + i] += (rx[i] - x[a + i]) * w
-        y[a + i] += (ry[i] - y[a + i]) * w
+        px[i] += (rx[i] - px[i]) * w
+        py[i] += (ry[i] - py[i]) * w
     }
     return []
 }
@@ -320,53 +350,63 @@ const followRoad = (x: Float64Array, y: Float64Array, t0: number, part: RoadPart
     }
 }
 
+/** a straight line from `a` to `b`, with the speed as it was */
+const straighten = (x: Float64Array, y: Float64Array, a: number, b: number) => {
+    const { dist } = accumulate(x.slice(a, b + 1), y.slice(a, b + 1))
+    const total = dist[b - a]
+    const [xa, ya, xb, yb] = [x[a], y[a], x[b], y[b]]
+    for (let i = a + 1; i < b; i++) {
+        const u = total > 0 ? dist[i - a] / total : (i - a) / (b - a)
+        x[i] = xa + (xb - xa) * u
+        y[i] = ya + (yb - ya) * u
+    }
+}
+
+/** the same way from `a` to `b`, with a speed that changes evenly */
+const evenSpeed = (x: Float64Array, y: Float64Array, a: number, b: number) => {
+    const px = x.slice(a, b + 1), py = y.slice(a, b + 1), n = b - a
+    const { dist } = accumulate(px, py)
+    const near = accumulate(x.slice(Math.max(0, a - 3), b + 4), y.slice(Math.max(0, a - 3), b + 4)).speed
+    const v0 = Math.max(0.5, near[Math.min(3, a)]), v1 = Math.max(0.5, near[Math.min(3, a) + n])
+    const mean = (v0 + v1) / 2, missing = dist[n] - n * mean
+    // must not become so slow in the middle that the bike stands
+    const gentle = Math.min(v0, v1) + missing / n * Math.PI / 2 > 1.5
+    let k = 0
+    for (let i = 1; i < n; i++) {
+        const u = i / n
+        const even = v0 * u + (v1 - v0) * u * u / 2
+        // the range keeps its length: what is missing or too much is added in the middle, without a jump at the ends
+        const s = gentle ? n * even + missing * (1 - Math.cos(Math.PI * u)) / 2 : dist[n] * even / mean
+        while (k < n - 1 && dist[k + 1] <= s) k++
+        const w = dist[k + 1] > dist[k] ? (s - dist[k]) / (dist[k + 1] - dist[k]) : 0
+        x[a + i] = px[k] + (px[k + 1] - px[k]) * w
+        y[a + i] = py[k] + (py[k + 1] - py[k]) * w
+    }
+}
+
+/** moves one place, and everything around it a little less. `t`: of that place, in seconds since the start */
+const movePlace = (x: Float64Array, y: Float64Array, t: number, { radius, east, north }: Extract<Correction, { kind: 'move' }>) => {
+    const second = (i: number) => Math.min(x.length - 1, Math.max(0, Math.round(i)))
+    for (let i = second(t - radius); i <= second(t + radius); i++) {
+        const w = 0.5 + 0.5 * Math.cos(Math.PI * Math.min(1, Math.abs(i - t) / radius))
+        x[i] += east * w
+        y[i] += north * w
+    }
+}
+
 const correctPositions = (x: Float64Array, y: Float64Array, t0: number, corrections: Correction[], plane: LocalPlane) => {
     const n = x.length, known = new Uint8Array(n)
     const index = (t: number) => Math.min(n - 1, Math.max(0, Math.round(t - t0)))
     const gps = corrections.filter(c => c.kind === 'gps')
     for (const c of corrections) {
-        if (c.kind === 'road') { for (const part of c.parts.flatMap(p => withoutRanges(p, gps))) followRoad(x, y, t0, part, plane, known) }
-        else if (c.kind === 'straight') {
-            const a = index(c.t0), b = index(c.t1)
-            if (b - a < 2) continue
-            const { dist } = accumulate(x.slice(a, b + 1), y.slice(a, b + 1))
-            const total = dist[b - a]
-            const [xa, ya, xb, yb] = [x[a], y[a], x[b], y[b]]
-            for (let i = a + 1; i < b; i++) {
-                const u = total > 0 ? dist[i - a] / total : (i - a) / (b - a)
-                x[i] = xa + (xb - xa) * u
-                y[i] = ya + (yb - ya) * u
-            }
+        if (c.kind === 'road') {
+            for (const part of c.parts.flatMap(p => withoutRanges(p, gps))) followRoad(x, y, t0, part, plane, known)
         }
-        else if (c.kind === 'speed-linear') {
-            const a = index(c.t0), b = index(c.t1)
-            if (b - a < 2) continue
-            const px = x.slice(a, b + 1), py = y.slice(a, b + 1), n = b - a
-            const { dist } = accumulate(px, py)
-            const near = accumulate(x.slice(Math.max(0, a - 3), b + 4), y.slice(Math.max(0, a - 3), b + 4)).speed
-            const v0 = Math.max(0.5, near[Math.min(3, a)]), v1 = Math.max(0.5, near[Math.min(3, a) + n])
-            const mean = (v0 + v1) / 2, missing = dist[n] - n * mean
-            // must not become so slow in the middle that the bike stands
-            const gentle = Math.min(v0, v1) + missing / n * Math.PI / 2 > 1.5
-            let k = 0
-            for (let i = 1; i < n; i++) {
-                const u = i / n
-                const even = v0 * u + (v1 - v0) * u * u / 2
-                // the range keeps its length: what is missing or too much is added in the middle, without a jump at the ends
-                const s = gentle ? n * even + missing * (1 - Math.cos(Math.PI * u)) / 2 : dist[n] * even / mean
-                while (k < n - 1 && dist[k + 1] <= s) k++
-                const w = dist[k + 1] > dist[k] ? (s - dist[k]) / (dist[k + 1] - dist[k]) : 0
-                x[a + i] = px[k] + (px[k + 1] - px[k]) * w
-                y[a + i] = py[k] + (py[k + 1] - py[k]) * w
-            }
+        else if (c.kind === 'straight' || c.kind === 'speed-linear') {
+            const a = index(c.t0), b = index(c.t1), correct = c.kind === 'straight' ? straighten : evenSpeed
+            if (b - a >= 2) correct(x, y, a, b)
         }
-        else if (c.kind === 'move') {
-            for (let i = index(c.t - c.radius); i <= index(c.t + c.radius); i++) {
-                const w = 0.5 + 0.5 * Math.cos(Math.PI * Math.min(1, Math.abs(t0 + i - c.t) / c.radius))
-                x[i] += c.east * w
-                y[i] += c.north * w
-            }
-        }
+        else if (c.kind === 'move') movePlace(x, y, c.t - t0, c)
     }
     return known
 }
@@ -398,7 +438,7 @@ const buildProfile = (samples: TerrainSample[], dist: Float64Array, t0: number, 
  * The shift fades out on both sides, but never reaches the next mark: a climb lies exactly between its two marks.
  */
 const climbShift = (corrections: Correction[], dist: Float64Array, t0: number) => {
-    const total = dist[dist.length - 1]
+    const total = dist.at(-1)!
     const marks = corrections.flatMap(c => {
         if (c.kind !== 'climb-start' && c.kind !== 'climb-end') return []
         const to = lookup(dist, c.t - t0), from = lookup(dist, c.from - t0)
@@ -439,32 +479,81 @@ const limitGradient = (part: Float64Array, limit: number) => {
     for (let i = 0; i < n - 1; i++) part[i + 1] = part[i] + steps[i]
 }
 
-const correctProfile = (profile: Float64Array, dist: Float64Array, t0: number, corrections: Correction[]) => {
-    if (corrections.some(c => c.kind === 'climb-start' || c.kind === 'climb-end')) {
-        const original = profile.slice(), source = climbShift(corrections, dist, t0)
-        for (let i = 0; i < profile.length; i++) profile[i] = lookup(original, source(i * BIN) / BIN)
+const smoothRange = (profile: Float64Array, a: number, b: number, length: number) => {
+    const smooth = smoothBins(profile, new Float64Array(profile.length).fill(1), Math.max(BIN, length / 3))
+    const edge = Math.max(1, Math.min((b - a) / 3, 10))
+    for (let i = a; i <= b; i++) profile[i] += (smooth[i] - profile[i]) * Math.min(1, (i - a) / edge, (b - i) / edge)
+}
+
+/** a straight line, or higher or lower in the middle */
+const bendRange = (profile: Float64Array, a: number, b: number, c: Extract<Correction, { kind: 'ele-linear' | 'ele-shift' }>) => {
+    const from = profile[a], to = profile[b]
+    for (let i = a; i <= b; i++) {
+        const u = (i - a) / (b - a)
+        if (c.kind === 'ele-linear') profile[i] = from + (to - from) * u
+        else profile[i] += c.delta * (0.5 - 0.5 * Math.cos(2 * Math.PI * u))
     }
+}
+
+const shiftClimbs = (profile: Float64Array, dist: Float64Array, t0: number, corrections: Correction[]) => {
+    if (!corrections.some(c => c.kind === 'climb-start' || c.kind === 'climb-end')) return
+    const original = profile.slice(), source = climbShift(corrections, dist, t0)
+    for (let i = 0; i < profile.length; i++) profile[i] = lookup(original, source(i * BIN) / BIN)
+}
+
+const correctProfile = (profile: Float64Array, dist: Float64Array, t0: number, corrections: Correction[]) => {
+    shiftClimbs(profile, dist, t0, corrections)
     const bin = (t: number) => Math.min(profile.length - 1, Math.max(0, Math.round(lookup(dist, t - t0) / BIN)))
     for (const c of corrections) {
-        if (c.kind === 'ele-smooth' || c.kind === 'ele-limit') {
-            const a = bin(c.t0), b = bin(c.t1)
-            if (b - a < 3) continue
-            if (c.kind === 'ele-limit') { limitGradient(profile.subarray(a, b + 1), c.max / 100 * BIN); continue }
-            const smooth = smoothBins(profile, new Float64Array(profile.length).fill(1), Math.max(BIN, c.length / 3))
-            const edge = Math.max(1, Math.min((b - a) / 3, 10))
-            for (let i = a; i <= b; i++) profile[i] += (smooth[i] - profile[i]) * Math.min(1, (i - a) / edge, (b - i) / edge)
-            continue
-        }
-        if (c.kind !== 'ele-linear' && c.kind !== 'ele-shift') continue
+        if (c.kind !== 'ele-smooth' && c.kind !== 'ele-limit' && c.kind !== 'ele-linear' && c.kind !== 'ele-shift') continue
         const a = bin(c.t0), b = bin(c.t1)
-        if (b - a < 2) continue
-        const from = profile[a], to = profile[b]
-        for (let i = a; i <= b; i++) {
-            const u = (i - a) / (b - a)
-            if (c.kind === 'ele-linear') profile[i] = from + (to - from) * u
-            else profile[i] += c.delta * (0.5 - 0.5 * Math.cos(2 * Math.PI * u))
+        if (c.kind === 'ele-linear' || c.kind === 'ele-shift') {
+            if (b - a >= 2) bendRange(profile, a, b, c)
+        }
+        else if (b - a >= 3) {
+            if (c.kind === 'ele-limit') limitGradient(profile.subarray(a, b + 1), c.max / 100 * BIN)
+            else smoothRange(profile, a, b, c.length)
         }
     }
+}
+
+/** the position at the end of a part, `t` in ride time */
+interface End { t: number, x: number, y: number }
+
+/** a straight line from one part of the recording to the next one */
+const fillGap = (x: Float64Array, y: Float64Array, t0: number, from: End, to: End) => {
+    for (let i = Math.max(0, Math.ceil(from.t - t0)); i < x.length && t0 + i <= to.t; i++) {
+        const u = (t0 + i - from.t) / (to.t - from.t)
+        x[i] = from.x + (to.x - from.x) * u
+        y[i] = from.y + (to.y - from.y) * u
+    }
+}
+
+/** the smoothed positions of a part, once per second */
+const fillRun = (x: Float64Array, y: Float64Array, t0: number, ts: number[], states: ReturnType<typeof smoothRun>['states']) => {
+    let k = 0
+    for (let i = Math.ceil(ts[0] - t0); i < x.length && t0 + i <= ts.at(-1)!; i++) {
+        while (k < ts.length - 2 && ts[k + 1] < t0 + i) k++
+        const a = states[k], b = states[Math.min(k + 1, ts.length - 1)]
+        const dt = (ts[k + 1] ?? ts[k] + 1) - ts[k], u = (t0 + i - ts[k]) / dt
+        x[i] = hermite(a[0], a[1], b[0], b[1], dt, u)
+        y[i] = hermite(a[2], a[3], b[2], b[3], dt, u)
+    }
+}
+
+const chooseProfile = (recorded: TerrainSample[], terrain: TerrainSample[] | undefined, dist: Float64Array, t0: number, settings: TrackSettings): Float64Array => {
+    const hasElevation = recorded.length > 1
+    const bins = Math.max(2, Math.ceil(dist.at(-1)! / BIN) + 1)
+    const sigma = Math.max(BIN, settings.eleSmoothing / 3)
+    const profile: Float64Array = hasElevation ? buildProfile(recorded, dist, t0, bins, sigma) : new Float64Array(bins)
+    if (!terrain?.length || (settings.eleSource === 'recorded' && hasElevation)) return profile
+
+    const ground = buildProfile(terrain, dist, t0, bins, Math.max(sigma, 40))
+    if (settings.eleSource !== 'combined' || !hasElevation) return ground
+    // short term from the barometer, long term from the terrain model
+    const diff = ground.map((e, i) => e - profile[i])
+    const drift = smoothBins(diff, new Float64Array(bins).fill(1), 400)
+    return profile.map((e, i) => e + drift[i])
 }
 
 export const buildTrack = (recording: TrackPoint[], settings: TrackSettings, corrections: Correction[] = [], terrain?: TerrainSample[]): RideTrack => {
@@ -481,7 +570,7 @@ export const buildTrack = (recording: TrackPoint[], settings: TrackSettings, cor
 
     const gaps: Interval[] = []
     let outliers = wrong.size
-    let prevEnd: { t: number, x: number, y: number } | undefined
+    let prevEnd: End | undefined
 
     for (let from = 0; from < points.length;) {
         let to = from + 1
@@ -494,20 +583,9 @@ export const buildTrack = (recording: TrackPoint[], settings: TrackSettings, cor
 
         if (prevEnd) {
             gaps.push({ t0: prevEnd.t, t1: ts[0] })
-            for (let i = Math.max(0, Math.ceil(prevEnd.t - t0)); i < n && t0 + i <= ts[0]; i++) {
-                const u = (t0 + i - prevEnd.t) / (ts[0] - prevEnd.t)
-                x[i] = prevEnd.x + (first[0] - prevEnd.x) * u
-                y[i] = prevEnd.y + (first[2] - prevEnd.y) * u
-            }
+            fillGap(x, y, t0, prevEnd, { t: ts[0], x: first[0], y: first[2] })
         }
-        let k = 0
-        for (let i = Math.ceil(ts[0] - t0); i < n && t0 + i <= ts.at(-1)!; i++) {
-            while (k < ts.length - 2 && ts[k + 1] < t0 + i) k++
-            const a = run.states[k], b = run.states[Math.min(k + 1, ts.length - 1)]
-            const dt = (ts[k + 1] ?? ts[k] + 1) - ts[k], u = (t0 + i - ts[k]) / dt
-            x[i] = hermite(a[0], a[1], b[0], b[1], dt, u)
-            y[i] = hermite(a[2], a[3], b[2], b[3], dt, u)
-        }
+        fillRun(x, y, t0, ts, run.states)
         prevEnd = { t: ts.at(-1)!, x: last[0], y: last[2] }
         from = to
     }
@@ -515,21 +593,7 @@ export const buildTrack = (recording: TrackPoint[], settings: TrackSettings, cor
     const { dist, speed } = accumulate(x, y, correctPositions(x, y, t0, corrections, plane))
 
     const recorded = removeEleSpikes(recording)
-    const hasElevation = recorded.length > 1
-    const bins = Math.max(2, Math.ceil(dist[n - 1] / BIN) + 1)
-    const sigma = Math.max(BIN, settings.eleSmoothing / 3)
-    let profile: Float64Array = hasElevation ? buildProfile(recorded, dist, t0, bins, sigma) : new Float64Array(bins)
-
-    if (terrain?.length && (settings.eleSource !== 'recorded' || !hasElevation)) {
-        const ground = buildProfile(terrain, dist, t0, bins, Math.max(sigma, 40))
-        if (settings.eleSource === 'combined' && hasElevation) {
-            // short term from the barometer, long term from the terrain model
-            const diff = ground.map((e, i) => e - profile[i])
-            const drift = smoothBins(diff, new Float64Array(bins).fill(1), 400)
-            profile = profile.map((e, i) => e + drift[i])
-        }
-        else profile = ground
-    }
+    const profile = chooseProfile(recorded, terrain, dist, t0, settings)
     correctProfile(profile, dist, t0, corrections)
 
     const ele = new Float64Array(n), lat = new Float64Array(n), lng = new Float64Array(n)
@@ -545,7 +609,7 @@ export const buildTrack = (recording: TrackPoint[], settings: TrackSettings, cor
     return {
         t0, t1: t0 + n - 1, lat, lng, ele, dist, speed, profile, gaps,
         stats: {
-            rawDistance, distance: dist[n - 1], outliers, hasElevation,
+            rawDistance, distance: dist[n - 1], outliers, hasElevation: recorded.length > 1,
             rawAscent: ascentOf(recording.filter(p => p.ele !== undefined).map(p => p.ele!)), ascent: ascentOf(profile)
         }
     }

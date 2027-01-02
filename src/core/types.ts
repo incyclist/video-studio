@@ -296,7 +296,8 @@ export const readProject = (json: string): Project | undefined => {
     const project: Project = { ...base, ...saved, version: 2, sync: { ...base.sync, ...saved.sync }, exportSettings: readSettings(saved.exportSettings) }
     if (saved.version === 1) {
         const old: (Interval & { id: string, name: string, previewT: number, enabled: boolean })[] = saved.segments ?? []
-        project.candidates = old.map((s, i) => ({ ...s, country, description, parts: [], next: chain ? old[i + 1]?.id ?? (loop && i ? old[0].id : undefined) : undefined }))
+        const nextOf = (i: number) => old[i + 1]?.id ?? (loop && i ? old[0].id : undefined)
+        project.candidates = old.map((s, i) => ({ ...s, country, description, parts: [], next: chain ? nextOf(i) : undefined }))
         delete (project as { segments?: unknown }).segments
     }
     // a suggestion that was left out had been replaced by a video of the user

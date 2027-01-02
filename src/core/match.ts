@@ -90,8 +90,13 @@ class Network {
     }
     private addEdge(a: number, b: number, penalty: number) {
         const length = distance(this.nodes[a], this.nodes[b]), n = this.edges.push({ a, b, length, penalty }) - 1
-        ;(this.links[a] ??= []).push({ to: b, length }); (this.links[b] ??= []).push({ to: a, length })
+        this.link(a, b, length)
+        this.link(b, a, length)
         this.grid.add(n, this.nodes[a], this.nodes[b])
+    }
+    private link(from: number, to: number, length: number) {
+        this.links[from] ??= []
+        this.links[from].push({ to, length })
     }
     at({ edge, u }: Candidate): XY {
         const a = this.nodes[this.edges[edge].a], b = this.nodes[this.edges[edge].b]
@@ -136,6 +141,8 @@ class Network {
 
 interface Sample { t: number, p: XY, d: number, candidates: Candidate[] }
 interface Vertex { p: XY, t?: number }
+/** another way between the samples `from` and `to` */
+interface OtherWay { from: number, to: number, at: number, candidate: Candidate, path: number[] }
 
 /** the sequence of candidates that explains the ride best, and other ones that are almost as good */
 const solve = (net: Network, samples: Sample[]) => {
@@ -180,7 +187,7 @@ const solve = (net: Network, samples: Sample[]) => {
         for (let j = Math.max(1, i - 2); j <= Math.min(n - 1, i + 2); j++) if (project(p, place(j - 1, path[j - 1]), place(j, path[j])).off < OTHER_ROAD) return false
         return true
     }
-    const others: { from: number, to: number, at: number, candidate: Candidate, path: number[] }[] = [], done = new Uint8Array(n)
+    const others: OtherWay[] = [], done = new Uint8Array(n)
     const doubts = samples.flatMap((s, i) => s.candidates.map((_, k) => ({ i, k, more: total(i, k) - least }))).filter(x => x.more < DOUBT && differs(x.i, x.k)).sort((a, b) => a.more - b.more)
     for (const { i, k } of doubts) {
         if (done[i]) continue
@@ -211,90 +218,132 @@ const follow = (net: Network, samples: Sample[], path: number[]): Vertex[] => {
 
 const turnsBack = (a: XY, b: XY, c: XY) => (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]) < -0.9 * distance(a, b) * distance(b, c)
 
+/** the vertex at which the ride is at the last place of `here` again, if that is soon */
+const returnsTo = (line: Vertex[], from: number, here: XY): number | undefined => {
+    let gone = 0, p = here
+    for (let k = from; k < line.length && gone < 2 * JITTER; k++) {
+        const hit = k > from && project(here, p, line[k].p)
+        if (hit && hit.off < 0.5) return k
+        gone += distance(p, line[k].p); p = line[k].p
+    }
+    return undefined
+}
+
 /** Removes short ways back: the samples do not lie exactly one behind the other. A real turn goes back further. */
 const removeJitter = (line: Vertex[]): Vertex[] => {
     const res: Vertex[] = []
-    for (let i = 0; i < line.length; i++) {
-        const v = line[i], before = res.at(-1)
-        if (before && distance(before.p, v.p) < 0.05) { if (v.t !== undefined) { if (before.t === undefined) before.t = v.t } continue }
-        let a = res.length - 2
-        while (a >= 0 && distance(res[a].p, before!.p) < 0.05) a--
-        if (a >= 0 && turnsBack(res[a].p, before!.p, v.p)) {
-            // is the ride at this place again soon?
-            let k = i, gone = 0, p = before!.p
-            for (; k < line.length && gone < 2 * JITTER; k++) {
-                const hit = k > i && project(before!.p, p, line[k].p)
-                if (hit && hit.off < 0.5) break
-                gone += distance(p, line[k].p); p = line[k].p
-            }
-            if (k < line.length && gone < 2 * JITTER) { i = k - 1; continue }
+    let i = 0
+    while (i < line.length) {
+        const v = line[i], here = res.at(-1)
+        if (here && distance(here.p, v.p) < 0.05) {
+            here.t ??= v.t
+            i++
+            continue
         }
-        res.push({ ...v })
+        const before = here && res.findLast(r => distance(r.p, here.p) >= 0.05)
+        const again = before && turnsBack(before.p, here.p, v.p) ? returnsTo(line, i, here.p) : undefined
+        if (again === undefined) {
+            res.push({ ...v })
+            i++
+        }
+        else i = again
     }
     return res
 }
 
-/** Finds the roads that have been ridden */
-export const matchRoads = ({ rides, choices }: MatchRequest, roads: Road[]): MatchResult => {
-    const res: MatchResult = { parts: [], uncertain: [], missing: 0, lost: [] }
-    const start = rides.find(r => r.length)?.[0]
-    if (!start) return res
-    const plane = new LocalPlane(start.lat, start.lng), xy = (lat: number, lng: number): XY => [plane.x(lng), plane.y(lat)]
-    const position = (p: XY): Position => [Number(plane.lat(p[1]).toFixed(7)), Number(plane.lng(p[0]).toFixed(7))]
-    const net = new Network(roads.map(r => ({ penalty: r.penalty, line: r.line.map(p => xy(...p)) })))
+/** Collects the result while the rides are matched one after the other */
+class Matcher {
+    readonly res: MatchResult = { parts: [], uncertain: [], missing: 0, lost: [] }
+    private readonly plane: LocalPlane
+    private readonly net: Network
 
-    const finish = (samples: Sample[]) => {
-        while (samples.length > 1) {
-            const { end, path, others } = solve(net, samples)
-            if (!path) {
-                const rest = samples.splice(0, end)
-                finish(rest)
-                continue
-            }
-            const line = removeJitter(follow(net, samples, path)), at: [number, number][] = []
-            let length = 0
-            line.forEach((v, i) => { if (i) length += distance(line[i - 1].p, v.p); if (v.t !== undefined) at.push([v.t, Math.round(length * 100) / 100]) })
-            if (length < MIN_PART) break
-            res.parts.push({ line: line.map(v => position(v.p)), at })
-            for (const o of others) {
-                const from = Math.max(0, o.from - 1), to = Math.min(samples.length, o.to + 2), t0 = samples[from].t, t1 = samples[to - 1].t
-                if (choices.some(c => c.t >= t0 && c.t <= t1)) continue
-                const place = net.at(o.candidate), part = samples.slice(from, to), other = removeJitter(follow(net, part, o.path.slice(from, to))).map(v => v.p)
-                const here = follow(net, part, path.slice(from, to)).map(v => v.p), away = (p: XY) => Math.min(...here.slice(1).map((q, i) => project(p, here[i], q).off))
-                const apart = other.slice(1).reduce((sum, p, i) => sum + (away([(p[0] + other[i][0]) / 2, (p[1] + other[i][1]) / 2]) > OTHER_ROAD ? distance(p, other[i]) : 0), 0)
-                // into a side road and back again is not a way that somebody rides
-                if (apart < MIN_OTHER || away(place) < OTHER_ROAD || other.some((p, i) => i > 1 && turnsBack(other[i - 2], other[i - 1], p))) continue
-                res.uncertain.push({ t0, t1, t: samples[o.at].t, other: position(place), away: Math.round(away(place)), line: other.map(position) })
-            }
-            return
-        }
+    constructor(start: RidePoint, private readonly choices: RoadChoice[], roads: Road[]) {
+        this.plane = new LocalPlane(start.lat, start.lng)
+        this.net = new Network(roads.map(r => ({ penalty: r.penalty, line: r.line.map(p => this.xy(...p)) })))
     }
-    for (const ride of rides) {
-        const wanted = choices.filter(c => ride.length && c.t >= ride[0].t && c.t <= ride.at(-1)!.t)
+
+    private xy(lat: number, lng: number): XY { return [this.plane.x(lng), this.plane.y(lat)] }
+    private position(p: XY): Position { return [Number(this.plane.lat(p[1]).toFixed(7)), Number(this.plane.lng(p[0]).toFixed(7))] }
+
+    addRide(ride: RidePoint[]) {
+        const wanted = this.choices.filter(c => ride.length && c.t >= ride[0].t && c.t <= ride.at(-1)!.t)
         let samples: Sample[] = [], d = 0, last = -Infinity, previous: XY | undefined
         for (const [i, r] of ride.entries()) {
-            const p = xy(r.lat, r.lng)
+            const p = this.xy(r.lat, r.lng)
             if (previous) d += distance(previous, p)
             previous = p
             const choice = wanted.find(c => Math.round(c.t - r.t) === 0)
             if (!choice && i < ride.length - 1 && d - last < STEP) continue
             last = d
-            const candidates = choice ? net.candidates(xy(choice.lat, choice.lng), CHOICE_REACH).slice(0, 1) : net.candidates(p, REACH)
-            if (choice && !candidates.length) res.lost.push({ id: choice.id, reason: 'none' })
-            if (candidates.length) {
-                if (samples.length && d - samples.at(-1)!.d > 6 * STEP) { finish(samples); samples = [] }
-                samples.push({ t: r.t, p, d, candidates })
-            }
+            const candidates = this.candidates(p, choice)
+            if (!candidates.length) continue
+            if (samples.length && d - samples.at(-1)!.d > 6 * STEP) { this.finish(samples); samples = [] }
+            samples.push({ t: r.t, p, d, candidates })
         }
-        finish(samples)
+        this.finish(samples)
     }
+
+    private candidates(p: XY, choice: RoadChoice | undefined): Candidate[] {
+        if (!choice) return this.net.candidates(p, REACH)
+        const res = this.net.candidates(this.xy(choice.lat, choice.lng), CHOICE_REACH).slice(0, 1)
+        if (!res.length) this.res.lost.push({ id: choice.id, reason: 'none' })
+        return res
+    }
+
+    /** finds the roads of these samples, in several parts if they are not connected */
+    private finish(samples: Sample[]) {
+        while (samples.length > 1) {
+            const { end, path, others } = solve(this.net, samples)
+            if (path) {
+                this.addPart(samples, path, others)
+                return
+            }
+            this.finish(samples.splice(0, end))
+        }
+    }
+
+    private addPart(samples: Sample[], path: number[], others: OtherWay[]) {
+        const line = removeJitter(follow(this.net, samples, path)), at: [number, number][] = []
+        let length = 0
+        for (const [i, v] of line.entries()) {
+            if (i) length += distance(line[i - 1].p, v.p)
+            if (v.t !== undefined) at.push([v.t, Math.round(length * 100) / 100])
+        }
+        if (length < MIN_PART) return
+        this.res.parts.push({ line: line.map(v => this.position(v.p)), at })
+        for (const o of others) this.addOther(samples, path, o)
+    }
+
+    /** asks for the other way, if it is one that somebody could have ridden */
+    private addOther(samples: Sample[], path: number[], o: OtherWay) {
+        const from = Math.max(0, o.from - 1), to = Math.min(samples.length, o.to + 2), t0 = samples[from].t, t1 = samples[to - 1].t
+        if (this.choices.some(c => c.t >= t0 && c.t <= t1)) return
+        const { net } = this, place = net.at(o.candidate), part = samples.slice(from, to), other = removeJitter(follow(net, part, o.path.slice(from, to))).map(v => v.p)
+        const here = follow(net, part, path.slice(from, to)).map(v => v.p), away = (p: XY) => Math.min(...here.slice(1).map((q, i) => project(p, here[i], q).off))
+        const apart = other.slice(1).reduce((sum, p, i) => sum + (away([(p[0] + other[i][0]) / 2, (p[1] + other[i][1]) / 2]) > OTHER_ROAD ? distance(p, other[i]) : 0), 0)
+        // into a side road and back again is not a way that somebody rides
+        if (apart < MIN_OTHER || away(place) < OTHER_ROAD || other.some((p, i) => i > 1 && turnsBack(other[i - 2], other[i - 1], p))) return
+        this.res.uncertain.push({ t0, t1, t: samples[o.at].t, other: this.position(place), away: Math.round(away(place)), line: other.map(p => this.position(p)) })
+    }
+
+    /** metres of the ride that are not on a road */
+    missing(rides: RidePoint[][]): number {
+        const onRoad = (t: number) => this.res.parts.some(({ at }) => t > at[0][0] && t <= at.at(-1)![0])
+        const lengths = rides.flatMap(ride => ride.slice(1).map((r, i) => onRoad(r.t) ? 0 : distance(this.xy(ride[i].lat, ride[i].lng), this.xy(r.lat, r.lng))))
+        return Math.round(lengths.reduce((sum, l) => sum + l, 0))
+    }
+}
+
+/** Finds the roads that have been ridden */
+export const matchRoads = ({ rides, choices }: MatchRequest, roads: Road[]): MatchResult => {
+    const start = rides.find(r => r.length)?.[0]
+    if (!start) return { parts: [], uncertain: [], missing: 0, lost: [] }
+    const matcher = new Matcher(start, choices, roads), { res } = matcher
+    for (const ride of rides) matcher.addRide(ride)
     res.parts.sort((a, b) => a.at[0][0] - b.at[0][0])
     res.uncertain.sort((a, b) => a.t0 - b.t0)
-    for (const c of choices) if (!res.lost.some(l => l.id === c.id) && !res.parts.some(p => p.at.some(([t]) => Math.round(t - c.t) === 0))) res.lost.push({ id: c.id, reason: 'separate' })
-    let missing = 0
-    for (const ride of rides) for (let i = 1; i < ride.length; i++) {
-        if (!res.parts.some(({ at }) => ride[i].t > at[0][0] && ride[i].t <= at.at(-1)![0])) missing += distance(xy(ride[i - 1].lat, ride[i - 1].lng), xy(ride[i].lat, ride[i].lng))
-    }
-    res.missing = Math.round(missing)
+    const isOnRoad = (c: RoadChoice) => res.parts.some(p => p.at.some(([t]) => Math.round(t - c.t) === 0))
+    for (const c of choices) if (!res.lost.some(l => l.id === c.id) && !isOnRoad(c)) res.lost.push({ id: c.id, reason: 'separate' })
+    res.missing = matcher.missing(rides)
     return res
 }

@@ -22,7 +22,9 @@ export const licenceInfo = ({ licence, custom }: Rights): LicenceInfo | undefine
     if (licence === 'private-use-only') return { id: licence, name: 'Private use only', text: PRIVATE_USE.en }
     if (licence === 'custom') {
         const name = custom?.name.trim() ?? '', text = custom?.text?.trim()
-        return name ? { id: licence, name, ...text ? isLink(text) ? { link: text } : { text } : {} } : undefined
+        if (!name) return undefined
+        if (!text) return { id: licence, name }
+        return isLink(text) ? { id: licence, name, link: text } : { id: licence, name, text }
     }
     const kind = /^CC-(.+)-4\.0$/.exec(licence)?.[1]
     return kind ? { id: licence, name: `CC ${kind} 4.0`, link: `https://creativecommons.org/licenses/${kind.toLowerCase()}/4.0/` }
@@ -75,7 +77,12 @@ export const rightsFields = (r: Rights | undefined, years: Years): [string, stri
 export const readRights = (field: (name: string) => string | undefined): { rights?: Rights, created?: number } => {
     const holder = field('copyright-holder'), id = field('licence-id'), name = field('licence-name'), from = Number(/^\d{4}/.exec(field('copyright-years') ?? '')?.[0])
     const known = LICENCES.find(l => l === id && l !== 'custom'), text = field('licence-link') ?? field('licence-text')
-    const rights: Rights = { ...holder ? { holder } : {}, ...known ? { licence: known } : name ?? id ? { licence: 'custom', custom: { name: (name ?? id)!, ...text ? { text } : {} } } : {} }
+    const rights: Rights = holder ? { holder } : {}
+    if (known) rights.licence = known
+    else if (name ?? id) {
+        rights.licence = 'custom'
+        rights.custom = { name: (name ?? id)!, ...text ? { text } : {} }
+    }
     return { ...hasRights(rights) ? { rights } : {}, ...from ? { created: from } : {} }
 }
 

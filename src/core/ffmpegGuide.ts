@@ -32,8 +32,11 @@ const PROVIDERS = {
     }
 } satisfies Record<string, FfmpegProvider>
 
-export const providerFor = ({ platform, arch }: { platform: string, arch: string }): FfmpegProvider =>
-    platform === 'win32' ? PROVIDERS.windows : platform === 'darwin' ? (arch === 'arm64' ? PROVIDERS.macArm : PROVIDERS.macIntel) : PROVIDERS.linux
+export const providerFor = ({ platform, arch }: { platform: string, arch: string }): FfmpegProvider => {
+    if (platform === 'win32') return PROVIDERS.windows
+    if (platform === 'darwin') return arch === 'arm64' ? PROVIDERS.macArm : PROVIDERS.macIntel
+    return PROVIDERS.linux
+}
 
 /** "Privacy & Security" of macOS, where a blocked program can be allowed */
 export const MAC_PRIVACY_SETTINGS = 'x-apple.systempreferences:com.apple.preference.security?Security'
@@ -41,8 +44,10 @@ export const MAC_PRIVACY_SETTINGS = 'x-apple.systempreferences:com.apple.prefere
 export type FfmpegProblem = 'wrong' | 'blocked' | 'too-old' | 'encoder'
 
 /** why a chosen file cannot be used */
-export const problemOf = (state: Exclude<FfmpegState['state'], 'ok' | 'missing'>): FfmpegProblem =>
-    state === 'blocked' || state === 'too-old' ? state : state === 'no-encoder' ? 'encoder' : 'wrong'
+export const problemOf = (state: Exclude<FfmpegState['state'], 'ok' | 'missing'>): FfmpegProblem => {
+    if (state === 'blocked' || state === 'too-old') return state
+    return state === 'no-encoder' ? 'encoder' : 'wrong'
+}
 
 /** H.264 is always there */
 export const lacks = (ffmpeg: FfmpegState | undefined, codec: ExportSettings['codec']) => ffmpeg?.state === 'ok' && codec !== 'h264' && !ffmpeg[codec]

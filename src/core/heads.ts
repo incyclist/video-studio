@@ -156,7 +156,7 @@ export class HeadFinder {
     /** Squares in which a search for people is worth its time: those with a face, or with somebody who is being followed */
     tiles(at: number, faces: Box[]): number[] {
         const all = tilesOf(this.width), wanted = new Set<number>()
-        const near = (x: number) => all.reduce((best, left) => Math.abs(left + TILE / 2 - x) < Math.abs(best + TILE / 2 - x) ? left : best)
+        const near = (x: number) => all.reduce((best, left) => Math.abs(left + TILE / 2 - x) < Math.abs(best + TILE / 2 - x) ? left : best, all[0])
         for (const f of faces) wanted.add(near(f.x))
         for (const t of this.active) wanted.add(near(Math.min(this.width, Math.max(0, predict(t, at).x))))
         return [...wanted]
@@ -214,7 +214,7 @@ export class HeadFinder {
 
     private headsOf({ seen }: Track): Head[] {
         const heads = (place: (s: Seen) => PathPoint) => seen.map(s => ({ at: s.at, head: place(s), person: s.person, seen: !!s.face }))
-        const middle = (v: number[]) => v.sort((a, b) => a - b)[v.length >> 1], hits = seen.filter(s => s.face)
+        const middle = (v: number[]) => v.toSorted((a, b) => a - b)[v.length >> 1], hits = seen.filter(s => s.face)
         if (!hits.length) return heads(({ at, person: p }) => [at, p.x, p.y - 0.4 * p.h, 0.25 * p.h])
         // where the head of this person is, in parts of the height of the person
         const dx = middle(hits.map(s => (s.face!.x - s.person.x) / s.person.h)), dy = middle(hits.map(s => (s.face!.y - (s.person.y - s.person.h / 2)) / s.person.h))

@@ -3,7 +3,10 @@ import type { TrackPoint } from './types'
 
 export interface GpxTrack { name?: string, points: TrackPoint[] }
 
-export const asArray = <T>(v: T | T[] | undefined): T[] => v === undefined ? [] : Array.isArray(v) ? v : [v]
+export const asArray = <T>(v: T | T[] | undefined): T[] => {
+    if (v === undefined) return []
+    return Array.isArray(v) ? v : [v]
+}
 
 export const parseXml = (xml: string) => new XMLParser({
     ignoreAttributes: false, attributeNamePrefix: '', parseTagValue: false, parseAttributeValue: false, removeNSPrefix: true

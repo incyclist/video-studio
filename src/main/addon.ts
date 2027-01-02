@@ -42,7 +42,7 @@ export class Addon {
     private async installed(): Promise<Installed | undefined> {
         if (this.current === null) {
             const saved = await readFile(this.info, 'utf8').then(text => JSON.parse(text) as Installed, () => undefined)
-            this.current = saved?.version && await stat(path.join(this.folder, this.files[0].name)).then(() => true, () => false) ? saved : undefined
+            this.current = typeof saved?.version === 'string' && Number.isFinite(saved.rate) && saved.rate > 0 && await stat(path.join(this.folder, this.files[0].name)).then(() => true, () => false) ? saved : undefined
         }
         return this.current
     }

@@ -16,7 +16,7 @@ export const withApp = async (run, env) => {
     const app = await _electron.launch({ executablePath: process.env.APP ?? electron, args: [...(process.env.APP ? [] : [root]), `--user-data-dir=${path.join(temp, 'user')}`, '--lang=de'], env: { ...process.env, XDG_DATA_HOME: path.join(temp, 'share'), XDG_CONFIG_HOME: path.join(temp, 'config'), ...env } })
     const page = await app.firstWindow()
     page.setDefaultTimeout(8000)
-    const problems = []
+    const problems = [], expected = []
     page.on('console', m => { if (['error', 'warning'].includes(m.type())) problems.push(m.text()) })
     page.on('pageerror', e => problems.push(e.message))
     const shot = name => page.screenshot({ path: path.join(shots, `${name}.png`) })
@@ -28,6 +28,8 @@ export const withApp = async (run, env) => {
         await page.getByRole('button', { name: 'GPX/TCX-Datei wählen' }).waitFor()
         await run({
             app, page, temp, out, shot, check, canvas,
+            /** beginnings of messages in the console that are no problem in this test */
+            expected,
             /** files that the next dialog returns */
             answer: files => app.evaluate(({ dialog }, filePaths) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths }) }, files),
             /** button that is pressed in the following questions; `questions` returns what was asked since */
@@ -49,7 +51,8 @@ export const withApp = async (run, env) => {
                 await page.mouse.up()
             }
         })
-        check(!problems.length, `no errors in the console ${[...new Set(problems)].slice(0, 5).join(' | ')}`)
+        const unexpected = [...new Set(problems)].filter(p => !expected.some(e => p.startsWith(e)))
+        check(!unexpected.length, `no errors in the console ${unexpected.slice(0, 5).join(' | ')}`)
     }
     catch (err) { await shot('error'); console.error(err.message.split('\n').slice(0, 6).join('\n'), problems); process.exitCode = 1 }
     finally {

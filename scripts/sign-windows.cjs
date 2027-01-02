@@ -21,7 +21,10 @@ const sshArgs = (file, env) => {
         `${env.SIGNER_USER}@${env.SIGNER_HOST}`, 'sign', path.win32.basename(file).replace(/[^A-Za-z0-9._-]/g, '_')]
 }
 
-const signRemote = (file, env = process.env, ssh = 'ssh') => {
+/** OpenSSH of Windows */
+const SSH = path.join(process.env.SystemRoot ?? String.raw`C:\Windows`, 'System32', 'OpenSSH', 'ssh.exe')
+
+const signRemote = (file, env = process.env, ssh = SSH) => {
     const signed = `${file}.signed`, args = sshArgs(file, env)
     const input = openSync(file, 'r'), output = openSync(signed, 'w')
     let res

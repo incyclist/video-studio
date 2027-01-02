@@ -21,7 +21,7 @@ import { exportCandidates, type ExportedRoute, type ExportJob, type ExportProgre
 import { Incyclist } from './incyclist'
 import { registerAppImage } from './linuxEntry'
 import { type MenuState, setMenu } from './menu'
-import { createProxy, expandFolders, measureMotion, previewsEnded, readVideoInfo, scanVideos } from './media'
+import { createProxy, expandFolders, measureMotion, previewsEnded, readVideoInfo, removeOldPreviews, scanVideos } from './media'
 import { detailPicture, previewPicture } from './picture'
 import { exportQuick } from './quick'
 import { readRouteFiles } from './routeFiles'
@@ -38,7 +38,8 @@ let searching: AbortController | undefined
 let installing: AbortController | undefined
 let following: AbortController | undefined
 /** the user interface can only play files that have been opened by the user */
-const playable = new Set<string>()
+const playable = new Map<string, string>()
+const allow = (file: string) => playable.set(file, file)
 const userFile = (...parts: string[]) => path.join(app.getPath('userData'), ...parts)
 const quickFolder = () => userFile('quick')
 let handover: Incyclist | undefined
@@ -58,8 +59,9 @@ const withFfmpeg = <A extends unknown[], R>(fn: (...args: A) => R) => async (...
 const autosave = () => (autosaved ??= new Autosave(userFile()))
 
 const serveMedia = async (request: Request): Promise<Response> => {
-    const file = decodeURIComponent(new URL(request.url).pathname.slice(1))
-    if (!playable.has(file)) return new Response('forbidden', { status: 403 })
+    // the path comes from this list, not from the address
+    const file = playable.get(decodeURIComponent(new URL(request.url).pathname.slice(1)))
+    if (!file) return new Response('forbidden', { status: 403 })
     const { size } = await stat(file)
     const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.get('range') ?? '')
     const start = range ? Number(range[1]) : 0
@@ -167,7 +169,7 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     chooseFolder: async (dir?: string) => (await choose({ properties: ['openDirectory', 'createDirectory'], defaultPath: dir ?? await incyclist().videoFolder() }))[0],
     scan: async (files: string[]) => {
         const res = await scanVideos(files)
-        for (const c of res.recordings.flatMap(r => r.chapters)) { playable.add(c.path); if (c.lrv) playable.add(c.lrv) }
+        for (const c of res.recordings.flatMap(r => r.chapters)) { allow(c.path); if (c.lrv) allow(c.lrv) }
         return res
     },
     readText: (file: string) => {
@@ -185,7 +187,7 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     selectFfmpeg: (file: string) => ffmpegSetup().select(file),
     proxy: withFfmpeg(async (file: string, duration: number) => {
         const proxy = await createProxy(file, duration, userFile('proxies'), p => window?.webContents.send('proxy-progress', file, p))
-        playable.add(proxy)
+        allow(proxy)
         return proxy
     }),
     motion: withFfmpeg((files: string[]) => measureMotion(files)),
@@ -193,6 +195,9 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     addon: () => addon().state(),
     installAddon,
     cancelAddon: () => installing?.abort(),
+    /** of the text field that has the focus */
+    undoText: () => window?.webContents.undo(),
+    redoText: () => window?.webContents.redo(),
     removeAddon: () => addon().remove(),
     setSearchRate: (rate: number) => addon().setRate(rate),
     searchFaces: withFfmpeg(searchFaces),
@@ -279,7 +284,7 @@ app.on('second-instance', () => {
     window?.focus()
 })
 
-void app.whenReady().then(() => {
+const start = async () => {
     if (!app.hasSingleInstanceLock()) return
     nativeTheme.themeSource = 'dark'
     app.setAboutPanelOptions({ applicationName: 'Incyclist Video Studio', applicationVersion: app.getVersion(), website: 'https://incyclist.com', iconPath: icon })
@@ -288,9 +293,12 @@ void app.whenReady().then(() => {
     session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['https://tile.openstreetmap.org/*', 'https://vector.openstreetmap.org/*'] }, (details, done) =>
         done({ requestHeaders: { ...details.requestHeaders, 'User-Agent': `IncyclistVideoStudio/${app.getVersion()}` } }))
     for (const [name, fn] of Object.entries(handlers)) ipcMain.handle(name, (_, ...args) => fn(...args))
-    void registerOnLinux().then(createWindow)
     app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) void createWindow() })
-})
+    await registerOnLinux()
+    void removeOldPreviews(userFile('proxies'))
+    await createWindow()
+}
+app.on('ready', () => void start())
 app.on('window-all-closed', () => app.quit())
 const quitAfterPreviews = async () => {
     await previewsEnded()

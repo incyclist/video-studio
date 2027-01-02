@@ -22,6 +22,9 @@ const INTEGRITY = {
 /** the models only use the processor. The last one is contained twice, the other name is the one that is used */
 const UNUSED = new Set(['DirectML.dll', 'dxcompiler.dll', 'dxil.dll', `libonnxruntime.${V}.dylib`])
 
+/** the one of the system, whatever else is installed */
+const TAR = process.platform === 'win32' ? path.join(process.env.SystemRoot ?? String.raw`C:\Windows`, 'System32', 'tar.exe') : '/usr/bin/tar'
+
 const download = async url => {
     const res = await fetch(url)
     if (!res.ok) throw new Error(`${url}: ${res.status}`)
@@ -36,8 +39,7 @@ const load = async (name, version) => {
     rmSync(temp, { recursive: true, force: true })
     mkdirSync(temp, { recursive: true })
     writeFileSync(path.join(cache, `${id}.tgz`), content)
-    // names without a drive: the tar of Git for Windows takes C: for the name of a computer
-    execFileSync('tar', ['-xzf', `../${id}.tgz`, '--strip-components=1'], { cwd: temp, stdio: 'inherit' })
+    execFileSync(TAR, ['-xzf', `../${id}.tgz`, '--strip-components=1'], { cwd: temp, stdio: 'inherit' })
     renameSync(temp, dir)
     return dir
 }
@@ -66,4 +68,4 @@ export default function beforePack({ electronPlatformName, arch }) {
     return prepareRuntime(`${electronPlatformName}-${{ 1: 'x64', 3: 'arm64' }[arch]}`)
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await prepareRuntime(process.argv[2] ?? `${process.platform}-${process.arch}`)
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await prepareRuntime(`${process.platform}-${process.arch}`)

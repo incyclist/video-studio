@@ -137,7 +137,8 @@ try {
         const byHand = async () => (await saved()).find(f => f.kind === 'manual')
         const own = await byHand()
         check(own && own.path.length > 5, `followed for ${own && (own.path.at(-1)[0] - own.path[0][0]).toFixed(1)} s`)
-        await page.keyboard.press('ArrowRight')
+        // one picture: how long it can be followed depends on the noise of the test video
+        await page.keyboard.press('Alt+ArrowRight')
         await button('Endet hier').click()
         check((await byHand()).to < own.path.at(-1)[0], 'another end')
         // Escape gives up a box

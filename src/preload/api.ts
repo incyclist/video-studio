@@ -58,6 +58,9 @@ export interface StudioApi {
     installAddon(): Promise<AddonReply>
     cancelAddon(): Promise<void>
     removeAddon(): Promise<AddonState>
+    /** in the text field that has the focus */
+    undoText(): Promise<void>
+    redoText(): Promise<void>
     /** seconds of computing for each second of a recording, as measured by a search */
     setSearchRate(rate: number): Promise<void>
     /** undefined: stopped */

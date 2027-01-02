@@ -42,7 +42,7 @@ export const TextPreview = ({ candidate, playing }: { candidate: Candidate, play
     const value = (step === 'texts' && textLang && text[textLang]?.trim() ? text[textLang] : undefined) ?? inLanguage(text, getLang())
     if (!value) return null
     const lines = wrap(value)
-    return <div className={`info-text ${lines.length === 1 ? 'single' : ''}`}>{lines.map((l, i) => <p key={i}>{l || ' '}</p>)}</div>
+    return <div className={`info-text ${lines.length === 1 ? 'single' : ''}`}><p>{lines.map(l => l || ' ').join('\n')}</p></div>
 }
 
 /** The name of a language, or the code of any other one: Electron only knows the names of about 130 */

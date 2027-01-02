@@ -2,6 +2,7 @@
 // `npm run beta-release -- mac` builds only Mac for the last beta, if there was no runner for it.
 // The workflow builds what is on main and creates a draft. Only the maintainer can start it, the workflow checks this too.
 import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
 
 const MAINTAINER = 'gdoumen', REPO = 'incyclist/video-studio'
@@ -10,9 +11,12 @@ const stop = message => { console.error(message); process.exit(1) }
 // a person has to confirm it, not a script or an agent
 if (!process.stdin.isTTY) stop('Please start this in a terminal.')
 
+const GH = ['/usr/bin/gh', '/usr/local/bin/gh', '/opt/homebrew/bin/gh', String.raw`C:\Program Files\GitHub CLI\gh.exe`].find(file => existsSync(file))
+if (!GH) stop('The GitHub CLI (gh) is missing: https://cli.github.com')
+
 const gh = (args, env = process.env) => {
-    const { status, stdout, stderr, error } = spawnSync('gh', args, { encoding: 'utf8', env })
-    if (error) stop('The GitHub CLI (gh) is missing: https://cli.github.com')
+    const { status, stdout, stderr, error } = spawnSync(GH, args, { encoding: 'utf8', env })
+    if (error) stop(error.message)
     if (status !== 0) stop(stderr.trim())
     return stdout.trim()
 }

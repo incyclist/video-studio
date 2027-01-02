@@ -70,7 +70,7 @@ const onKey = (e: KeyboardEvent) => {
 
 const isText = (e: Element | null) => !!e?.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea')
 /** macOS sends the keys of the menu also while the user is typing */
-const inText = (command: 'undo' | 'redo', run: () => void) => () => { if (isText(document.activeElement)) document.execCommand(command); else run() }
+const inText = (inField: () => Promise<void>, run: () => void) => () => isText(document.activeElement) ? inField() : run()
 
 /** entries of the menu that cannot be used now */
 const useDisabled = (empty: boolean, blocked: boolean): MenuAction[] => {
@@ -94,7 +94,7 @@ export const App = () => {
     useEffect(() => {
         const off = listenToMain()
         const actions: Record<MenuAction, () => unknown> = {
-            new: newProject, open: openProject, import: () => openRoute(), save: saveProject, undo: inText('undo', undo), redo: inText('redo', redo), ffmpeg: openFfmpegSetup, privacy: openAddonDialog,
+            new: newProject, open: openProject, import: () => openRoute(), save: saveProject, undo: inText(window.studio.undoText, undo), redo: inText(window.studio.redoText, redo), ffmpeg: openFfmpegSetup, privacy: openAddonDialog,
             de: () => { setLang('de'); setLanguage('de') }, en: () => { setLang('en'); setLanguage('en') }
         }
         const offMenu = window.studio.onMenu(action => void actions[action]())

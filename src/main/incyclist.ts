@@ -66,7 +66,7 @@ export class Incyclist {
         this.records ??= { version: 1, routes: {}, written: {}, replaced: [], ...await readJson<Records>(this.recordsFile) }
         return this.records
     }
-    private save = () => writeJson(this.recordsFile, this.records)
+    private readonly save = () => writeJson(this.recordsFile, this.records)
 
     /** With a backend of their own, developers have several. The one that was used last counts */
     private async find(): Promise<Installation | undefined> {

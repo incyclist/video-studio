@@ -148,11 +148,17 @@ const running = new Map<string, Promise<string>>()
 /** Small H.264 copy with many key frames, so that the editor can seek quickly */
 export const createProxy = async (file: string, duration: number, dir: string, onProgress?: (p: number) => void, signal?: AbortSignal): Promise<string> => {
     const { size, mtimeMs } = await stat(file)
-    const target = path.join(dir, createHash('sha1').update(`${file}|${size}|${mtimeMs}`).digest('hex') + '.mp4')
+    const target = path.join(dir, createHash('sha256').update(`${file}|${size}|${mtimeMs}`).digest('hex') + '.mp4')
     // two processes must not write the same file
     const job = running.get(target) ?? encodeProxy(file, duration, target, dir, onProgress, signal).finally(() => running.delete(target))
     running.set(target, job)
     return job
+}
+
+/** Previews of earlier versions: their names have 40 characters, they would never be used again */
+export const removeOldPreviews = async (dir: string) => {
+    const names = await readdir(dir).catch(() => [])
+    await Promise.all(names.filter(n => /^[0-9a-f]{40}(\.part)?\.mp4$/.test(n)).map(n => rm(path.join(dir, n), { force: true }).catch(() => {})))
 }
 
 /** waits until the unfinished files have been deleted */

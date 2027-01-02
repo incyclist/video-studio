@@ -1,4 +1,4 @@
-// Writes the simulated ride as GoPro-like files + GPX: node scripts/make-test-ride.mjs [folder]
+// Writes the simulated ride as GoPro-like files + GPX into testdata: npm run testdata
 import { spawn } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
@@ -6,7 +6,7 @@ import path from 'node:path'
 import ffmpeg from 'ffmpeg-static'
 import { BLOCKS, encodeTime, gpxOf, recordGps, simulate, START } from './ride-model.mjs'
 
-const out = path.resolve(process.argv[2] ?? 'testdata')
+const out = path.resolve(import.meta.dirname, '..', 'testdata')
 const W = 416, H = 234, FPS = 30000 / 1001
 /** the clock of the camera shows local time (UTC+2) and is 37 s fast */
 const CAMERA_CLOCK = 2 * 3600 + 37

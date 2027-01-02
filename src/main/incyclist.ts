@@ -301,7 +301,7 @@ export class Incyclist {
 
     /** a second start brings the running one to the front */
     private async launch(program: string | undefined): Promise<boolean> {
-        if (this.platform === 'darwin') return new Promise(r => { execFile('open', ['-b', 'com.incyclist.desktop'], err => r(!err)) })
+        if (this.platform === 'darwin') return new Promise(r => { execFile('/usr/bin/open', ['-b', 'com.incyclist.desktop'], err => r(!err)) })
         if (!program || !path.isAbsolute(program) || !await access(program).then(() => true, () => false)) return false
         // those of our own AppImage would confuse the other one
         const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(APPIMAGE|APPDIR|ARGV0|OWD|LD_LIBRARY_PATH|CHROME_DESKTOP|ELECTRON_.*|GSETTINGS_SCHEMA_DIR|NODE_OPTIONS)$/.test(name)))

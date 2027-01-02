@@ -476,7 +476,7 @@ await withApp(async ({ app, page, temp, out, shot, check, canvas, answer, decide
     await step('Details'); await button('Compare licences …').click(); await look('Licences')
     await shot('14c-english-licences')
     await page.keyboard.press('Escape')
-    check(await page.locator('dialog.licences').count() === 0, 'Escape closes the comparison')
+    check(await page.locator('dialog.licences').waitFor({ state: 'detached' }).then(() => true, () => false), 'Escape closes the comparison')
     await step('Export')
     await shot('14-english')
     check(!german.length, `English complete ${german.join(' | ')}`)

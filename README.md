@@ -100,7 +100,7 @@ updates its entry in the app menu (`~/.local/share/applications/incyclist-video-
 To remove the app, delete the AppImage: the entry disappears from the menu.
 
 Recordings and videos never leave the computer. Video Studio sends usage data: versions of app and operating system, a random number of the installation, features used and how long they took,
-format and size of the videos, encoder, errors. File names and folders, GPS positions, titles, info texts and the name of the copyright holder are never sent, and are removed from error messages.
+format and size of the videos, encoder, errors and crashes. File names and folders, GPS positions, titles, info texts and the name of the copyright holder are never sent, and are removed from error messages.
 A notice at the first start explains it, nothing is sent before you have closed it. *Help → Usage data …* turns it off.
 
 To use another log collector, or none at all, start the app with `--log-server=https://logs.example.org` or `--log-server=off`. To keep it that way, add `"server": "off"` (or the address) to

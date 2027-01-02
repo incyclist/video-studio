@@ -10,6 +10,8 @@ const BATCH = 500
 
 /** `server`: can be added by hand, see README */
 interface Settings { id: string, enabled: boolean, noticed: boolean, server?: string }
+/** What a crash must not take away. `running` is only there until the app is closed */
+interface Saved { running?: { session: string, version?: string }, events: object[] }
 interface Options {
     folder: string
     packaged: boolean
@@ -27,6 +29,9 @@ export class Usage {
     private settings: Settings
     private server: string | undefined
     private queue: object[] = []
+    /** what is in the file */
+    private saved: object[] = []
+    private crashed: Saved['running']
     private session = randomUUID()
     private started = Date.now()
     private timer: NodeJS.Timeout | undefined
@@ -40,10 +45,11 @@ export class Usage {
         const saved = readJson(this.file('usage.json')) as Partial<Settings> | undefined
         this.settings = { id: typeof saved?.id === 'string' && saved.id ? saved.id : randomUUID(), enabled: saved?.enabled !== false, noticed: saved?.noticed === true, ...saved?.server === undefined ? {} : { server: String(saved.server) } }
         this.server = logServer(options.server ?? this.settings.server, options.packaged)
-        // could not be sent when the app was closed
-        const left = this.active ? readJson(this.file('usage-events.json')) : undefined
-        if (Array.isArray(left)) this.queue = left
-        this.forget()
+        if (!this.settings.enabled) this.forget()
+        if (!this.active) return
+        const left = readJson(this.file('usage-events.json')) as Partial<Saved> | undefined
+        if (Array.isArray(left?.events)) this.queue = left.events
+        this.crashed = left?.running
     }
 
     private get active() { return !!this.server && this.settings.enabled }
@@ -53,20 +59,33 @@ export class Usage {
         catch (err) { console.warn(`${name} not written:`, err) }
     }
 
+    /** the file always has what has not been sent yet */
+    private save() {
+        if (!this.active) return
+        this.saved = [...this.queue]
+        const data: Saved = { ...this.timer ? { running: { session: this.session, version: this.options.fields.version } } : {}, events: this.queue }
+        if (this.timer || this.queue.length) this.write('usage-events.json', data)
+        else this.forget()
+    }
+    private isSaved = () => this.saved.length === this.queue.length && this.saved.at(-1) === this.queue.at(-1)
+
     state = (): UsageState => ({ available: !!this.server, enabled: this.settings.enabled, noticed: this.settings.noticed, ...this.server && this.server !== DEFAULT_SERVER ? { server: this.server } : {} })
 
     /** the user has seen what is sent, and has decided */
     choose = (enabled: boolean): UsageState => {
         this.settings = { ...this.settings, enabled, noticed: true }
         this.write('usage.json', this.settings)
-        if (!enabled) { this.queue = []; this.forget() }
-        void this.send()
+        if (enabled) { this.save(); void this.send() }
+        else { this.queue = []; this.forget() }
         return this.state()
     }
 
     start() {
-        this.timer = setInterval(() => void this.send(), INTERVAL)
+        this.timer = setInterval(() => void this.send().then(() => { if (!this.isSaved()) this.save() }), INTERVAL)
+        // also if it was killed, or the computer was switched off
+        if (this.crashed) this.log({ message: 'app crashed', previousSession: this.crashed.session, version: this.crashed.version })
         this.log({ message: 'app start' })
+        this.save()
     }
 
     /** What is left is sent after the next start: closing the app must not wait for a server */
@@ -75,7 +94,7 @@ export class Usage {
         clearInterval(this.timer)
         this.timer = undefined
         this.log({ message: 'app stop', duration: Date.now() - this.started })
-        if (this.active && this.queue.length) this.write('usage-events.json', this.queue)
+        this.save()
     }
 
     log = (event: StudioEvent) => {
@@ -92,6 +111,8 @@ export class Usage {
         if (this.known.has(key)) return
         this.known.add(key)
         this.log({ message: 'error', origin, ...fields })
+        // it may be the last thing that happens
+        this.save()
     }
 
     async send() {

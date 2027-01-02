@@ -36,6 +36,8 @@ export interface EventFields {
     hasBlur?: boolean
     hasRoads?: boolean
     hasProgram?: boolean
+    /** the one that ended without being closed */
+    previousSession?: string
     requestId?: string
     wasUpdate?: boolean
     waitSeconds?: number
@@ -52,10 +54,10 @@ const KINDS: Record<keyof EventFields, 'word' | 'number' | 'boolean' | 'text' | 
     version: 'word', platform: 'word', arch: 'word', osVersion: 'word', lang: 'word', feature: 'word', outcome: 'word', duration: 'number', videoDuration: 'number', size: 'number',
     videos: 'number', encodedVideos: 'number', codec: 'word', videoWidth: 'number', videoHeight: 'number', fps: 'number', encoder: 'word', encoderChoice: 'word', mode: 'word', quality: 'number', bitrate: 'number', speed: 'word',
     isQuickPreview: 'boolean', hasCuts: 'boolean', hasTexts: 'boolean', hasBlur: 'boolean', hasRoads: 'boolean', hasProgram: 'boolean',
-    requestId: 'word', wasUpdate: 'boolean', waitSeconds: 'number', replaceChoice: 'word', cleanupResult: 'word', errorCode: 'word', origin: 'word', error: 'text', stack: 'stack'
+    previousSession: 'word', requestId: 'word', wasUpdate: 'boolean', waitSeconds: 'number', replaceChoice: 'word', cleanupResult: 'word', errorCode: 'word', origin: 'word', error: 'text', stack: 'stack'
 }
 
-const MESSAGES = ['app start', 'app stop', 'feature used', 'recordings added', 'export started', 'export finished', 'install requested', 'install confirmed', 'install failed', 'install not possible', 'export of installed route', 'old video cleanup', 'error'] as const
+const MESSAGES = ['app start', 'app stop', 'app crashed', 'feature used', 'recordings added', 'export started', 'export finished', 'install requested', 'install confirmed', 'install failed', 'install not possible', 'export of installed route', 'old video cleanup', 'error'] as const
 export interface StudioEvent extends EventFields { message: typeof MESSAGES[number] }
 
 const FILE = String.raw`\.(?:mp4|mov|lrv|thm|avi|mkv|gpx|tcx|fit|xml|epm|ivsproj|json|jpe?g|png|webp|txt|tmp|onnx|exe|dll|node|zip|gz|7z|xz)\b`

@@ -120,6 +120,38 @@ describe('sending', () => {
         await next.send()
         expect(post).toHaveBeenCalledTimes(1)
     })
+    test('a crash is noticed at the next start, and takes nothing away', async () => {
+        const first = create()
+        first.start()
+        first.error(new Error('the last one'), 'main')
+        // nothing closes it
+        clearInterval((first as unknown as { timer: NodeJS.Timeout }).timer)
+
+        const next = create()
+        next.start(); next.choose(true)
+        await vi.waitFor(() => expect(sent().map(e => e.event.message)).toEqual(['app start', 'error', 'app crashed', 'app start']))
+        expect(sent()[2].event.previousSession).toBe(sent()[0].event.session)
+        next.stop()
+
+        post.mockClear()
+        const last = create()
+        last.start(); await last.send()
+        expect(sent().map(e => e.event.message)).toEqual(['app stop', 'app start'])
+        last.stop()
+    })
+    test('what was sent is not sent again after a crash', async () => {
+        vi.useFakeTimers()
+        create().choose(true)
+        const usage = create()
+        usage.start()
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect(post).toHaveBeenCalledTimes(1)
+        post.mockClear()
+        const next = create()
+        next.start(); await next.send()
+        expect(sent().map(e => e.event.message)).toEqual(['app crashed', 'app start'])
+        usage.stop(); next.stop()
+    })
     test('respects how long a busy server wants to be left alone', async () => {
         vi.useFakeTimers()
         const usage = create()

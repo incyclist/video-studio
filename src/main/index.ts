@@ -312,6 +312,8 @@ const createWindow = async () => {
         else e.preventDefault()
     })
     window.on('closed', () => { window = undefined })
+    // Windows shuts down: nothing else is called then, and it is not a crash
+    window.on('session-end', () => usage?.stop())
 
     if (process.env.ELECTRON_RENDERER_URL) await window.loadURL(process.env.ELECTRON_RENDERER_URL)
     else await window.loadFile(path.join(import.meta.dirname, '../renderer/index.html'))
@@ -343,8 +345,9 @@ void app.whenReady().then(() => {
 })
 // Electron still shows them as before
 process.on('uncaughtExceptionMonitor', err => usage?.error(err, 'main'))
-app.on('render-process-gone', (_, __, { reason }) => usage?.log({ message: 'error', origin: 'ui', errorCode: reason }))
-app.on('child-process-gone', (_, { type, reason }) => { if (reason !== 'clean-exit') usage?.log({ message: 'error', origin: type, errorCode: reason }) })
+process.on('unhandledRejection', err => { console.error('unhandled rejection:', err); usage?.error(err, 'main') })
+app.on('render-process-gone', (_, __, { reason }) => { if (reason !== 'clean-exit') usage?.error({ message: 'process gone', code: reason }, 'ui') })
+app.on('child-process-gone', (_, { type, reason }) => { if (reason !== 'clean-exit') usage?.error({ message: 'process gone', code: reason }, type) })
 app.on('window-all-closed', () => app.quit())
 app.on('will-quit', e => {
     if (!isFfmpegRunning()) { usage?.stop(); return }

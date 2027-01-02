@@ -257,14 +257,14 @@ const QuickButton = ({ only }: { only?: string }) => useStudio(s => s.exportProg
 
 const QuickResult = ({ only }: { only?: string }) => {
     const { exportProgress, quick, project: { candidates }, incyclist } = useStudio(), done = Object.values(quick).filter(e => !only || e.id === only)
-    const all = done.length === (only ? 1 : candidates.length), button = useHandoverButton(all ? done : [], only, true)
+    const all = done.length === (only ? 1 : candidates.length), next = useHandoverButton(all ? done : [], only, true), button = next === 'done' ? undefined : next
     if (exportProgress || !done.length) return null
     return <><Info kind="good">{incyclist?.app === 'missing' ? t('Schnellvorschau fertig: Importiere sie in Incyclist. Die nächste ersetzt sie.', 'Quick preview ready: import it in Incyclist. The next one replaces it.') : t('Schnellvorschau fertig: So siehst du die Route vor dem langen Export in Incyclist. Die nächste ersetzt sie.', 'Quick preview ready: see the route in Incyclist before the long export. The next one replaces it.')}</Info>
         {done.map(e => <div className="card" key={e.xml}><strong>{e.title}</strong><small>480p · {duration(e.duration)} · {fileSize(e.size)}</small>
             <HandoverStatus route={e} quick />
-            {done.length === 1 && button && <button disabled={button.disabled} onClick={button.run}><Icon name={button.icon} />{button.text}</button>}
+            {done.length === 1 && button && <button onClick={button.run}><Icon name={button.icon} />{button.text}</button>}
             <button onClick={() => window.studio.reveal(e.xml)}>{t('Im Ordner zeigen', 'Show in folder')}</button></div>)}
-        {done.length > 1 && button && <button disabled={button.disabled} onClick={button.run}><Icon name={button.icon} />{button.text}</button>}</>
+        {done.length > 1 && button && <button onClick={button.run}><Icon name={button.icon} />{button.text}</button>}</>
 }
 
 /** another video that is not finished */

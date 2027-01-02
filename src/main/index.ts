@@ -235,8 +235,7 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     inIncyclist: (ids: string[]) => incyclist().installed(ids),
     videoUsage: (files: { id: string, file: string }[]) => incyclist().usage(files),
     filesIn: (dir: string) => readdir(dir).catch(() => []),
-    install: (routes: HandoverRoute[]) => Promise.all(routes.map(r => incyclist().install(r))).then(() => {}),
-    openIncyclist: (id?: string) => incyclist().open(id)
+    install: (routes: HandoverRoute[]) => Promise.all(routes.map(r => incyclist().install(r))).then(() => {})
 }
 
 /** before the window opens, because the desktop then looks for the icon. The app works without it, for example in a read-only home folder */

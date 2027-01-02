@@ -78,12 +78,6 @@ await withApp(async ({ app, page, temp, out, shot, check, answer, decide, questi
     check(readdirSync(out).includes(`${base}.mp4`) && readdirSync(out).includes(`${base}_v2.mp4`), 'the old video is still there')
     await page.getByText('Bereit für Incyclist').waitFor({ timeout: 20_000 })
     await shot('7-waiting')
-    await button('Incyclist öffnen').click()
-    check(await until(() => requests().some(r => r.type === 'open')), 'asks Incyclist to show the route')
-    const open = requests().find(r => r.type === 'open')
-    json(path.join(folder('receipts'), `${open.requestId}.json`), { version: 1, requestId: open.requestId, status: 'failed', reason: 'RIDE', updatedAt: new Date().toISOString() })
-    rmSync(path.join(folder('requests'), `${open.requestId}.json`))
-    await page.locator('.messages').getByText('läuft gerade eine Fahrt').waitFor()
     check(await incyclist('done') === `${base}_v2.mp4`, 'Incyclist gets the new video')
     check(await until(() => !readdirSync(out).includes(`${base}.mp4`)), 'the old video is deleted after Incyclist has confirmed')
 

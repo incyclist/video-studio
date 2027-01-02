@@ -1,17 +1,16 @@
-import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { ANSWER_TIME, type HandoverReason, type HandoverRoute, type IncyclistApp, type IncyclistState, type OpenReply, type RouteState, videoFile, type VideoUse } from '../core/handover'
+import { type HandoverReason, type HandoverRoute, type IncyclistApp, type IncyclistState, type RouteState, videoFile, type VideoUse } from '../core/handover'
 import { quickDir } from './quick'
 
 const VERSION = 1
 /** a folder in the network that is switched off can block for minutes */
 const PATIENCE = 3000
 
-interface Installation { dir: string, app: IncyclistApp, networkPaths: boolean, launch?: string, routes: string }
+interface Installation { dir: string, app: IncyclistApp, networkPaths: boolean, routes: string }
 /** of the running app */
-interface AppInfo { versions?: number[], startedAt?: string, routes?: string, networkPaths?: boolean, launch?: string }
+interface AppInfo { versions?: number[], startedAt?: string, routes?: string, networkPaths?: boolean }
 interface Receipt { requestId: string, status: 'waiting' | 'done' | 'failed', reason?: HandoverReason, updatedAt?: string }
 interface Request extends HandoverRoute { requestId: string, dir: string, at: string, waiting?: HandoverReason }
 interface RouteRecord { installed?: HandoverRoute & { at: string }, request?: Request, failed?: { reason: HandoverReason, quick: boolean } }
@@ -78,7 +77,7 @@ export class Incyclist {
             const info = await readJson<AppInfo>(path.join(dir, 'video-studio', 'app.json')), started = Date.parse(info?.startedAt ?? '')
             return [{
                 used: started || settings.mtimeMs, dir, app: info?.versions?.includes(VERSION) ? 'ready' as const : 'old' as const,
-                networkPaths: !!info?.networkPaths, launch: info?.launch, routes: info?.routes ?? path.join(dir, 'routes', 'db.json')
+                networkPaths: !!info?.networkPaths, routes: info?.routes ?? path.join(dir, 'routes', 'db.json')
             }]
         }))).flat()
         return found.sort((a, b) => b.used - a.used)[0]
@@ -279,38 +278,6 @@ export class Incyclist {
         const entry = (await this.entries(await this.find()))?.find(e => e.id === id)
         return !!entry?.file && !!written[entry.file]?.quick
     })
-
-    /** Shows a route in Incyclist, or only starts it. Waits for its answer: during a ride nothing happens */
-    open = async (id?: string): Promise<OpenReply> => {
-        const installation = await this.find()
-        if (!installation) return { launched: false }
-        const dir = path.join(installation.dir, 'video-studio'), requestId = randomUUID(), request = path.join(dir, 'requests', `${requestId}.json`), receipt = path.join(dir, 'receipts', `${requestId}.json`)
-        const asks = id !== undefined && installation.app === 'ready'
-        if (asks) await writeJson(request, { version: VERSION, requestId, createdAt: new Date().toISOString(), studioVersion: this.studioVersion, type: 'open', routeId: id })
-        const launched = await this.launch(installation.launch)
-        for (const end = Date.now() + ANSWER_TIME; asks && Date.now() < end;) {
-            const answer = await readJson<Receipt>(receipt)
-            if (answer && answer.status !== 'waiting') {
-                await rm(receipt, { force: true }).catch(() => {})
-                return { launched, answered: true, ...answer.status === 'failed' ? { reason: answer.reason ?? 'UNKNOWN' } : {} }
-            }
-            await new Promise(r => setTimeout(r, 300))
-        }
-        return { launched }
-    }
-
-    /** a second start brings the running one to the front */
-    private async launch(program: string | undefined): Promise<boolean> {
-        if (this.platform === 'darwin') return new Promise(r => { execFile('/usr/bin/open', ['-b', 'com.incyclist.desktop'], err => r(!err)) })
-        if (!program || !path.isAbsolute(program) || !await access(program).then(() => true, () => false)) return false
-        // those of our own AppImage would confuse the other one
-        const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(APPIMAGE|APPDIR|ARGV0|OWD|LD_LIBRARY_PATH|CHROME_DESKTOP|ELECTRON_.*|GSETTINGS_SCHEMA_DIR|NODE_OPTIONS)$/.test(name)))
-        return new Promise(r => {
-            const child = spawn(program, [], { detached: true, stdio: 'ignore', env })
-            child.once('error', () => r(false))
-            child.once('spawn', () => { child.unref(); r(true) })
-        })
-    }
 
     /** Where Incyclist keeps its videos: a good place for an export. Its settings also contain passwords: nothing else of them is used, or leaves this function */
     videoFolder = async (): Promise<string | undefined> => {

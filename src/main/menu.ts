@@ -1,7 +1,7 @@
 import { app, Menu, type MenuItemConstructorOptions } from 'electron'
 
 /** Entries that the user interface carries out */
-export type MenuAction = 'new' | 'open' | 'import' | 'save' | 'undo' | 'redo' | 'privacy' | 'ffmpeg' | 'de' | 'en'
+export type MenuAction = 'new' | 'open' | 'import' | 'save' | 'undo' | 'redo' | 'privacy' | 'ffmpeg' | 'usage' | 'de' | 'en'
 /** The user interface knows the language and what is possible at the moment */
 export interface MenuState { lang: 'de' | 'en', disabled: MenuAction[], hidden: MenuAction[] }
 
@@ -25,7 +25,7 @@ export const setMenu = ({ lang, disabled, hidden }: MenuState, run: (action: Men
         ] },
         { label: t('Ansicht', 'View'), submenu: [{ label: t('Sprache', 'Language'), submenu: [language('de', 'Deutsch'), language('en', 'English')] }] },
         { role: 'help', label: t('Hilfe', 'Help'), submenu: [
-            item('ffmpeg', 'ffmpeg …'), ...mac ? [] : [line, { label: t('Über Incyclist Video Studio', 'About Incyclist Video Studio'), click: () => app.showAboutPanel() }]
+            item('ffmpeg', 'ffmpeg …'), item('usage', t('Nutzungsdaten …', 'Usage data …')), ...mac ? [] : [line, { label: t('Über Incyclist Video Studio', 'About Incyclist Video Studio'), click: () => app.showAboutPanel() }]
         ] }
     ]))
 }

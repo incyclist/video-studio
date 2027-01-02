@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { type ComponentProps, useMemo, useState } from 'react'
 import { pointAtRideTime } from '../../core/route'
 import { rightsKey, textsOf } from '../../core/rights'
 import { behindPrevious, checkText, inLanguage, isEmpty, needsUser, type PlacedText, placeTexts, wrap } from '../../core/texts'
@@ -6,6 +6,7 @@ import type { Candidate, InfoText, Translations } from '../../core/types'
 import { getLang, km, t } from './i18n'
 import { Icon } from './Icon'
 import { addLanguage, addRightsText, addTextHere, canAddRightsText, deleteText, endGroup, followRights, inVideo, moveText, openText, removeLanguage, sinceZero, textLanguages, useStudio, writeText } from './store'
+import { useFocus } from './useFocus'
 import { type Plan, usePlan } from './widgets'
 
 const nameOf = (lang: string) => new Intl.DisplayNames([getLang()], { type: 'language' }).of(lang) ?? lang
@@ -78,6 +79,8 @@ const Checks = ({ id, placed, plan, text }: { id: string, placed: PlacedText[], 
 }
 const firstFull = (text: Translations) => inLanguage(text, getLang()) ?? Object.values(text).find(v => v.trim()) ?? ''
 
+const TextArea = ({ focus, ...props }: ComponentProps<'textarea'> & { focus: boolean }) => <textarea ref={useFocus<HTMLTextAreaElement>(focus)} {...props} />
+
 const Fields = ({ id, text, focus, example }: { id: string, text: Translations, focus: boolean, example: string }) => {
     const { project: { infoTexts }, textLang } = useStudio(), chosen = textLanguages()
     const all = [...infoTexts.map(x => x.text), text]
@@ -87,14 +90,14 @@ const Fields = ({ id, text, focus, example }: { id: string, text: Translations, 
     return <>
         {langs.map((lang, i) => <label className="field column text" key={lang}><span className="row">{nameOf(lang)}
             {unused(lang) && <button className="close static right" title={t('Sprache entfernen', 'Remove the language')} onClick={() => removeLanguage(lang)}><Icon name="x" size={12} /></button>}</span>
-            <textarea rows={2} lang={lang} value={text[lang] ?? ''} placeholder={i ? '' : example} autoFocus={lang === textLang || (focus && !i)}
+            <TextArea rows={2} lang={lang} value={text[lang] ?? ''} placeholder={i ? '' : example} focus={lang === textLang || (focus && !i)}
                 onFocus={() => useStudio.setState({ textLang: lang })} onChange={e => writeText(id, lang, e.target.value)} onBlur={endGroup} /></label>)}
         <AddLanguage used={langs} />
     </>
 }
 
 /** the wording of the user is kept, also if the fields say something else now */
-const RightsChanged = ({ text: { id, rights }, now }: { text: InfoText, now: string }) => !rights || rights.edited === undefined || rights.edited === now || !now ? null :
+const RightsChanged = ({ text: { id, rights }, now }: { text: InfoText, now: string }) => rights?.edited === undefined || rights.edited === now || !now ? null :
     <div className="row check"><small>{t('Copyright oder Lizenz unter „Angaben“ sind inzwischen anders.', 'Copyright or licence in “Details” have changed since.')}</small><button className="right" onClick={() => followRights(id)}>{t('Text ersetzen', 'Replace the text')}</button></div>
 
 export const TextsStep = ({ candidate: c, plan }: { candidate: Candidate, plan: Plan }) => {

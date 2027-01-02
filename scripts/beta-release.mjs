@@ -52,9 +52,9 @@ const base = wanted ?? (beta === Infinity ? `${major}.${minor + 1}.0` : last.bas
 if (versions.some(v => v.tag === `v${base}`)) stop(`${base} has been released already.`)
 const version = `${base}-beta.${Math.max(0, ...versions.filter(v => v.base === base).map(v => v.order[3])) + 1}`
 
-const changes = api(`compare/${last.tag}...main?per_page=100`, '.commits[].commit.message | split("\\n")[0] | select(startswith("Merge ") | not)')
+const changes = api(`compare/${last.tag}...main?per_page=100`, String.raw`.commits[].commit.message | split("\n")[0] | select(startswith("Merge ") | not)`)
 if (!changes.length) stop(`Nothing new on main since ${last.tag}.`)
-console.log(`New on main since ${last.tag}:\n${changes.map(c => `  ${c}`).join('\n')}\n`)
+console.log(`New on main since ${last.tag}:\n${changes.map(c => '  ' + c).join('\n')}\n`)
 
 await ask(`Build ${version} for Windows, Linux and Mac (unsigned)?`)
 start([`beta=${version}`])

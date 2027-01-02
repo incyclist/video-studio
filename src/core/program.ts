@@ -4,19 +4,22 @@ import type { Program } from './types'
 /** Routes that say in which frame the rider is how far, instead of having a time for every position. The rules are those of Incyclist. */
 
 /** some files have decimal commas */
-const decimal = (v: unknown) => v === undefined || v === null || v === '' ? NaN : Number.parseFloat(String(v).replace(',', '.'))
+const decimal = (v: string | number | null | undefined) => v === undefined || v === null || v === '' ? Number.NaN : Number.parseFloat(String(v).replace(',', '.'))
 const optional = (v: number) => Number.isFinite(v) ? v : undefined
 
 export interface RoutePosition { distance: number, lat: number, lng: number }
 
 /** The values of the files without the positions. In some files the end is wrong, also that of the last mapping: it lies before the others. `r` is the element that contains all others */
 export const readProgram = (r: any, altitudes: Program['altitudes']): Program => {
-    const mappings = asArray<any>(r.mappings?.mapping).map(m => {
+    const mappings: Program['mappings'] = []
+    for (const m of asArray<any>(r.mappings?.mapping)) {
+        const frame = Math.trunc(decimal(m.frame))
+        if (!Number.isFinite(frame) || (mappings.length && frame <= mappings.at(-1)!.frame)) continue
         const distance = optional(Math.trunc(decimal(m.distance))), dpf = optional(decimal(m.dpf))
-        return { frame: Math.trunc(decimal(m.frame)), ...distance === undefined ? {} : { distance }, ...dpf === undefined ? {} : { dpf } }
-    }).filter(m => Number.isFinite(m.frame)).reduce<Program['mappings']>((kept, m) => { if (!kept.length || m.frame > kept.at(-1)!.frame) kept.push(m); return kept }, [])
+        mappings.push({ frame, ...distance === undefined ? {} : { distance }, ...dpf === undefined ? {} : { dpf } })
+    }
     const fps = decimal(r.framerate), start = optional(decimal(r['start-frame'])), end = optional(decimal(r['end-frame']))
-    if (!(fps > 0) || mappings.length < 2) throw new Error('The route does not say how fast the video was ridden')
+    if (Number.isNaN(fps) || fps <= 0 || mappings.length < 2) throw new Error('The route does not say how fast the video was ridden')
     if (altitudes.length < 2) throw new Error('The route has no elevation profile')
     return { fps, ...start === undefined ? {} : { start }, ...end === undefined || end < mappings.at(-1)!.frame ? {} : { end }, mappings, altitudes }
 }
@@ -37,7 +40,7 @@ const HEADER = 388, ENTRY = 12
 /** Elevation profile of an EPP file, written by software for ergometers */
 export const parseEpp = (data: Uint8Array): Program['altitudes'] => {
     const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
-    if (data.length < HEADER || String.fromCharCode(...data.subarray(0, 8)) !== 'EW2_EUP ') throw new Error('Not an EPP file')
+    if (data.length < HEADER || String.fromCodePoint(...data.subarray(0, 8)) !== 'EW2_EUP ') throw new Error('Not an EPP file')
     const version = view.getUint32(8, true)
     if (version !== 7) throw new Error(`Version ${version} of the EPP format cannot be read, only version 7`)
     const rate = view.getUint32(360, true), res: Program['altitudes'] = []

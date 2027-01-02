@@ -49,6 +49,16 @@ export const measureSearch = async (addon: string, runtime: string, worker: stri
     return reply.rate
 }
 
+/** not every computer can decode every recording with its hardware */
+const withHardware = async <T>(codec: string, run: (hardware: boolean) => Promise<T>): Promise<T> => {
+    if (codec === 'avc1') return run(false)
+    try { return await run(true) }
+    catch (err) {
+        if (err instanceof CancelledError) throw err
+        return run(false)
+    }
+}
+
 /** Searches one part of a recording. `worker`: the program that runs in a process of its own */
 export const searchHeads = async (part: FilePart, { ffmpeg, addon, runtime, worker, signal, onProgress }: { ffmpeg: string, addon: string, runtime: string, worker: string, signal?: AbortSignal, onProgress?: (at: number) => void }): Promise<HeadTrack[]> => {
     const { video } = await readVideoInfo(part.file)
@@ -58,7 +68,7 @@ export const searchHeads = async (part: FilePart, { ffmpeg, addon, runtime, work
         const reply = await work(worker, task, signal, at => onProgress?.(Math.min(part.to, Math.max(part.from, at))))
         return reply.type === 'done' ? reply.heads : []
     }
-    const heads = await (video.codec === 'avc1' ? run(false) : run(true).catch(err => { if (err instanceof CancelledError) throw err; return run(false) }))
+    const heads = await withHardware(video.codec, run)
     return heads.flatMap(h => clipTrack(h, part.from, Math.min(part.to, video.duration)))
 }
 
@@ -72,7 +82,7 @@ export const followBox = async ({ file, from, to, box }: FilePart & { box: PathP
         if (reply.type !== 'followed') throw new Error('Unexpected reply')
         return reply.followed
     }
-    return video.codec === 'avc1' ? run(false) : run(true).catch(err => { if (err instanceof CancelledError) throw err; return run(false) })
+    return withHardware(video.codec, run)
 }
 
 /** next to the main program */

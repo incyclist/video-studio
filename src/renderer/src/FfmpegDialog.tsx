@@ -26,6 +26,11 @@ interface Props {
 const Message = ({ icon, kind, children }: { icon: IconName, kind: string, children: ReactNode }) =>
     <div className={`info ${kind} message`}><Icon name={icon} /><div>{children}</div></div>
 
+const unusableReason = (state: FfmpegState['state']) => {
+    if (state === 'too-old') return t('zu alt, mindestens Version 5 ist nötig', 'too old, at least version 5 is needed')
+    return state === 'no-encoder' ? t('ohne H.264-Encoder, libx264 fehlt', 'no H.264 encoder, libx264 is missing') : t('lässt sich nicht starten', 'it cannot be started')
+}
+
 export const FfmpegDialog = ({ appName, reason, doneText, system, current, onChange, onClose }: Props) => {
     const [view, setView] = useState<View>(current.state === 'ok' ? { name: 'result', result: current } : { name: 'guide' })
     const dialog = useRef<HTMLDialogElement>(null), running = useRef(0)
@@ -68,10 +73,7 @@ export const FfmpegDialog = ({ appName, reason, doneText, system, current, onCha
     /** an installed one that was found, but cannot be used */
     const unusable = () => {
         if (current.state === 'ok' || current.state === 'missing') return undefined
-        const reason = current.state === 'too-old' ? t('zu alt, mindestens Version 5 ist nötig', 'too old, at least version 5 is needed')
-            : current.state === 'no-encoder' ? t('ohne H.264-Encoder, libx264 fehlt', 'no H.264 encoder, libx264 is missing')
-                : t('lässt sich nicht starten', 'it cannot be started')
-        return <p className="warn">{t('Gefunden', 'Found')}: <code>{current.path}</code>{current.version && `, Version ${current.version}`}: {reason}. {t('Daran wird nichts geändert.', 'It is not changed.')}</p>
+        return <p className="warn">{t('Gefunden', 'Found')}: <code>{current.path}</code>{current.version && `, Version ${current.version}`}: {unusableReason(current.state)}. {t('Daran wird nichts geändert.', 'It is not changed.')}</p>
     }
 
     const content = (): [string, ReactNode] => {
@@ -120,11 +122,12 @@ export const FfmpegDialog = ({ appName, reason, doneText, system, current, onCha
             {actions(<span key="l">{later}</span>, <button key="a" className="primary" onClick={again}>{t('Erneut prüfen', 'Check again')}</button>)}
         </>]
 
-        const [title, text]: [string, ReactNode] = problem === 'too-old'
-            ? [t('Dieses ffmpeg ist zu alt', 'This ffmpeg is too old'), <>{t('Gefunden wurde Version', 'Found version')} <strong>{result.version}</strong>. {t(`Damit klappt der Export nicht richtig. Dein installiertes ffmpeg bleibt, wie es ist. ${appName} braucht nur eine neuere Datei.`, `The export does not work properly with it. Your installed ffmpeg stays as it is. ${appName} only needs a newer file.`)}</>]
-            : problem === 'encoder'
-                ? [t('Diesem ffmpeg fehlt ein Teil', 'A part of this ffmpeg is missing'), <>{t('Von ffmpeg gibt es mehrere Ausgaben. Diese kann keine H.264-Videos schreiben. Bitte genau diese Datei laden:', 'There are several editions of ffmpeg. This one cannot write H.264 videos. Please download exactly this file:')}<br />{file}</>]
-                : [t('Das passt nicht', 'This file does not fit'), <>{t('In', 'In')} <strong>{result.path.split(/[\\/]/).at(-1)}</strong> {t('ist kein Programm, das auf diesem Computer startet. Bitte genau diese Datei laden:', 'there is no program that starts on this computer. Please download exactly this file:')}<br />{file}</>]
+        const wrong = (): [string, ReactNode] => {
+            if (problem === 'too-old') return [t('Dieses ffmpeg ist zu alt', 'This ffmpeg is too old'), <>{t('Gefunden wurde Version', 'Found version')} <strong>{result.version}</strong>. {t(`Damit klappt der Export nicht richtig. Dein installiertes ffmpeg bleibt, wie es ist. ${appName} braucht nur eine neuere Datei.`, `The export does not work properly with it. Your installed ffmpeg stays as it is. ${appName} only needs a newer file.`)}</>]
+            if (problem === 'encoder') return [t('Diesem ffmpeg fehlt ein Teil', 'A part of this ffmpeg is missing'), <>{t('Von ffmpeg gibt es mehrere Ausgaben. Diese kann keine H.264-Videos schreiben. Bitte genau diese Datei laden:', 'There are several editions of ffmpeg. This one cannot write H.264 videos. Please download exactly this file:')}<br />{file}</>]
+            return [t('Das passt nicht', 'This file does not fit'), <>{t('In', 'In')} <strong>{result.path.split(/[\\/]/).at(-1)}</strong> {t('ist kein Programm, das auf diesem Computer startet. Bitte genau diese Datei laden:', 'there is no program that starts on this computer. Please download exactly this file:')}<br />{file}</>]
+        }
+        const [title, text] = wrong()
         return [title, <>
             <Message icon="circle-x" kind="bad">{text}</Message>
             {actions(<span key="l">{later}</span>, <span key="p">{page}</span>)}

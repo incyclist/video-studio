@@ -27,7 +27,7 @@ class View {
     u16(o: number) { return this.dv.getUint16(o) }
     u32(o: number) { return this.dv.getUint32(o) }
     u64(o: number) { return this.u32(o) * 2 ** 32 + this.u32(o + 4) }
-    tag(o: number) { return String.fromCharCode(...this.bytes.subarray(o, o + 4)) }
+    tag(o: number) { return String.fromCodePoint(...this.bytes.subarray(o, o + 4)) }
 
     boxes(start: number, end: number): Box[] {
         const res: Box[] = []
@@ -124,42 +124,44 @@ const pictureRate = (v: View, stbl: Box, timescale: number): number => {
     return usual && counts.get(usual)! > 0.9 * all ? timescale / usual : 0
 }
 
+/** of the whole file ('mvhd') or of one track ('mdhd'), `duration` in seconds */
+const readHeader = (v: View, { start }: Box) => {
+    const long = v.u8(start) === 1
+    const timescale = v.u32(start + (long ? 20 : 12))
+    return { created: long ? v.u64(start + 4) : v.u32(start + 4), timescale, duration: (long ? v.u64(start + 24) : v.u32(start + 16)) / timescale }
+}
+
+const readTrack = (v: View, trak: Box): Pick<Mp4Info, 'video' | 'telemetry'> => {
+    const mdhd = v.find(trak, 'mdia', 'mdhd'), hdlr = v.find(trak, 'mdia', 'hdlr'), stbl = v.find(trak, 'mdia', 'minf', 'stbl')
+    const stsd = stbl && v.find(stbl, 'stsd')
+    if (!mdhd || !hdlr || !stbl || !stsd || stsd.end - stsd.start < 16) return {}
+
+    const { timescale, duration } = readHeader(v, mdhd)
+    const handler = v.tag(hdlr.start + 8), codec = v.tag(stsd.start + 12)
+    if (handler === 'vide') {
+        const stsz = v.find(stbl, 'stsz')
+        const frames = stsz ? v.u32(stsz.start + 8) : 0
+        const entry = stsd.start + 8
+        return { video: {
+            codec, frames, duration, width: v.u16(entry + 32), height: v.u16(entry + 34),
+            fps: pictureRate(v, stbl, timescale) || (duration > 0 ? frames / duration : 0)
+        } }
+    }
+    return codec === 'gpmd' ? { telemetry: readSamples(v, stbl, timescale) } : {}
+}
+
 export const readMp4 = async (src: ByteSource): Promise<Mp4Info> => {
     const v = await readMoov(src)
     const moov = v.boxes(0, v.bytes.length)[0]
     const mvhd = v.find(moov, 'mvhd')
     if (!mvhd) throw new Error('Not a valid MP4 file')
 
-    const long = v.u8(mvhd.start) === 1
-    const created = (long ? v.u64(mvhd.start + 4) : v.u32(mvhd.start + 4)) - EPOCH_1904
-    const timescale = v.u32(mvhd.start + (long ? 20 : 12))
-    const duration = (long ? v.u64(mvhd.start + 24) : v.u32(mvhd.start + 16)) / timescale
-    const info: Mp4Info = { created: created > 0 ? created : 0, duration }
-
+    const { created, duration } = readHeader(v, mvhd)
+    const info: Mp4Info = { created: Math.max(0, created - EPOCH_1904), duration }
     for (const trak of v.boxes(moov.start, moov.end).filter(b => b.type === 'trak')) {
-        const mdhd = v.find(trak, 'mdia', 'mdhd'), hdlr = v.find(trak, 'mdia', 'hdlr'), stbl = v.find(trak, 'mdia', 'minf', 'stbl')
-        const stsd = stbl && v.find(stbl, 'stsd')
-        if (!mdhd || !hdlr || !stbl || !stsd || stsd.end - stsd.start < 16) continue
-
-        const long = v.u8(mdhd.start) === 1
-        const ts = v.u32(mdhd.start + (long ? 20 : 12))
-        const trackDuration = (long ? v.u64(mdhd.start + 24) : v.u32(mdhd.start + 16)) / ts
-        const handler = v.tag(hdlr.start + 8)
-        const format = v.tag(stsd.start + 12)
-
-        if (handler === 'vide' && !info.video) {
-            const stsz = v.find(stbl, 'stsz')
-            const frames = stsz ? v.u32(stsz.start + 8) : 0
-            const entry = stsd.start + 8
-            info.video = {
-                codec: format, frames, duration: trackDuration,
-                width: v.u16(entry + 32), height: v.u16(entry + 34),
-                fps: pictureRate(v, stbl, ts) || (trackDuration > 0 ? frames / trackDuration : 0)
-            }
-        }
-        else if (format === 'gpmd') {
-            info.telemetry = readSamples(v, stbl, ts)
-        }
+        const { video, telemetry } = readTrack(v, trak)
+        if (video) info.video ??= video
+        if (telemetry) info.telemetry = telemetry
     }
     return info
 }

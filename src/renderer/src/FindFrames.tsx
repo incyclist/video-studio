@@ -43,9 +43,9 @@ export const FindFrames = ({ file, at, width, height }: Size & { file: string, a
     if (!width) return null
     const here = (privacy?.finds ?? []).flatMap(find => { const head = find.file === file && !find.off && find.id !== box?.find ? headAt(find, at) : undefined; return head ? [{ find, head }] : [] })
     return <div className="frames" style={{ '--ratio': width / height } as CSSProperties}>
-        {here.map(({ find, head }) => <div key={find.id} className={`frame ${privacy!.blur ? '' : 'off'} ${find.id === selectedId ? 'selected' : ''}`} style={place(head)} title={t('Doppelklick: Rahmen ändern', 'Double-click: change the box')}
-            onClick={() => useStudio.setState({ selectedId: find.id, playing: false })} onDoubleClick={() => editFind(find.id)} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); openFindMenu(e, find, time) }}>
-            <button className="close" aria-label={t('Löschen', 'Delete')} title={t('Löschen', 'Delete')} onClick={e => { e.stopPropagation(); deleteFind(find.id) }} onDoubleClick={e => e.stopPropagation()}><Icon name="x" size={12} /></button></div>)}
-        {box && box.file === file && Math.abs(box.time - time) < 0.02 && <DrawnBox width={width} height={height} />}
+        {here.map(({ find, head }) => <div key={find.id} className={`frame ${privacy!.blur ? '' : 'off'} ${find.id === selectedId ? 'selected' : ''}`} style={place(head)}>
+            <button className="area" aria-label={t('Stelle', 'Blur')} title={t('Doppelklick: Rahmen ändern', 'Double-click: change the box')} onClick={() => useStudio.setState({ selectedId: find.id, playing: false })} onDoubleClick={() => editFind(find.id)} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); openFindMenu(e, find, time) }} />
+            <button className="close" aria-label={t('Löschen', 'Delete')} title={t('Löschen', 'Delete')} onClick={() => deleteFind(find.id)}><Icon name="x" size={12} /></button></div>)}
+        {box?.file === file && Math.abs(box.time - time) < 0.02 && <DrawnBox width={width} height={height} />}
     </div>
 }

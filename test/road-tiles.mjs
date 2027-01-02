@@ -3,8 +3,12 @@ import { simulate } from '../scripts/ride-model.mjs'
 
 const ZOOM = 14, EXTENT = 4096
 const varint = n => { const res = []; while (n > 127) { res.push(n % 128 + 128); n = Math.floor(n / 128) } return [...res, n] }
-const bytes = (id, content) => [...varint(id << 3 | 2), ...varint(content.length), ...content]
+/** number of a field and the type of its value, 2: bytes */
+const tag = (id, type = 0) => id << 3 | type
+const bytes = (id, content) => [...varint(tag(id, 2)), ...varint(content.length), ...content]
 const text = s => [...new TextEncoder().encode(s)]
+/** of a geometry: what to do, and how many times */
+const MOVE_TO = 1, LINE_TO = 2, command = (id, count) => varint(id | count << 3)
 const zigzag = n => n < 0 ? -2 * n - 1 : 2 * n
 
 /** `lines`: { kind, line: [lat, lng][] } */
@@ -13,10 +17,10 @@ export const encodeTile = (lines, x, y) => {
     const features = lines.map(({ line }, i) => {
         let px = 0, py = 0
         const move = p => { const [a, b] = local(p), d = [...varint(zigzag(a - px)), ...varint(zigzag(b - py))]; px = a; py = b; return d }
-        const geometry = [...varint(1 | 1 << 3), ...move(line[0]), ...varint(2 | (line.length - 1) << 3), ...line.slice(1).flatMap(move)]
-        return bytes(2, [...bytes(2, [0, i]), 3 << 3, 2, ...bytes(4, geometry)])
+        const geometry = [...command(MOVE_TO, 1), ...move(line[0]), ...command(LINE_TO, line.length - 1), ...line.slice(1).flatMap(move)]
+        return bytes(2, [...bytes(2, [0, i]), tag(3), 2, ...bytes(4, geometry)])
     })
-    return new Uint8Array(bytes(3, [...bytes(1, text('streets')), ...features.flat(), ...bytes(3, text('kind')), ...lines.flatMap(l => bytes(4, bytes(1, text(l.kind)))), 5 << 3, ...varint(EXTENT), 15 << 3, 2]))
+    return new Uint8Array(bytes(3, [...bytes(1, text('streets')), ...features.flat(), ...bytes(3, text('kind')), ...lines.flatMap(l => bytes(4, bytes(1, text(l.kind)))), tag(5), ...varint(EXTENT), tag(15), 2]))
 }
 
 /** metres from the start of the ride: the cycle path is there, `BESIDE` metres to the north */

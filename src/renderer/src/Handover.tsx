@@ -12,7 +12,9 @@ const since = (at: string) => {
     const date = new Date(at), day = (d: Date) => d.toDateString(), yesterday = new Date()
     yesterday.setDate(yesterday.getDate() - 1)
     const time = date.toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit' })
-    const name = day(date) === day(new Date()) ? t('heute', 'today') : day(date) === day(yesterday) ? t('gestern', 'yesterday') : date.toLocaleDateString(getLang(), { day: 'numeric', month: 'long', year: 'numeric' })
+    let name = date.toLocaleDateString(getLang(), { day: 'numeric', month: 'long', year: 'numeric' })
+    if (day(date) === day(new Date())) name = t('heute', 'today')
+    else if (day(date) === day(yesterday)) name = t('gestern', 'yesterday')
     return `${name}, ${time}`
 }
 
@@ -36,10 +38,10 @@ export const HandoverStatus = ({ route, quick = false, changed = false }: { rout
     const { installed, request, failed, unused = [] } = state ?? {}, step = stepOf(route, state, quick), other = handoverProblem(route.xml, route.video, incyclist.networkPaths, platform)
     const at = installed?.at && since(installed.at), plays = installed?.quick === quick && installed.video && (installed.video === route.video || !quick)
     return <>
-        {!changed && step === 'answer' && <small role="status">{t('Incyclist übernimmt die Route …', 'Incyclist is taking the route …')}</small>}
-        {!changed && step === 'wait' && <small role="status">{request?.waiting === 'RIDE' ? t('Bereit für Incyclist. Incyclist übernimmt die Route nach deiner Fahrt.', 'Ready for Incyclist. Incyclist takes the route over after your ride.')
-            : t('Bereit für Incyclist. Incyclist übernimmt die Route, wenn du es öffnest, oder nach deiner Fahrt. Du kannst Video Studio schließen.', 'Ready for Incyclist. Incyclist takes the route over when you open it, or after your ride. You can close Video Studio.')}</small>}
-        {!changed && step === 'retry' && <small className="warn" role="status">{reasonText(failed?.reason ?? request?.waiting ?? 'UNKNOWN')} {t('In Incyclist hat sich nichts geändert.', 'Nothing has changed in Incyclist.')}</small>}
+        {!changed && step === 'answer' && <output className="small">{t('Incyclist übernimmt die Route …', 'Incyclist is taking the route …')}</output>}
+        {!changed && step === 'wait' && <output className="small">{request?.waiting === 'RIDE' ? t('Bereit für Incyclist. Incyclist übernimmt die Route nach deiner Fahrt.', 'Ready for Incyclist. Incyclist takes the route over after your ride.')
+            : t('Bereit für Incyclist. Incyclist übernimmt die Route, wenn du es öffnest, oder nach deiner Fahrt. Du kannst Video Studio schließen.', 'Ready for Incyclist. Incyclist takes the route over when you open it, or after your ride. You can close Video Studio.')}</output>}
+        {!changed && step === 'retry' && <output className="small warn">{reasonText(failed?.reason ?? request?.waiting ?? 'UNKNOWN')} {t('In Incyclist hat sich nichts geändert.', 'Nothing has changed in Incyclist.')}</output>}
         {!changed && step === 'done' && <small><b className="ok"><Icon name="check" size={12} /> {t(`In Incyclist seit ${at}`, `In Incyclist since ${at}`)}</b></small>}
         {(changed ? installed && !installed.quick : step === 'update') && <small>{at ? t(`Geändert. Incyclist hat noch den Stand von ${at}.`, `Changed. Incyclist still has the version of ${at}.`) : t('Incyclist hat diese Route schon.', 'Incyclist has this route already.')}</small>}
         {!quick && installed?.quick && <small>{t('Incyclist hat noch die Schnellvorschau.', 'Incyclist still has the quick preview.')}</small>}
@@ -49,13 +51,18 @@ export const HandoverStatus = ({ route, quick = false, changed = false }: { rout
     </>
 }
 
+const installText = (n: number, quick: boolean) => {
+    if (quick) return t('In Incyclist ausprobieren', 'Try it in Incyclist')
+    return n === 1 ? t('In Incyclist installieren', 'Install into Incyclist') : t(`${n} Videos in Incyclist installieren`, `Install ${n} videos into Incyclist`)
+}
+
 /** the next step for these routes. `done`: there is nothing to do here. undefined: Incyclist cannot take them from where they are */
 export const useHandoverButton = (routes: Route[], only?: string, quick = false): { icon: IconName, text: string, run: () => unknown } | 'done' | undefined => {
     const incyclist = useStudio(s => s.incyclist), n = routes.length
     if (!n || !incyclist || routes.some(r => handoverProblem(r.xml, r.video, incyclist.app !== 'ready' || incyclist.networkPaths, platform))) return undefined
     const steps = routes.map(r => stepOf(r, incyclist.routes[r.id], quick)), has = (step: typeof steps[number]) => steps.includes(step), install = () => installRoutes(only, quick)
     if (has('retry')) return { icon: 'redo-2', text: t('Erneut versuchen', 'Try again'), run: install }
-    if (has('install')) return { icon: 'download', run: install, text: quick ? t('In Incyclist ausprobieren', 'Try it in Incyclist') : n === 1 ? t('In Incyclist installieren', 'Install into Incyclist') : t(`${n} Videos in Incyclist installieren`, `Install ${n} videos into Incyclist`) }
+    if (has('install')) return { icon: 'download', run: install, text: installText(n, quick) }
     if (has('update')) return { icon: 'download', run: install, text: t('In Incyclist aktualisieren', 'Update in Incyclist') }
     return 'done'
 }

@@ -4,9 +4,10 @@ import path from 'node:path'
 /** name of the entry and of the icon. The desktop finds the entry of a window by this name, see `desktopName` in package.json */
 const NAME = 'incyclist-video-studio'
 
-const text = (s: string) => s.replace(/\\/g, '\\\\')
+const text = (s: string) => s.replaceAll('\\', String.raw`\\`)
 /** an argument of Exec is quoted first, then escaped like every other text; % starts a field code */
-const argument = (s: string) => text(`"${s.replace(/(["`$\\])/g, '\\$1')}"`).replace(/%/g, '%%')
+const quoted = (s: string) => s.replaceAll(/(["`$\\])/g, String.raw`\$1`)
+const argument = (s: string) => text(`"${quoted(s)}"`).replaceAll('%', '%%')
 
 export const desktopEntry = (appImage: string, icon: string) => `[Desktop Entry]
 Type=Application

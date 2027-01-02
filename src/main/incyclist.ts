@@ -53,7 +53,7 @@ export class Incyclist {
     private queue: Promise<unknown> = Promise.resolve()
 
     /** `appData`: the folder that contains the folders of all apps. `quickFolder`: the quick previews, all files in it belong to this app */
-    constructor(private appData: string, private recordsFile: string, private quickFolder: string, private studioVersion: string, private platform: string = process.platform) {}
+    constructor(private readonly appData: string, private readonly recordsFile: string, private readonly quickFolder: string, private readonly studioVersion: string, private readonly platform: string = process.platform) {}
 
     /** one after the other, they all change the records */
     private run<T>(fn: () => Promise<T>): Promise<T> {
@@ -63,7 +63,8 @@ export class Incyclist {
     }
 
     private async load(): Promise<Records> {
-        return this.records ??= { version: 1, routes: {}, written: {}, replaced: [], ...await readJson<Records>(this.recordsFile) }
+        this.records ??= { version: 1, routes: {}, written: {}, replaced: [], ...await readJson<Records>(this.recordsFile) }
+        return this.records
     }
     private save = () => writeJson(this.recordsFile, this.records)
 
@@ -80,7 +81,7 @@ export class Incyclist {
                 networkPaths: !!info?.networkPaths, routes: info?.routes ?? path.join(dir, 'routes', 'db.json')
             }]
         }))).flat()
-        return found.sort((a, b) => b.used - a.used)[0]
+        return found.toSorted((a, b) => b.used - a.used)[0]
     }
 
     /** undefined: the list cannot be read, nobody knows what is in use */
@@ -118,44 +119,54 @@ export class Incyclist {
         return { app: installation?.app ?? 'missing', networkPaths: !!installation?.networkPaths, routes: Object.fromEntries(routes) }
     })
 
-    private async routeState(id: string, { routes, written }: Records, entries: Entry[] | undefined): Promise<RouteState> {
-        const { installed, request, failed } = routes[id] ?? {}, entry = entries?.find(e => e.id === id)
+    private isQuick(file: string | undefined) {
+        return !!file && !path.relative(this.quickFolder, file).startsWith('..') && path.dirname(file) !== this.quickFolder
+    }
+
+    private async routeState(id: string, records: Records, entries: Entry[] | undefined): Promise<RouteState> {
+        const { installed, request, failed } = records.routes[id] ?? {}, entry = entries?.find(e => e.id === id)
         const ours = installed && (!entries || entry?.file && await this.same(entry.file, installed.video))
-        const used = ours ? installed.video : entry?.file, isQuick = (file?: string) => !!file && !path.relative(this.quickFolder, file).startsWith('..') && path.dirname(file) !== this.quickFolder
-        const unused: RouteState['unused'] = [], all = Object.entries(written).filter(([, w]) => w.route === id && !w.quick), current = used && written[used]
-        // only older ones: a newer one is waiting to be installed
-        if (current && !current.quick && entries) for (const [file, w] of all) {
-            if (file === used || w.changed >= current.changed || request?.video === file || await this.usedBy(entries, file)) continue
+        const used = ours ? installed.video : entry?.file, state: RouteState = { unused: entries ? await this.unused(id, used, records, entries) : [] }
+        if (ours) state.installed = { at: installed.at, video: installed.video, stamp: installed.stamp, quick: !!installed.quick }
+        else if (entry) state.installed = { video: entry.file, quick: this.isQuick(entry.file) }
+        if (request) state.request = { at: request.at, video: request.video, stamp: request.stamp, quick: !!request.quick, waiting: request.waiting }
+        if (failed) state.failed = failed
+        return state
+    }
+
+    /** the videos of a route that are older than the one that Incyclist uses: a newer one is waiting to be installed */
+    private async unused(id: string, used: string | undefined, { routes, written }: Records, entries: Entry[]) {
+        const unused: RouteState['unused'] = [], current = used && written[used]
+        if (!current || current.quick) return unused
+        for (const [file, w] of Object.entries(written)) {
+            if (w.route !== id || w.quick || file === used || w.changed >= current.changed) continue
+            if (routes[id]?.request?.video === file || await this.usedBy(entries, file)) continue
             const now = await look(file)
             if (now && now !== 'gone' && Number(now.size) === w.size) unused.push({ file, size: w.size })
         }
-        return {
-            ...ours ? { installed: { at: installed.at, video: installed.video, stamp: installed.stamp, quick: !!installed.quick } } : entry ? { installed: { video: entry.file, quick: isQuick(entry.file) } } : {},
-            ...request ? { request: { at: request.at, video: request.video, stamp: request.stamp, quick: !!request.quick, waiting: request.waiting } } : {},
-            ...failed ? { failed } : {}, unused
-        }
+        return unused
     }
 
     private async readReceipts(records: Records) {
-        for (const record of Object.values(records.routes)) {
-            const { request } = record
-            if (!request) continue
-            const { requestId, dir, at, waiting: _, ...route } = request, file = path.join(dir, 'receipts', `${requestId}.json`)
-            const waits = await stat(path.join(dir, 'requests', `${requestId}.json`)).then(() => true, () => false)
-            const receipt = await readJson<Receipt>(file)
-            if (receipt?.status === 'waiting') { request.waiting = receipt.reason; continue }
-            // the answer is written before the request is deleted
-            if (!receipt && waits) continue
-            delete record.request
-            if (!receipt) continue
-            if (receipt.status === 'done') {
-                record.installed = { ...route, at: receipt.updatedAt ?? new Date().toISOString() }
-                delete record.failed
-                if (!route.quick) await this.removeQuick(route.id, at)
-            }
-            else record.failed = { reason: receipt.reason ?? 'UNKNOWN', quick: !!route.quick }
-            await rm(file, { force: true }).catch(() => {})
+        for (const record of Object.values(records.routes)) if (record.request) await this.readReceipt(record, record.request)
+    }
+
+    private async readReceipt(record: RouteRecord, request: Request) {
+        const { requestId, dir, at, waiting: _, ...route } = request, file = path.join(dir, 'receipts', `${requestId}.json`)
+        const waits = await stat(path.join(dir, 'requests', `${requestId}.json`)).then(() => true, () => false)
+        const receipt = await readJson<Receipt>(file)
+        if (receipt?.status === 'waiting') { request.waiting = receipt.reason; return }
+        // the answer is written before the request is deleted
+        if (!receipt && waits) return
+        delete record.request
+        if (!receipt) return
+        if (receipt.status === 'done') {
+            record.installed = { ...route, at: receipt.updatedAt ?? new Date().toISOString() }
+            delete record.failed
+            if (!route.quick) await this.removeQuick(route.id, at)
         }
+        else record.failed = { reason: receipt.reason ?? 'UNKNOWN', quick: !!route.quick }
+        await rm(file, { force: true }).catch(() => {})
     }
 
     /** Incyclist has the full quality now. A preview that was made later stays */
@@ -164,39 +175,48 @@ export class Incyclist {
         if (newest !== undefined && newest < Date.parse(before)) await rm(dir, { recursive: true, force: true }).catch(err => console.warn('quick preview not deleted:', err.code))
     }
 
+    /** false: changed, or not there any more. undefined: cannot be found out */
+    private async isUnchanged(written: Records['written'], file: string): Promise<boolean | undefined> {
+        const now = await look(file), then = written[file]
+        return now === 'gone' ? false : now && Number(now.size) === then.size && Math.abs(Number(now.mtimeMs) - then.changed) < 2000
+    }
+    private async remove(written: Records['written'], file: string) {
+        try { await rm(file); delete written[file]; return true }
+        // it is being played, or the drive cannot be reached: next time
+        catch { return false }
+    }
+
     /** In doubt a file stays: nobody can bring it back */
     private async cleanUp(records: Records, entries: Entry[]) {
-        const { written, routes } = records
-        const unchanged = async (file: string): Promise<boolean | undefined> => {
-            const now = await look(file), then = written[file]
-            return now === 'gone' ? false : now && Number(now.size) === then.size && Math.abs(Number(now.mtimeMs) - then.changed) < 2000
-        }
-        const remove = async (file: string) => {
-            try { await rm(file); delete written[file]; return true }
-            // it is being played, or the drive cannot be reached: next time
-            catch { return false }
-        }
         const left: Records['replaced'] = []
-        for (const old of records.replaced) {
-            const { file, route } = old, record = routes[route], entry = entries.find(e => e.id === route)
-            // the user has deleted the route in Incyclist, or it was not written by this app
-            if (!written[file] || !entry && !record?.request) continue
-            const user = await this.usedBy(entries, file), current = record?.installed
-            if (user && user !== route) continue
-            if (user || record?.request || !entry?.file || !current || !await this.same(entry.file, current.video)) { left.push(old); continue }
-            if (await this.isNamed(current.xml, file)) continue
-            const state = await unchanged(file)
-            if (state === false) { delete written[file]; continue }
-            if (!state || !await remove(file)) left.push(old)
-        }
+        for (const old of records.replaced) if (await this.hasToWait(old, records, entries)) left.push(old)
         records.replaced = left
-        // quick previews: only the newest one, and the one that Incyclist uses
+        await this.cleanUpQuick(records, entries)
+    }
+
+    /** Deletes a video that has been replaced. true: not possible yet */
+    private async hasToWait({ file, route }: Records['replaced'][number], { written, routes }: Records, entries: Entry[]): Promise<boolean> {
+        const record = routes[route], entry = entries.find(e => e.id === route)
+        // the user has deleted the route in Incyclist, or it was not written by this app
+        if (!written[file] || !entry && !record?.request) return false
+        const user = await this.usedBy(entries, file), current = record?.installed
+        if (user && user !== route) return false
+        if (user || record?.request || !entry?.file || !current || !await this.same(entry.file, current.video)) return true
+        if (await this.isNamed(current.xml, file)) return false
+        const state = await this.isUnchanged(written, file)
+        if (state === false) { delete written[file]; return false }
+        return !state || !await this.remove(written, file)
+    }
+
+    /** quick previews: only the newest one stays, and the one that Incyclist uses */
+    private async cleanUpQuick({ written, routes }: Records, entries: Entry[]) {
         const quick = Object.entries(written).filter(([, w]) => w.quick)
         for (const [file, w] of quick) {
-            const state = await unchanged(file)
+            const state = await this.isUnchanged(written, file)
             // changed, or its folder is gone
             if (!state) { delete written[file]; continue }
-            if (quick.some(([, o]) => o.route === w.route && o.changed > w.changed) && routes[w.route]?.request?.video !== file && !await this.usedBy(entries, file)) await remove(file)
+            const older = quick.some(([, o]) => o.route === w.route && o.changed > w.changed)
+            if (older && routes[w.route]?.request?.video !== file && !await this.usedBy(entries, file)) await this.remove(written, file)
         }
     }
 
@@ -214,7 +234,8 @@ export class Incyclist {
             const mine = written[file] ? 'this' : 'foreign'
             if (!entries) return routes[id]?.installed ? mine : 'none'
             const user = await this.usedBy(entries, file)
-            return !user ? 'none' : user === id ? mine : 'other'
+            if (!user) return 'none'
+            return user === id ? mine : 'other'
         }))
     })
 

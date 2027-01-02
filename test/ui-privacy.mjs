@@ -167,7 +167,7 @@ try {
         await button('Dieses Video exportieren').click()
         await page.getByText('Fertig! In Incyclist').waitFor({ timeout: 180_000 })
         check(/Gesichter: \d+ Stellen? unkenntlich/.test((await questions())[0]), 'the question before the export says it as well')
-        check(/\d+ Stellen? unkenntlich/.test(await page.locator('.panel .card').last().innerText()), 'and the result')
+        check(/\d Stellen? unkenntlich/.test(await page.locator('.panel .card').last().innerText()), 'and the result')
         check(readdirSync(out, { recursive: true }).some(f => f.endsWith('.mp4')), 'exported')
         await shot('p10-exported')
         await menu('en')

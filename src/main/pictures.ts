@@ -31,6 +31,6 @@ export const pictures = async function* ({ ffmpeg, file, from, to, width, height
     }
     finally { if (!complete) p.kill('SIGKILL') }
     const code = await ended
-    if (code !== 0) throw new Error(`ffmpeg: ${errors.trim() || `exit code ${code}`}`)
+    if (code !== 0) throw new Error(`ffmpeg: ${errors.trim() || 'exit code ' + code}`)
     if (!n) throw new Error('No picture could be read')
 }

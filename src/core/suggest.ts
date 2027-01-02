@@ -18,21 +18,24 @@ const STOP_DISTANCE = 25
 
 export const newId = (): string => globalThis.crypto.randomUUID()
 
+/** the end of the slow phase next to a stop */
+const endOfSlow = (speed: Float64Array, from: number, step: 1 | -1, slowSpeed: number): number => {
+    let i = from
+    while (i + step >= 0 && i + step < speed.length && Math.abs(i - from) < MAX_EXTEND && speed[i] * KMH < slowSpeed) i += step
+    return i
+}
+
 /** Finds the times at which the bike stands, including slowing down and accelerating */
 export const suggestCuts = (track: RideTrack, coverage: Interval[], s: StopSettings): Cut[] => {
     const stops: Interval[] = []
     const { speed, t0 } = track
-    for (let i = 0; i < speed.length; i++) {
-        if (speed[i] * KMH >= s.stopSpeed) continue
-        let end = i
+    let begin = 0
+    while (begin < speed.length) {
+        if (speed[begin] * KMH >= s.stopSpeed) { begin++; continue }
+        let end = begin
         while (end + 1 < speed.length && speed[end + 1] * KMH < s.stopSpeed) end++
-        if (end - i + 1 >= s.minDuration) {
-            let a = i, b = end
-            while (a > 0 && i - a < MAX_EXTEND && speed[a] * KMH < s.slowSpeed) a--
-            while (b < speed.length - 1 && b - end < MAX_EXTEND && speed[b] * KMH < s.slowSpeed) b++
-            stops.push({ t0: t0 + a, t1: t0 + b })
-        }
-        i = end
+        if (end - begin + 1 >= s.minDuration) stops.push({ t0: t0 + endOfSlow(speed, begin, -1, s.slowSpeed), t1: t0 + endOfSlow(speed, end, 1, s.slowSpeed) })
+        begin = end + 1
     }
     return mergeIntervals(stops, MIN_KEEP)
         .filter(stop => totalLength(intersect(mergeIntervals(coverage), stop)) >= 1)

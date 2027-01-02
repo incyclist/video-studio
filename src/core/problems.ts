@@ -42,18 +42,44 @@ const runs = (n: number, test: (i: number) => boolean, maxGap: number): [number,
     return res
 }
 
+/** seconds of the ride that are in the video */
+const visibleSeconds = (t0: number, n: number, kept: Interval[]) => {
+    const res = new Uint8Array(n)
+    for (const k of kept) res.fill(1, Math.max(0, Math.ceil(k.t0 - t0)), Math.max(0, Math.floor(k.t1 - t0) + 1))
+    return res
+}
+
+const strongest = (a: number, b: number, value: (i: number) => number) => {
+    let max = 0
+    for (let i = a; i <= b; i++) if (Math.abs(value(i)) > Math.abs(max)) max = value(i)
+    return max
+}
+
+/** the last second that is too fast. A position that is wrong for some seconds: too fast and then too slow, so the correction needs both */
+const endOfJump = (speed: Float64Array, a: number, b: number) => {
+    const n = speed.length, to = Math.min(n - 1, b + WINDOW), from = speed[Math.max(0, a - 1)]
+    let end = to
+    while (end < n - 1 && end - to < MAX_LONGER && speed[end] - from > MAX_FASTER / 2 / 3.6) end++
+    return end - to >= MAX_LONGER ? b : Math.max(b, end)
+}
+
+/** different speeds on both sides */
+const joinProblem = (track: RideTrack, j: Join): Omit<Problem, 'id'> | undefined => {
+    const before = sampleTrack(track, j.t0).speed, after = sampleTrack(track, j.t1).speed
+    if (Math.abs(after - before) * 3.6 <= MAX_JOIN) return undefined
+    // the slower side is still braking or starting: cut until it is about as fast as the other one
+    const step = after < before ? 1 : -1, slow = after < before ? j.t1 : j.t0, wanted = Math.max(before, after) - MAX_JOIN / 2 / 3.6
+    let s = 1
+    while (s < MAX_LONGER && sampleTrack(track, slow + s * step).speed < wanted) s++
+    return { t0: Math.min(slow, slow + s * step), t1: Math.max(slow, slow + s * step), kind: 'join', value: Math.abs(after - before) * 3.6 }
+}
+
 /** What would look wrong when riding the video */
 export const findProblems = (track: RideTrack, kept: Interval[], joins: Join[]): Problem[] => {
     const { t0, speed, dist } = track, n = speed.length
-    const visible = new Uint8Array(n)
-    for (const k of kept) visible.fill(1, Math.max(0, Math.ceil(k.t0 - t0)), Math.max(0, Math.floor(k.t1 - t0) + 1))
+    const visible = visibleSeconds(t0, n, kept)
     const problems: Omit<Problem, 'id'>[] = []
     const range = (a: number, b: number, margin: number): Interval => ({ t0: t0 + Math.max(0, a - margin), t1: t0 + Math.min(n - 1, b + margin) })
-    const strongest = (a: number, b: number, value: (i: number) => number) => {
-        let max = 0
-        for (let i = a; i <= b; i++) if (Math.abs(value(i)) > Math.abs(max)) max = value(i)
-        return max
-    }
 
     const gradient = Float64Array.from({ length: n }, (_, i) => visible[i] ? gradientAt(track, dist[i], 20) : 0)
     for (const [a, b] of runs(n, i => !!visible[i] && Math.abs(gradient[i] - gradientAt(track, dist[i], 200)) > GRADIENT_SPIKE, 2 * GRADIENT_MARGIN)) {
@@ -66,14 +92,7 @@ export const findProblems = (track: RideTrack, kept: Interval[], joins: Join[]):
     const jumps = (i: number) => acceleration(i) > MAX_ACCELERATION || acceleration(i) < -MAX_BRAKING
         || (!!visible[Math.min(n - 1, i + WINDOW)] && (change(i) > MAX_FASTER || change(i) < -MAX_SLOWER))
     for (const [a, b] of runs(n, i => !!visible[i] && jumps(i), 2 * SPEED_MARGIN))
-    {
-        // a position that is wrong for some seconds: too fast and then too slow, so the correction needs both
-        const to = Math.min(n - 1, b + WINDOW), from = speed[Math.max(0, a - 1)]
-        let end = to
-        while (end < n - 1 && end - to < MAX_LONGER && speed[end] - from > MAX_FASTER / 2 / 3.6) end++
-        if (end - to >= MAX_LONGER) end = b
-        problems.push({ ...range(a, Math.max(b, end), SPEED_MARGIN), kind: 'speed', value: strongest(a, to, i => speed[i] * 3.6) })
-    }
+        problems.push({ ...range(a, endOfJump(speed, a, b), SPEED_MARGIN), kind: 'speed', value: strongest(a, Math.min(n - 1, b + WINDOW), i => speed[i] * 3.6) })
 
     for (const [a, b] of runs(n, i => !!visible[i] && speed[i] * 3.6 < MIN_SPEED, 3)) {
         if (b - a < 3) continue
@@ -81,16 +100,8 @@ export const findProblems = (track: RideTrack, kept: Interval[], joins: Join[]):
     }
 
     for (const gap of track.gaps.filter(g => intersect(kept, g).length)) problems.push({ ...gap, kind: 'gps', value: gap.t1 - gap.t0 })
-    for (const j of joins) {
-        const before = sampleTrack(track, j.t0).speed, after = sampleTrack(track, j.t1).speed
-        if (Math.abs(after - before) * 3.6 <= MAX_JOIN) continue
-        // the slower side is still braking or starting: cut until it is about as fast as the other one
-        const step = after < before ? 1 : -1, slow = after < before ? j.t1 : j.t0, wanted = Math.max(before, after) - MAX_JOIN / 2 / 3.6
-        let s = 1
-        while (s < MAX_LONGER && sampleTrack(track, slow + s * step).speed < wanted) s++
-        problems.push({ t0: Math.min(slow, slow + s * step), t1: Math.max(slow, slow + s * step), kind: 'join', value: Math.abs(after - before) * 3.6 })
-    }
+    problems.push(...joins.flatMap(j => joinProblem(track, j) ?? []))
     for (const j of joins.filter(j => !j.marker && j.automatic)) problems.push({ t0: j.t0, t1: j.t1, kind: 'jump', value: j.distance, marker: j.key })
 
-    return problems.sort((a, b) => a.t0 - b.t0).map(p => ({ ...p, id: `${p.kind}-${Math.round(p.t0)}` }))
+    return problems.toSorted((a, b) => a.t0 - b.t0).map(p => ({ ...p, id: `${p.kind}-${Math.round(p.t0)}` }))
 }

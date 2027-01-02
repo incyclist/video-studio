@@ -274,7 +274,10 @@ const createWindow = async () => {
 
 // Two of them would overwrite each other's notes about unfinished projects and installed routes
 if (!app.requestSingleInstanceLock()) app.quit()
-app.on('second-instance', () => { if (window?.isMinimized()) window.restore(); window?.focus() })
+app.on('second-instance', () => {
+    if (window?.isMinimized()) window.restore()
+    window?.focus()
+})
 
 void app.whenReady().then(() => {
     if (!app.hasSingleInstanceLock()) return
@@ -289,10 +292,14 @@ void app.whenReady().then(() => {
     app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) void createWindow() })
 })
 app.on('window-all-closed', () => app.quit())
+const quitAfterPreviews = async () => {
+    await previewsEnded()
+    // not within the event: Electron ignores it as long as it is still quitting
+    setImmediate(() => app.quit())
+}
 app.on('will-quit', e => {
     if (!isFfmpegRunning()) return
     e.preventDefault()
     stopFfmpeg()
-    // not within this event: Electron ignores it as long as it is still quitting
-    void previewsEnded().then(() => setImmediate(() => app.quit()))
+    void quitAfterPreviews()
 })

@@ -4,7 +4,10 @@ import { Readable } from 'node:stream'
 
 let binary: string | undefined
 export const setFfmpegPath = (path: string) => { binary = path }
-export const ffmpegPath = () => { if (!binary) throw new Error('ffmpeg is missing'); return binary }
+export const ffmpegPath = () => {
+    if (!binary) throw new Error('ffmpeg is missing')
+    return binary
+}
 
 export class CancelledError extends Error { constructor() { super('cancelled') } }
 class StalledError extends Error { constructor() { super('ffmpeg: no progress') } }
@@ -22,7 +25,7 @@ interface RunOptions {
     onProgress?: (seconds: number, bytes: number) => void
     onData?: (chunk: Buffer) => void
     /** what ffmpeg reads from pipe:0 */
-    input?: () => AsyncIterable<Buffer>
+    input?: () => Iterable<Buffer>
     /** give up if the output does not grow for this time (ms) */
     stallTimeout?: number
 }
@@ -81,7 +84,10 @@ export const runFfmpeg = (args: string[], { signal, onProgress, onData, input, s
             if (quitting || signal?.aborted) reject(new CancelledError())
             else if (code === 0) resolve()
             else if (stalled) reject(new StalledError())
-            else reject(new Error(`ffmpeg: ${[...errors, rest].filter(Boolean).slice(-4).join(' / ') || `exit code ${code}`}`))
+            else {
+                const reason = [...errors, rest].filter(Boolean).slice(-4).join(' / ')
+                reject(new Error(`ffmpeg: ${reason || 'exit code ' + code}`))
+            }
         })
     })
 

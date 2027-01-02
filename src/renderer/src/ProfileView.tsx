@@ -6,7 +6,7 @@ import { COLORS as C, GRADIENTS, gradientColor } from './gradient'
 import { duration, km, num, t } from './i18n'
 import { drawIcon } from './Icon'
 import { currentSample, seek, useStudio } from './store'
-import { drawPosition } from './Timeline'
+import { drawPosition } from './timelineDrawing'
 import { usePlan } from './widgets'
 
 const LEFT = 62, RIGHT = 12, TOP = 20, BOTTOM = 18, SPACE = 14
@@ -15,7 +15,10 @@ interface Sample extends RoutePoint { kmh: number, gradient: number }
 
 /** The candidate as Incyclist will show it: over the distance, without what is cut out */
 const percent = (v: number) => num(v, v % 1 ? 1 : 0).replace('-', '−')
-const limits = (from: number, to?: number) => to === undefined ? `> ${percent(from)} %` : from === -Infinity ? `< ${percent(to)} %` : `${percent(from)} … ${percent(to)} %`
+const limits = (from: number, to?: number) => {
+    if (to === undefined) return `> ${percent(from)} %`
+    return from === -Infinity ? `< ${percent(to)} %` : `${percent(from)} … ${percent(to)} %`
+}
 
 export const ProfileView = ({ candidate }: { candidate: Candidate }) => {
     const { track, time } = useStudio()

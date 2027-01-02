@@ -5,7 +5,7 @@ import { intersect } from '../../core/intervals'
 import { keptIntervals } from '../../core/suggest'
 import { isRoad } from '../../core/roadMatch'
 import { nearestTime, type RideTrack } from '../../core/track'
-import type { Cut, Interval } from '../../core/types'
+import type { Candidate, Cut, InfoText, Interval, ReferencePoint } from '../../core/types'
 import { COLORS as C } from './gradient'
 import { duration, t } from './i18n'
 import { ICONS } from './Icon'
@@ -18,13 +18,54 @@ import { activeCandidate, addCorrection, currentSample, matchTime, openText, ope
 export const cutNote = (c: Cut) => {
     const length = duration(c.t1 - c.t0)
     if (c.source === 'manual') return `${t('Schnitt', 'Cut')} · ${length}. ${t('Ändern unter „Bearbeiten“.', 'Change it in “Edit”.')}`
-    return `${t('Stopp', 'Stop')} · ${length}${c.enabled ? `. ${t('Wird im Video automatisch entfernt.', 'It is removed from the video automatically.')}` : ''}`
+    const stop = `${t('Stopp', 'Stop')} · ${length}`
+    return c.enabled ? `${stop}. ${t('Wird im Video automatisch entfernt.', 'It is removed from the video automatically.')}` : stop
 }
 
 const line = (track: RideTrack, { t0, t1 }: Interval): L.LatLngTuple[] => {
     const res: L.LatLngTuple[] = []
     for (let i = Math.max(0, Math.floor(t0 - track.t0)); i <= Math.min(track.lat.length - 1, Math.ceil(t1 - track.t0)); i++) res.push([track.lat[i], track.lng[i]])
     return res
+}
+
+const cutMarker = (track: RideTrack, c: Cut, editing: boolean) => {
+    const middle = (c.t0 + c.t1) / 2, s = currentSample(track, middle)!
+    const action = c.enabled ? t('entfernt – Klick: behalten', 'removed – click: keep') : t('bleibt – Klick: entfernen', 'kept – click: remove')
+    return L.circleMarker([s.lat, s.lng], { radius: editing ? 7 : 5, weight: 2, color: C.app, fillColor: c.enabled || !editing ? C.cut : C.position, fillOpacity: 1, bubblingMouseEvents: false })
+        .bindTooltip(editing ? `${duration(c.t1 - c.t0)} · ${action}` : cutNote(c))
+        .on('click', () => {
+            // while a picture is being matched, a stop is a good place for it
+            if (useStudio.getState().tool === 'match') matchTime(nearestTime(track, s.lat, s.lng, middle))
+            else if (editing) toggleCut(c.id)
+            else seek(middle, true)
+        })
+        .on('contextmenu', e => openCutMenu(e.originalEvent, c, nearestTime(track, e.latlng.lat, e.latlng.lng, middle)))
+}
+const referenceMarker = (track: RideTrack, r: ReferencePoint) => {
+    const s = currentSample(track, r.t)!
+    return L.marker([s.lat, s.lng], { interactive: false, icon: L.divIcon({ className: 'reference', html: `<svg viewBox="0 0 24 24"><path d="${ICONS['map-pin']}" /></svg>`, iconSize: [26, 26], iconAnchor: [13, 24] }) })
+}
+const textMarker = (track: RideTrack, x: InfoText, selected: boolean) => {
+    const s = currentSample(track, x.t)!, title = firstLine(x.text)
+    return L.marker([s.lat, s.lng], { title, icon: L.divIcon({ className: `text-mark ${selected ? 'selected' : ''}`, iconSize: [22, 18], html: '<svg viewBox="0 0 22 18"><path d="M5 5.5h12M5 9h12M5 12.5h8" /></svg>' }) })
+        .on('click', () => openText(x.id)).on('contextmenu', e => openTextMenu(e.originalEvent, x.id, title))
+}
+
+/** The ride, what is filmed of it, and the videos. `scope`: the open video, `chosenId`: the one that is selected in the overview */
+const videoLines = (track: RideTrack, { placements, project: { candidates, cuts } }: ReturnType<typeof useStudio.getState>, scope: Candidate | undefined, chosenId: string | undefined) => {
+    const ride = { t0: track.t0, t1: track.t1 }, lines: [Interval, L.PolylineOptions][] = [[ride, { color: C.ride, weight: 2, opacity: 0.8 }]]
+    for (const k of intersect(keptIntervals(ride, placements, []), scope ?? ride)) lines.push([k, { color: C.ride, weight: 4 }])
+    for (const c of scope ? [scope] : candidates) {
+        for (const k of keptIntervals(c, placements, scope ? cuts : [])) lines.push([k, { color: C.video, weight: c.id === chosenId ? 8 : 5 }])
+    }
+    return lines
+}
+
+/** what the mouse does on the map */
+const mapHint = (tool: string, editing: boolean, step: string) => {
+    if (tool !== 'select') return undefined
+    if (!editing) return t('Klick: dorthin springen · Rechtsklick: Video starten oder beenden', 'Click: go there · Right-click: start or end a video')
+    return step === 'track' || step === 'tasks' ? t('Klick: dorthin springen · Rechtsklick auf eine Straße: Strecke dort entlang führen', 'Click: go there · Right-click a road: route along it') : t('Klick: dorthin springen · Rechtsklick: Schnitt beginnen oder beenden', 'Click: go there · Right-click: start or end a cut')
 }
 
 export const MapView = () => {
@@ -79,34 +120,15 @@ export const MapView = () => {
         const add = (range: Interval, style: L.PolylineOptions) => L.polyline(line(track, range), { interactive: false, ...style }).addTo(group)
         const open = tab === 'candidates' ? activeId : undefined, scope = open ? project.candidates.find(c => c.id === open) : undefined
         const visible = (i: Interval) => !scope || (i.t0 < scope.t1 && i.t1 > scope.t0)
-        add({ t0: track.t0, t1: track.t1 }, { color: C.ride, weight: 2, opacity: 0.8 })
-        for (const k of intersect(keptIntervals({ t0: track.t0, t1: track.t1 }, placements, []), scope ?? { t0: track.t0, t1: track.t1 })) add(k, { color: C.ride, weight: 4 })
-        for (const c of project.candidates.filter(c => !scope || c === scope)) for (const k of keptIntervals(c, placements, scope ? project.cuts : [])) add(k, { color: C.video, weight: overview && c.id === chosenId ? 8 : 5 })
+        for (const [range, style] of videoLines(track, useStudio.getState(), scope, overview ? chosenId : undefined)) add(range, style)
         // on top of the tracks: it shows where they differ
         if (showRaw && !overview && !otherRoad) L.polyline(points.filter(p => visible({ t0: p.t, t1: p.t })).map(p => [p.lat, p.lng] as L.LatLngTuple), { color: C.app, weight: 2.5, dashArray: '3 4', interactive: false }).addTo(group)
         if (otherRoad) L.polyline(otherRoad, { color: C.focus, weight: 5, dashArray: '6 7', interactive: false }).addTo(group)
         if (selection) add(selection, { color: C.focus, weight: 7, opacity: 0.8 })
-        for (const c of project.cuts.filter(visible)) {
-            const s = currentSample(track, (c.t0 + c.t1) / 2)!
-            L.circleMarker([s.lat, s.lng], { radius: editing ? 7 : 5, weight: 2, color: C.app, fillColor: c.enabled || !editing ? C.cut : C.position, fillOpacity: 1, bubblingMouseEvents: false })
-                .bindTooltip(editing ? `${duration(c.t1 - c.t0)} · ${c.enabled ? t('entfernt – Klick: behalten', 'removed – click: keep') : t('bleibt – Klick: entfernen', 'kept – click: remove')}` : cutNote(c))
-                .on('click', () => {
-                    // while a picture is being matched, a stop is a good place for it
-                    if (useStudio.getState().tool === 'match') matchTime(nearestTime(track, s.lat, s.lng, (c.t0 + c.t1) / 2))
-                    else if (editing) toggleCut(c.id)
-                    else seek((c.t0 + c.t1) / 2, true)
-                })
-                .on('contextmenu', e => openCutMenu(e.originalEvent, c, nearestTime(track, e.latlng.lat, e.latlng.lng, (c.t0 + c.t1) / 2))).addTo(group)
-        }
-        for (const r of project.sync.references.filter(r => visible({ t0: r.t, t1: r.t }))) {
-            const s = currentSample(track, r.t)!
-            L.marker([s.lat, s.lng], { interactive: false, icon: L.divIcon({ className: 'reference', html: `<svg viewBox="0 0 24 24"><path d="${ICONS['map-pin']}" /></svg>`, iconSize: [26, 26], iconAnchor: [13, 24] }) }).addTo(group)
-        }
-        if (scope && step === 'texts') for (const x of openTexts().filter(x => visible({ t0: x.t, t1: x.t }) && !isEmpty(x.text))) {
-            const s = currentSample(track, x.t)!
-            L.marker([s.lat, s.lng], { title: firstLine(x.text), icon: L.divIcon({ className: `text-mark ${x.id === textId ? 'selected' : ''}`, iconSize: [22, 18], html: '<svg viewBox="0 0 22 18"><path d="M5 5.5h12M5 9h12M5 12.5h8" /></svg>' }) })
-                .on('click', () => openText(x.id)).on('contextmenu', e => openTextMenu(e.originalEvent, x.id, firstLine(x.text))).addTo(group)
-        }
+        for (const c of project.cuts.filter(visible)) cutMarker(track, c, editing).addTo(group)
+        for (const r of project.sync.references.filter(r => visible({ t0: r.t, t1: r.t }))) referenceMarker(track, r).addTo(group)
+        const texts = scope && step === 'texts' ? openTexts().filter(x => visible({ t0: x.t, t1: x.t }) && !isEmpty(x.text)) : []
+        for (const x of texts) textMarker(track, x, x.id === textId).addTo(group)
     }, [track, points, placements, project.infoTexts, project.rights, step, textId, project.candidates, project.cuts, project.sync.references, selection, showRaw, tab, activeId, chosenId, otherRoad])
 
     // both roads have to be visible
@@ -149,7 +171,7 @@ export const MapView = () => {
     }, [tool, track, time])
 
     return <section className="map">
-        <div ref={box} className={`leaflet ${tool}`} data-hint={tool === 'select' ? editing ? step === 'track' || step === 'tasks' ? t('Klick: dorthin springen · Rechtsklick auf eine Straße: Strecke dort entlang führen', 'Click: go there · Right-click a road: route along it') : t('Klick: dorthin springen · Rechtsklick: Schnitt beginnen oder beenden', 'Click: go there · Right-click: start or end a cut') : t('Klick: dorthin springen · Rechtsklick: Video starten oder beenden', 'Click: go there · Right-click: start or end a video') : undefined} />
+        <div ref={box} className={`leaflet ${tool}`} data-hint={mapHint(tool, editing, step)} />
         {track && !overview && <div className="map-tools">
             <label><input type="checkbox" checked={showRaw} onChange={e => setShowRaw(e.target.checked)} />{t('GPS-Rohdaten', 'Raw GPS data')}</label>
             {tool === 'move' && <label>{t('Wirkung', 'Range')} ±{radius} s<input type="range" min={3} max={60} value={radius} onChange={e => setRadius(Number(e.target.value))} /></label>}

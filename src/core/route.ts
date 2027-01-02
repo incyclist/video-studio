@@ -57,7 +57,7 @@ export const outputFps = (source: number, wanted = 0): Fps => {
     // more frames than there are would only be copies
     if (wanted && wanted <= fps * 1.01) return wanted % 25 && Math.abs(fps - Math.round(fps)) > 0.01 ? { num: wanted * 1000, den: 1001 } : { num: wanted, den: 1 }
     while (fps > 35) fps /= 2
-    return RATES.reduce((best, r) => Math.abs(r.num / r.den - fps) < Math.abs(best.num / best.den - fps) ? r : best)
+    return RATES.reduce((best, r) => Math.abs(r.num / r.den - fps) < Math.abs(best.num / best.den - fps) ? r : best, RATES[0])
 }
 
 export const planPieces = (kept: Interval[], placements: Placement[], fps: Fps, joins: Join[] = []): Piece[] => {
@@ -161,7 +161,7 @@ export const pointAtRideTime = (route: Route, t: number): RoutePoint => route.po
 export const fileBase = (name: string): string => {
     const plain = name.replaceAll('ß', 'ss').replaceAll(/[äöüÄÖÜ]/g, c => ({ ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue' })[c]!)
         .normalize('NFD').replaceAll(/[\u0300-\u036f]/g, '')
-    return plain.replaceAll(/[^A-Za-z0-9]+/g, '_').replaceAll(/^_+|_+$/g, '') || 'route'
+    return plain.replaceAll(/[^A-Za-z0-9]+/g, '_').replaceAll(/^_|_$/g, '') || 'route'
 }
 
 /** Names must be unique within one export */
@@ -169,8 +169,8 @@ export const fileBases = (candidates: Pick<Candidate, 'name' | 'country' | 'base
     const used = new Set<string>()
     return candidates.map(c => {
         const base = c.base ?? `${c.country ? c.country + '_' : ''}${fileBase(c.name)}`
-        let name = base
-        for (let i = 2; used.has(name.toLowerCase()); i++) name = `${base}_${i}`
+        let name = base, n = 2
+        while (used.has(name.toLowerCase())) name = `${base}_${n++}`
         used.add(name.toLowerCase())
         return name
     })
@@ -180,7 +180,7 @@ export const fileBases = (candidates: Pick<Candidate, 'name' | 'country' | 'base
 export const cutTime = (ms: number): string => {
     const parse = (s: string) => { const [h, m, sec] = s.split(':').map(Number); return sec + m * 60 + h * 3600 }
     const text = (h: number, m: number, rest: number) => `${h}:${String(m).padStart(2, '0')}:${(rest / 1000).toFixed(3).padStart(6, '0').replace(/\.000$/, '')}`
-    const nice = text(Math.floor(ms / 3600_000), Math.floor(ms / 60_000) % 60, ms % 60_000)
+    const nice = text(Math.floor(ms / 3_600_000), Math.floor(ms / 60_000) % 60, ms % 60_000)
     return parse(nice) === ms / 1000 ? nice : text(0, 0, ms)
 }
 
@@ -197,22 +197,28 @@ export interface RouteDescription {
     next?: string
     parts: { name: string, start: number, end: number }[]
     texts?: { distance: number, text: Translations }[]
-    localized?: Candidate['localized']
+    localized?: NonNullable<Candidate['localized']>
     rights?: { fields: Rights, years: Years }
     /** a route without positions: written in the format that has none */
     program?: Program
 }
 
 /** a real line break in an attribute would be lost, Incyclist reads the two characters \n */
-const textAttributes = (text: Translations) => Object.entries(text).filter(([, v]) => v.trim()).sort(([a], [b]) => Number(b === 'en') - Number(a === 'en'))
-    .map(([lang, v]) => ` ${lang}="${escapeXml(wrap(v).join('\\n')).replaceAll(/[\u0000-\u001f]/g, ' ')}"`).join('')
+const textAttributes = (text: Translations) => {
+    const attribute = (lang: string, value: string) => ` ${lang}="${escapeXml(value).replaceAll(/[\u0000-\u001f]/g, ' ')}"`
+    return Object.entries(text).filter(([, v]) => v.trim()).sort(([a], [b]) => Number(b === 'en') - Number(a === 'en'))
+        .map(([lang, v]) => attribute(lang, wrap(v).join(String.raw`\n`))).join('')
+}
 
 /** The points are in the GPX file next to it, unless the route has none */
 export const toRouteXml = (d: RouteDescription, route: Route, fps: Fps): string => {
     const { program } = d, root = program ? 'kwt' : 'gpx-import', attributes = (all: object) => Object.entries(all).map(([k, v]) => ` ${k}="${v}"`).join('')
     const tag = (name: string, value: string | number) => `\t<${name}>${escapeXml(String(value))}</${name}>`
-    const translated = (name: string, value: string, other?: LocalizedText) => other
-        ? `\t<${name}${Object.entries({ ...other.all, [other.lang]: value }).map(([l, v]) => ` ${l}="${escapeXml(v)}"`).join('')} />` : tag(name, value)
+    const translated = (name: string, value: string, other?: LocalizedText) => {
+        if (!other) return tag(name, value)
+        const texts = Object.entries({ ...other.all, [other.lang]: value }).map(([l, v]) => ` ${l}="${escapeXml(v)}"`).join('')
+        return `\t<${name}${texts} />`
+    }
     const list = (name: string, items: string[]) => items.length ? [`\t<${name}>`, ...items.map(i => `\t\t${i}`), `\t</${name}>`] : []
     return [
         '<?xml version="1.0" encoding="utf-8" standalone="yes"?>',

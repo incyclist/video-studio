@@ -14,7 +14,7 @@ import type { Candidate, ExportRecord, ImportedVideo, InfoText, Interval, Progra
 const LATIN = ('nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest '
     + 'Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig '
     + 'agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml').split(' ')
-const NAMED: Record<string, string> = { ...Object.fromEntries(LATIN.map((n, i) => [n, String.fromCharCode(160 + i)])), euro: '€', ndash: '–', mdash: '—', hellip: '…', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', bdquo: '„' }
+const NAMED: Record<string, string> = { ...Object.fromEntries(LATIN.map((n, i) => [n, String.fromCodePoint(160 + i)])), euro: '€', ndash: '–', mdash: '—', hellip: '…', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', bdquo: '„' }
 /** written by hand, many of these files contain the names of HTML */
 const withoutEntities = (xml: string) => xml.replaceAll(/&([A-Za-z]+\d*);/g, (all, name) => NAMED[name] ?? all)
 
@@ -50,9 +50,9 @@ export interface RouteFile {
 
 const OLD_FORMAT = 'This older format (kwt) cannot be opened yet, only routes with a GPX file'
 const seconds = (time: string) => time.split(':').reduce((s, p) => s * 60 + Number(p), 0)
-const translated = (v: unknown): string | Translations => {
-    if (typeof v !== 'object' || !v) return v === undefined || v === null ? '' : String(v)
-    const { '#text': plain, ...all } = v as Record<string, string>
+const translated = (v: string | Record<string, string> | null | undefined): string | Translations => {
+    if (typeof v === 'string' || !v) return v || ''
+    const { '#text': plain, ...all } = v
     return Object.keys(all).length ? all : plain ?? ''
 }
 
@@ -74,7 +74,7 @@ export const parseRouteFile = (xml: string, profile?: Program['altitudes']): Rou
         cuts: asArray<any>(r.cuts?.cut).map(c => seconds(String(c?.time))).filter(Number.isFinite).sort((a, b) => a - b),
         duration: frames > 0 && fps > 0 ? frames / fps : Number(text('duration')) || undefined,
         elevationShift: Math.max(0, Math.round(Number(text('elevation-shift')) || 0)),
-        texts: asArray<any>(r.informations?.information).map(({ distance, ...text }) => ({ distance: Number(distance), text: Object.fromEntries(Object.entries<string>(text).map(([l, v]) => [l === 'text' ? 'en' : l, v.replaceAll('\\n', '\n')])) })).filter(x => Number.isFinite(x.distance)),
+        texts: asArray<any>(r.informations?.information).map(({ distance, ...text }) => ({ distance: Number(distance), text: Object.fromEntries(Object.entries<string>(text).map(([l, v]) => [l === 'text' ? 'en' : l, v.replaceAll(String.raw`\n`, '\n')])) })).filter(x => Number.isFinite(x.distance)),
         segments: asArray<any>(r.segments?.segment).map(s => ({ name: String(s.name ?? ''), start: Number(s.start), end: Number(s.end) })).filter(s => s.end > s.start),
         ...readRights(text), updated: Number(/\d{4}$/.exec(text('copyright-years') ?? '')?.[0]) || undefined,
         ...own ? {} : { program: readProgram(r, profile ?? readAltitudes(r)), positions }, ...roadmovie ? { foreign: true } : {}
@@ -127,8 +127,11 @@ export const importRoute = (route: RouteFile, gpx: string, video: { duration: nu
     if (route.program) return importProgram(route, video, lang)
     const raw = asArray<any>(parseXml(gpx)?.gpx?.trk).slice(0, 1).flatMap(trk => asArray<any>(trk?.trkseg)).flatMap(seg => asArray<any>(seg?.trkpt))
     let ele = 0
-    const all = raw.map(p => ({ lat: Number(p.lat), lng: Number(p.lon), t: Date.parse(p.time) / 1000, ele: ele = Number.isFinite(Number.parseFloat(p.ele)) ? Number.parseFloat(p.ele) : ele }))
-        .filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lng))
+    const all = raw.map(p => {
+        const own = Number.parseFloat(p.ele)
+        if (Number.isFinite(own)) ele = own
+        return { lat: Number(p.lat), lng: Number(p.lon), t: Date.parse(p.time) / 1000, ele }
+    }).filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lng))
     const timed = all.length > 0 && all.every(p => Number.isFinite(p.t)), start = timed ? all[0].t : NO_DATE
     const points: TrackPoint[] = []
     for (const p of all) if (!points.length || (metres(points.at(-1)!, p) >= 1 && (!timed || p.t > points.at(-1)!.t))) points.push(p)
@@ -137,7 +140,10 @@ export const importRoute = (route: RouteFile, gpx: string, video: { duration: nu
     // without times the video is distributed evenly over the distance
     const lengths = points.map((p, i) => i ? metres(points[i - 1], p) : 0), total = lengths.reduce((s, v) => s + v, 0)
     let sum = 0
-    const inVideo = points.map((p, i) => timed ? p.t - start : (sum += lengths[i]) / total * (route.duration ?? video.duration))
+    const inVideo = points.map((p, i) => {
+        sum += lengths[i]
+        return timed ? p.t - start : sum / total * (route.duration ?? video.duration)
+    })
 
     const last = points.length - 1, cuts = new Set<number>()
     for (const cut of route.cuts) {
@@ -202,7 +208,7 @@ const describe = (route: RouteFile, range: Interval, timeAt: (distance: number) 
 
 /** the wording that comes from copyright and licence: only the line breaks can be others */
 const isDefault = ({ rights, created, updated }: RouteFile, text: Translations) => {
-    const plain = (x: Translations) => JSON.stringify(Object.entries(x).map(([l, v]) => [l, v.replaceAll(/\s+/g, ' ').trim()]).sort())
+    const plain = (x: Translations) => JSON.stringify(Object.entries(x).map(([l, v]) => [l, v.replaceAll(/\s+/g, ' ').trim()]).sort(([a], [b]) => a.localeCompare(b)))
     return !!rights && plain(rightsText(rights, yearsOf(created, updated))) === plain(text)
 }
 
@@ -211,6 +217,12 @@ export const importedRecordings = ({ name, chunks }: ImportedVideo, file: Record
     id: `${name}#${i + 1}`, name: chunks.length > 1 ? `${name} · ${i + 1}` : name, duration, created: file.created, gpsStart: t0, motion: { source: 'image', values: [] },
     chapters: [{ ...file.chapters[0], start: 0, duration, offset: at }]
 }))
+
+/** the frame rate of the file, not half of it */
+const keptFps = (source: number, standard: Project['exportSettings']['fps']): Project['exportSettings']['fps'] => {
+    if (source > 55) return 60
+    return source > 35 ? 50 : standard
+}
 
 /** A new project with the settings of `base`. The video is a finished export already, it is encoded again only if that is necessary. */
 export const projectOfRoute = (base: Project, files: { dir: string, base: string, route: RouteFile, gpx?: string, preview?: string }, file: Recording, size: number, lang: string): { project: Project, recordings: Recording[] } => {
@@ -227,8 +239,8 @@ export const projectOfRoute = (base: Project, files: { dir: string, base: string
         track: { ...base.track, gpsNoise: 1, eleSmoothing: 20 },
         candidates: [{ ...candidate, ...foreign ? {} : { base: files.base }, previewImage: files.preview }], infoTexts: texts, ...languages.length ? { textLanguages: languages } : {},
         markers: Object.fromEntries(recordings.slice(1).map(r => [`off:${r.id}`, true])),
-        // the frame rate of the file, not half of it. The picture stays as it is
-        exportSettings: { ...base.exportSettings, ...program ? { cropTo16x9: false } : {}, fps: video.fps > 55 ? 60 : video.fps > 35 ? 50 : base.exportSettings.fps }
+        // the picture stays as it is
+        exportSettings: { ...base.exportSettings, ...program ? { cropTo16x9: false } : {}, fps: keptFps(video.fps, base.exportSettings.fps) }
     }
     if (convert) return { project, recordings }
     const { pieces, fps } = planCandidate(candidate, project, placeRecordings(recordings, project.sync), buildTrack(imported.points, project.track, [])), rate = fps.num / fps.den

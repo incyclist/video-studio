@@ -30,7 +30,7 @@ export const PrivacyDialog = () => {
     const content = (): [string, ReactNode] => {
         const title = t('Gesichter unkenntlich machen', 'Blur faces')
         if (load !== undefined) return [title, <>
-            <p role="status">{load === 'checking' ? t('Der Zusatz wird geprüft …', 'Checking the add-on …') : t(`Der Zusatz wird geladen: ${num(load / 1e6)} von ${fileSize(size)}`, `Downloading the add-on: ${num(load / 1e6)} of ${fileSize(size)}`)}</p>
+            <p><output>{load === 'checking' ? t('Der Zusatz wird geprüft …', 'Checking the add-on …') : t(`Der Zusatz wird geladen: ${num(load / 1e6)} von ${fileSize(size)}`, `Downloading the add-on: ${num(load / 1e6)} of ${fileSize(size)}`)}</output></p>
             {load === 'checking' ? <progress /> : <progress value={load} max={size || 1} />}
             {row(<button key="c" onClick={cancelAddon}>{t('Abbrechen', 'Cancel')}</button>, <button key="b" onClick={closeAddonDialog}>{t('Im Hintergrund laden', 'Continue in background')}</button>)}
         </>]
@@ -67,28 +67,48 @@ export const usePrivacyOpen = (c: Candidate) => {
     return { mark: all.blur && !searching && all.searched && all.missing > 0, missing: drawing || possible && !searching && all.missing > 0 }
 }
 
+/** how long the search takes for one second of a recording */
+const useRate = () => useStudio(s => s.addon?.state === 'on' ? s.addon.rate : 1)
+
+/** while it is running */
+const SearchCard = ({ search }: { search: NonNullable<ReturnType<typeof useStudio.getState>['search']> }) => {
+    const usual = useRate(), { done, total } = searchPosition(search), left = Math.max(0, total - done) * (search.done > 30 ? search.spent / 1000 / search.done : usual)
+    return <output className="card form"><strong>{t('Gesichter werden gesucht', 'Finding faces')}</strong>
+        <progress value={done / Math.max(1, total)} />
+        <small>{search.waiting ? t('Die Suche wartet, bis der Export fertig ist.', 'The search waits until the export is finished.') : <>{duration(done)} {t('von', 'of')} {duration(total)} · {t('noch', 'still')} {roughly(left)}</>}</small>
+        <small>{t('Gefundenes ist gespeichert.', 'Finds are saved.')}</small>
+        <button onClick={stopSearch}>{t('Anhalten', 'Stop')}</button></output>
+}
+
+/** why a part has not been searched. `done`, `total`: seconds */
+const MissingInfo = ({ done, total }: { done: number, total: number }) => {
+    const { searchFailed, unreadable } = useStudio(), unfinished = useStudio(s => s.project.privacy?.unfinished)
+    const text = () => {
+        if (unreadable.length) return t(`${duration(lengthOf(unreadable))} min lassen sich nicht durchsuchen. Bitte selbst ansehen.`, `${duration(lengthOf(unreadable))} min cannot be searched. Please look at them yourself.`)
+        if (searchFailed) return t(`Die Suche wurde unterbrochen. ${duration(done)} von ${duration(total)} sind durchsucht und gespeichert.`, `The search was interrupted. ${duration(done)} of ${duration(total)} have been searched and saved.`)
+        if (unfinished) return t(`Angehalten. ${duration(done)} von ${duration(total)} sind durchsucht.`, `Stopped. ${duration(done)} of ${duration(total)} have been searched.`)
+        return t(`${duration(total - done)} min sind noch nicht durchsucht, weil sich Start, Ende oder Schnitte geändert haben.`, `${duration(total - done)} min have not been searched yet, because start, end or cuts have changed.`)
+    }
+    return <Info>{text()}</Info>
+}
+
 export const PrivacyStep = ({ candidate: c }: { candidate: Candidate }) => {
-    const { project: { candidates, privacy }, addon, search, searchFailed, unreadable } = useStudio()
+    const { project: { candidates, privacy }, addon, search } = useStudio(), rate = useRate()
     const [everything, setEverything] = useState(false), several = candidates.length > 1, only = everything && several ? undefined : c.id
     const videos = useVideos(only), { all } = usePrivacy(videos), here = usePrivacy(useVideos(c.id)).all, ids = videos.map(v => v.id)
-    const { found, missing, total, searched } = all, done = total - missing, time = roughly(missing * (addon?.state === 'on' ? addon.rate : 1)), entire = roughly(total * (addon?.state === 'on' ? addon.rate : 1))
+    const { found, missing, total, searched } = all, done = total - missing, time = roughly(missing * rate), entire = roughly(total * rate)
     // if only other videos are left, going on is the main thing
     const drawing = useStudio(s => !!s.box), main = here.missing && !drawing ? 'primary' : ''
-    const start = (text: string) => addon?.state === 'on' ? <button className={main} onClick={() => void startSearch(ids)}>{text}</button>
-        : addon?.state === 'off' && <button className={main} onClick={openAddonDialog}>{t('Zusatz laden und suchen …', 'Download the add-on and search …')}</button>
+    const start = (text: string) => {
+        if (addon?.state === 'on') return <button className={main} onClick={() => void startSearch(ids)}>{text}</button>
+        return addon?.state === 'off' && <button className={main} onClick={openAddonDialog}>{t('Zusatz laden und suchen …', 'Download the add-on and search …')}</button>
+    }
     const again = async () => {
         if (await window.studio.ask({ message: t('Noch einmal suchen?', 'Search again?'), detail: t(`Das dauert ${entire}. Deine Änderungen bleiben erhalten.`, `This takes ${entire}. Your changes are kept.`), yes: t('Suchen', 'Search'), no: t('Abbrechen', 'Cancel') })) void startSearch(ids, true)
     }
 
     const card = () => {
-        if (search) {
-            const position = searchPosition(search), left = Math.max(0, position.total - position.done) * (search.done > 30 ? search.spent / 1000 / search.done : addon?.state === 'on' ? addon.rate : 1)
-            return <div className="card form" role="status"><strong>{t('Gesichter werden gesucht', 'Finding faces')}</strong>
-                <progress value={position.done / Math.max(1, position.total)} />
-                <small>{search.waiting ? t('Die Suche wartet, bis der Export fertig ist.', 'The search waits until the export is finished.') : <>{duration(position.done)} {t('von', 'of')} {duration(position.total)} · {t('noch', 'still')} {roughly(left)}</>}</small>
-                <small>{t('Gefundenes ist gespeichert.', 'Finds are saved.')}</small>
-                <button onClick={stopSearch}>{t('Anhalten', 'Stop')}</button></div>
-        }
+        if (search) return <SearchCard search={search} />
         const choice = several && <div className="choice"><button className={only ? 'active' : ''} onClick={() => setEverything(false)}>{t('Dieses Video', 'This video')}</button><button className={only ? '' : 'active'} onClick={() => setEverything(true)}>{t(`Alle ${candidates.length} Videos`, `All ${candidates.length} videos`)}</button></div>
         if (missing && !searched && !privacy?.unfinished) return <>
             <h2>{t('Gesichter suchen', 'Find faces')}</h2>
@@ -100,11 +120,7 @@ export const PrivacyStep = ({ candidate: c }: { candidate: Candidate }) => {
             <Info>{responsible()}</Info>
             <p className="muted gap">{t('Nur einzelne Stellen? Rechtsklick auf das Gesicht im Bild: „Hier unkenntlich machen“. Das geht ohne Suche und auch mit einem Kennzeichen.', 'Only single places? Right-click the face in the picture: “Blur here”. This works without a search, and also for a number plate.')}</p>
         </>
-        if (missing) return <>{choice}<Info>
-            {unreadable.length ? t(`${duration(lengthOf(unreadable))} min lassen sich nicht durchsuchen. Bitte selbst ansehen.`, `${duration(lengthOf(unreadable))} min cannot be searched. Please look at them yourself.`)
-                : searchFailed ? t(`Die Suche wurde unterbrochen. ${duration(done)} von ${duration(total)} sind durchsucht und gespeichert.`, `The search was interrupted. ${duration(done)} of ${duration(total)} have been searched and saved.`)
-                    : privacy?.unfinished ? t(`Angehalten. ${duration(done)} von ${duration(total)} sind durchsucht.`, `Stopped. ${duration(done)} of ${duration(total)} have been searched.`)
-                        : t(`${duration(missing)} min sind noch nicht durchsucht, weil sich Start, Ende oder Schnitte geändert haben.`, `${duration(missing)} min have not been searched yet, because start, end or cuts have changed.`)}</Info>
+        if (missing) return <>{choice}<MissingInfo done={done} total={total} />
             {start(privacy?.unfinished ? t(`Weitersuchen (${time})`, `Continue the search (${time})`) : t(`Rest durchsuchen (${time})`, `Search the rest (${time})`))}</>
         return <>{choice}{!found && <Info>{t('Keine Gesichter gefunden. Bitte sieh das Video vor dem Teilen trotzdem einmal an.', 'No faces found. Please still watch the video once before you share it.')}</Info>}
             <p className="muted">{t('Alles durchsucht', 'Everything searched')}{addon?.state === 'on' && <> · <button className="link inline" onClick={() => void again()}>{t('Noch einmal suchen …', 'Search again …')}</button></>}</p></>

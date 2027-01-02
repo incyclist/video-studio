@@ -26,11 +26,12 @@ export const Toolbar = ({ empty }: { empty: boolean }) => {
     const { tab, activeId, file, project, saved, undoStack, redoStack, recordings, track, syncInfo } = useStudio(), certain = useCertainMatch(), name = useProjectName(), save = useStudio(canSave), fixed = useStudio(isFixed)
     const loaded = !!track && recordings.length > 0
     const { candidates } = project, editing = tab === 'candidates' && candidates.some(c => c.id === activeId), first = t('Zuerst Fahrt und Aufnahmen einlesen', 'Load the ride and the recordings first')
+    const noVideo = candidates.length ? undefined : t('Zuerst ein Video festlegen', 'Choose a video first')
     const all: { label: string, active: boolean, done: boolean, open: () => void, missing?: string, note?: string }[] = [
         { label: t('Einlesen', 'Load'), active: tab === 'files', done: loaded, open: () => openTab('files') },
         { label: t('Referenzpunkt', 'Reference point'), active: tab === 'sync', done: loaded && (certain || (!!syncInfo && syncInfo.confidence >= GOOD_MATCH)), open: () => openTab('sync'), missing: loaded ? undefined : first, note: certain ? t('optional', 'optional') : undefined },
         { label: t('Videos festlegen', 'Choose videos'), active: tab === 'candidates' && !editing, done: editing, open: showOverview, missing: loaded ? undefined : first },
-        { label: t('Bearbeiten', 'Edit'), active: editing, done: false, open: editVideo, missing: !loaded ? first : candidates.length ? undefined : t('Zuerst ein Video festlegen', 'Choose a video first') }
+        { label: t('Bearbeiten', 'Edit'), active: editing, done: false, open: editVideo, missing: loaded ? noVideo : first }
     ]
     // nothing to match and nothing to choose
     const steps = fixed ? [all[0], all[3]] : all
@@ -39,7 +40,7 @@ export const Toolbar = ({ empty }: { empty: boolean }) => {
         <div className="project">{!empty && <><img src={logo} alt="Incyclist Video Studio" title="Incyclist Video Studio" /><strong>{name || t('Neues Projekt', 'New project')}</strong>
             {file && project === saved && <small>{t('Gespeichert', 'Saved')}</small>}</>}</div>
         <nav>{steps.map(({ label, active, done, open, missing, note }, i) =>
-            <button key={i} className={active ? 'active' : ''} aria-current={active ? 'step' : undefined} disabled={!!missing} title={missing} onClick={open}>
+            <button key={label} className={active ? 'active' : ''} aria-current={active ? 'step' : undefined} disabled={!!missing} title={missing} onClick={open}>
                 <b className={done ? 'done' : ''}>{done ? <Icon name="check" size={12} /> : i + 1}</b><span>{label}{note && <small>{note}</small>}</span></button>)}</nav>
         <div className="row tools-right">
             {tool('undo-2', t('Rückgängig', 'Undo'), 'Ctrl+Z', undo, !undoStack.length)}
@@ -49,10 +50,25 @@ export const Toolbar = ({ empty }: { empty: boolean }) => {
     </header>
 }
 
+/** what is being done in the background, and how much of it is finished */
+const useWork = (): [string, number] | undefined => {
+    const { recordings, media, exportProgress, search, addonLoad, addon } = useStudio(), noFfmpeg = useStudio(ffmpegMissing)
+    if (exportProgress) return [t('Export läuft', 'Exporting'), exportProgress.overall]
+    const files = recordings.flatMap(r => r.chapters).map(c => media[c.path]).filter(m => !m?.error)
+    const preview = files.length ? files.reduce((s, m) => s + (m?.progress ?? 0), 0) / files.length : 1
+    if (preview < 1 && !noFfmpeg) return [t('Vorschau wird erstellt', 'Creating the preview'), preview]
+    if (search) {
+        const { done, total } = searchPosition(search)
+        return [t('Gesichter werden gesucht', 'Finding faces'), done / Math.max(1, total)]
+    }
+    if (addonLoad === undefined) return undefined
+    return [t('Zusatz wird geladen', 'Downloading the add-on'), typeof addonLoad === 'number' && addon?.state === 'off' ? addonLoad / (addon.size || 1) : 1]
+}
+
 /** Left: explains what is under the mouse (`data-hint`), right: work in the background */
 export const StatusBar = () => {
     const [hint, setHint] = useState<string>()
-    const { recordings, media, exportProgress, search, addonLoad, addon } = useStudio(), noFfmpeg = useStudio(ffmpegMissing)
+    const work = useWork()
     useEffect(() => {
         const over = (e: Event) => setHint((e.target as Element).closest?.<HTMLElement>('[data-hint]')?.dataset.hint)
         window.addEventListener('pointerover', over)
@@ -60,12 +76,6 @@ export const StatusBar = () => {
     }, [])
     // the text is in the old language until the mouse moves
     useEffect(() => setHint(undefined), [getLang()])
-    const files = recordings.flatMap(r => r.chapters).map(c => media[c.path]).filter(m => !m?.error)
-    const preview = files.length ? files.reduce((s, m) => s + (m?.progress ?? 0), 0) / files.length : 1
-    const position = search && searchPosition(search)
-    const work: [string, number] | undefined = exportProgress ? [t('Export läuft', 'Exporting'), exportProgress.overall] : preview < 1 && !noFfmpeg ? [t('Vorschau wird erstellt', 'Creating the preview'), preview]
-        : position ? [t('Gesichter werden gesucht', 'Finding faces'), position.done / Math.max(1, position.total)]
-            : addonLoad !== undefined ? [t('Zusatz wird geladen', 'Downloading the add-on'), typeof addonLoad === 'number' && addon?.state === 'off' ? addonLoad / (addon.size || 1) : 1] : undefined
     return <footer><span>{hint}</span>{work && <span className="work">{work[0]}<progress value={work[1]} />{num(work[1] * 100)} %</span>}</footer>
 }
 

@@ -64,7 +64,7 @@ const guessClock = (recs: Recording[], track: RideTrack, timeZone: (created: num
 const motionFeature = (values: number[]): number[] => {
     const sorted = [...values].sort((a, b) => a - b)
     const low = sorted[Math.floor(sorted.length * 0.02)], high = sorted[Math.floor(sorted.length * 0.6)]
-    if (!(high > low)) return []
+    if (!values.length || high <= low) return []
     const v = values.map(m => clamp01((m - low) / (high - low)))
     return v.map((_, i) => ((v[i - 1] ?? v[i]) + v[i] + (v[i + 1] ?? v[i])) / 3)
 }
@@ -131,6 +131,22 @@ const refineByPosition = (recs: Recording[], track: RideTrack, sync: SyncState) 
     return best
 }
 
+/** how sure the sync by position is, `error`: metres between both GPS devices */
+const gpsConfidence = (error: number) => {
+    if (!Number.isFinite(error)) return 0.7
+    return error < 25 ? 1 : 0.4
+}
+
+/** Compares the movement in the videos with the ride */
+const syncByMotion = (recs: Recording[], track: RideTrack, offset: number, known: boolean) => {
+    // the clock can be wrong by an hour (summer time) and still place the video somewhere on a long ride: search everywhere,
+    // but believe the clock if both fit about equally well
+    const near = known ? correlateMotion(recs, track, offset, 600) : undefined
+    if (near && near.confidence > 0.8) return near
+    const far = correlateMotion(recs, track, offset, Math.ceil(track.t1 - track.t0))
+    return near && far && near.score > far.score - 0.1 ? near : far
+}
+
 export const autoSync = (recs: Recording[], track: RideTrack, timeZone: (created: number) => number): SyncResult => {
     const sync: SyncState = { clockOffset: 0, nudge: 0, adjust: {}, references: [] }
     if (!recs.length) return { sync, method: 'none', confidence: 0 }
@@ -141,17 +157,13 @@ export const autoSync = (recs: Recording[], track: RideTrack, timeZone: (created
         sync.clockOffset = median(onRide.map(r => r.gpsStart! - r.created))
         const { shift, error } = refineByPosition(onRide, track, sync)
         if (Number.isFinite(error) && error < 25) sync.nudge = Math.round(shift * 10) / 10
-        return { sync, method: 'gps', confidence: !Number.isFinite(error) ? 0.7 : error < 25 ? 1 : 0.4 }
+        return { sync, method: 'gps', confidence: gpsConfidence(error) }
     }
 
     const clock = guessClock(recs, track, timeZone)
     const known = clock.overlap > 0.5
     if (!known) clock.offset = track.t0 - recs[0].created
-    // the clock can be wrong by an hour (summer time) and still place the video somewhere on a long ride: search everywhere,
-    // but believe the clock if both fit about equally well
-    const near = known ? correlateMotion(recs, track, clock.offset, 600) : undefined
-    const far = near && near.confidence > 0.8 ? near : correlateMotion(recs, track, clock.offset, Math.ceil(track.t1 - track.t0))
-    const motion = near && far && near.score > far.score - 0.1 ? near : far
+    const motion = syncByMotion(recs, track, clock.offset, known)
     if (motion && motion.confidence > 0.25) {
         sync.clockOffset = Math.round((clock.offset + motion.shift) * 10) / 10
         return { sync, method: 'motion', confidence: motion.confidence }

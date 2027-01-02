@@ -228,6 +228,8 @@ await withApp(async ({ app, page, temp, out, shot, check, canvas, answer, decide
     await button('Ganzes Video zeigen').click()
     await page.mouse.click(...await inTimeline(0.4), { button: 'right' })
     await page.getByRole('menuitem', { name: 'Infotext hier einfügen' }).click()
+    await page.locator('.card.text.selected textarea').first().waitFor()
+    check(await page.evaluate(() => document.activeElement?.matches('.card.text.selected textarea')), 'a new text can be typed at once')
     await field('de').fill('Links: das Landgrafenschloss\naus dem 13. Jahrhundert')
     await page.locator('.info-text', { hasText: 'Landgrafenschloss' }).waitFor()
     check(await page.getByText('Ohne Englisch sehen').count() === 1 && await page.locator('.steps-nav .count:not(.done)').innerText() === '1', 'English is missing')
@@ -357,6 +359,7 @@ await withApp(async ({ app, page, temp, out, shot, check, canvas, answer, decide
     await page.getByLabel('Bitrate', { exact: true }).fill('3')
     await page.getByLabel('Bitrate', { exact: true }).press('Enter')
     await button('Als Vorlage speichern').click()
+    check(await page.getByLabel('Name der Vorlage').evaluate(e => e === document.activeElement), 'the name of a new preset can be typed at once')
     await page.getByLabel('Name der Vorlage').fill('Meine Vorlage')
     await page.getByLabel('Name der Vorlage').press('Enter')
     await page.getByLabel('Für neue Projekte').check()
@@ -406,7 +409,7 @@ await withApp(async ({ app, page, temp, out, shot, check, canvas, answer, decide
     check(statSync(path.join(out, 'DE_Lahn_Ohm.mp4')).mtimeMs === finished, 'the finished video is not encoded again after the export was cancelled')
     check(files.length === 8 && files.includes('DE_Lahn_Ohm.xml'), `files: ${files.join(', ')}`)
     const xml = readFileSync(path.join(out, 'DE_Lahn_Ohm.xml'), 'utf8')
-    check(['<gpx-import>', '<title>Lahn &amp; Ohm</title>', '<next-video>', '<cut time=', '<segment name=', '<information distance="0" en="Video: Test', '\\naus dem 13. Jahrhundert"', '<copyright-holder>Test Rider</copyright-holder>', '<licence-id>CC-BY-4.0</licence-id>'].every(s => xml.includes(s)), 'gpx-import with title, next-video, cuts, segments and info texts')
+    check(['<gpx-import>', '<title>Lahn &amp; Ohm</title>', '<next-video>', '<cut time=', '<segment name=', '<information distance="0" en="Video: Test', String.raw`\naus dem 13. Jahrhundert"`, '<copyright-holder>Test Rider</copyright-holder>', '<licence-id>CC-BY-4.0</licence-id>'].every(s => xml.includes(s)), 'gpx-import with title, next-video, cuts, segments and info texts')
 
     // only the description changes: the video is not encoded again
     const stamp = file => { const { mtimeMs, size } = statSync(path.join(out, file)); return `${mtimeMs} ${size}` }
@@ -466,7 +469,11 @@ await withApp(async ({ app, page, temp, out, shot, check, canvas, answer, decide
     // nothing German is left in English
     await menu('en')
     const german = []
-    const look = async where => { const text = (await page.locator('body').innerText()).replaceAll('Lahn und Ohm', ''); const m = text.match(/.*([äöüß]|\b(und|der|die|das|nicht|Schnitt|Stopp|Strecke|Aufnahme|Aufnahmen|Bild)\b).*/); if (m) german.push(`${where}: ${m[0]}`) }
+    const look = async where => {
+        const lines = (await page.locator('body').innerText()).replaceAll('Lahn und Ohm', '').split('\n')
+        const line = lines.find(l => /[äöüß]|\b(und|der|die|das|nicht|Schnitt|Stopp|Strecke|Aufnahme|Aufnahmen|Bild)\b/.test(l))
+        if (line) german.push(`${where}: ${line}`)
+    }
     for (const name of ['Load', 'Reference point', 'Choose videos']) { await tab(name); await look(name) }
     await page.locator('.candidate .edit').first().click()
     for (const name of ['Start/end', 'Cuts', 'Tasks', 'Track', 'Texts', 'Details', 'Export']) { await step(name); await page.evaluate(() => document.querySelectorAll('details').forEach(d => { d.open = true })); await look(name) }

@@ -52,5 +52,9 @@ export const withApp = async (run, env) => {
         check(!problems.length, `no errors in the console ${[...new Set(problems)].slice(0, 5).join(' | ')}`)
     }
     catch (err) { await shot('error'); console.error(err.message.split('\n').slice(0, 6).join('\n'), problems); process.exitCode = 1 }
-    finally { await app.close(); if (process.argv[2]) console.log(`screenshots: ${shots}`); rmSync(temp, { recursive: true, force: true }) }
+    finally {
+        await app.close()
+        if (process.argv[2]) console.log(`screenshots: ${shots}`)
+        rmSync(temp, { recursive: true, force: true })
+    }
 }

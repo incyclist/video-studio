@@ -29,7 +29,7 @@ const signRemote = (file, env = process.env, ssh = 'ssh') => {
     finally { closeSync(input); closeSync(output) }
     if (res.error || res.status !== 0 || !statSync(signed).size) {
         rmSync(signed, { force: true })
-        throw new Error(`Signing ${file} failed: ${res.error?.message ?? `exit code ${res.status}`}`)
+        throw new Error(`Signing ${file} failed: ${res.error?.message ?? 'exit code ' + res.status}`)
     }
     renameSync(signed, file)
 }

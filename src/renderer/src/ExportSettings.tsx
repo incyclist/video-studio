@@ -1,15 +1,23 @@
-import { useState } from 'react'
+import { type ComponentProps, type KeyboardEvent, useState } from 'react'
 import { CODEC_NAMES, lacks } from '../../core/ffmpegGuide'
 import { BITRATE_RANGE, BUILT_IN, changeCodec, crfRange, FRAME_RATES, HEIGHTS, KEYFRAMES, sameSettings } from '../../core/presets'
 import type { ExportSettings } from '../../core/types'
 import { num, t } from './i18n'
 import { deletePreset, edit, savePreset, setDefaultPreset, useStudio } from './store'
+import { useFocus } from './useFocus'
 import { Slider } from './widgets'
 
 const builtIn = (): [keyof typeof BUILT_IN, string][] => [
     ['standard', t('Standard (1080p)', 'Standard (1080p)')], ['small', t('Kleine Datei (720p)', 'Small file (720p)')], ['high', t('Hohe Qualität (1080p)', 'High quality (1080p)')],
     ['uhd', '4K (2160p)'], ['fast', t('Schnell, mit Grafikkarte (1080p)', 'Fast, with graphics card (1080p)')], ['h265', t('H.265, kleinere Datei (1080p)', 'H.265, smaller file (1080p)')], ['av1', t('AV1, sehr klein (1080p)', 'AV1, very small (1080p)')]
 ]
+
+const heightName = (height: number) => {
+    if (!height) return t('Wie aufgenommen', 'As recorded')
+    return height === 2160 ? '4K (2160p)' : `${height}p`
+}
+
+const PresetName = (props: ComponentProps<'input'>) => <input ref={useFocus<HTMLInputElement>()} aria-label={t('Name der Vorlage', 'Name of the preset')} placeholder={t('Name der Vorlage', 'Name of the preset')} {...props} />
 
 /** `seconds`: length of the video, for the size of the file */
 export const ExportSettingsForm = ({ seconds }: { seconds?: number }) => {
@@ -22,7 +30,14 @@ export const ExportSettingsForm = ({ seconds }: { seconds?: number }) => {
     const wide = source && Math.abs(source.width / source.height - 16 / 9) > 0.02
     const mine = presets.find(p => sameSettings(p.settings, s)), standard = builtIn().find(([id]) => sameSettings(BUILT_IN[id], s))
     const choose = (id: string) => { const settings = presets.find(p => p.id === id)?.settings ?? BUILT_IN[id as keyof typeof BUILT_IN]; if (settings) edit({ exportSettings: settings }) }
-    const save = () => { if (name?.trim()) savePreset(name.trim(), s); setName(undefined) }
+    const save = () => {
+        if (name?.trim()) savePreset(name.trim(), s)
+        setName(undefined)
+    }
+    const onNameKey = (e: KeyboardEvent) => {
+        if (e.key === 'Enter') save()
+        if (e.key === 'Escape') setName(undefined)
+    }
     return <fieldset disabled={!!exportProgress}>
         <label className="field">{t('Vorlage', 'Preset')}<select aria-label={t('Vorlage', 'Preset')} value={mine?.id ?? standard?.[0] ?? ''} onChange={e => choose(e.target.value)}>
             {!mine && !standard && <option value="">{t('Eigene Einstellungen', 'Your own settings')}</option>}
@@ -37,7 +52,7 @@ export const ExportSettingsForm = ({ seconds }: { seconds?: number }) => {
                 <option value="h264">{t('H.264 (läuft überall)', 'H.264 (plays everywhere)')}</option><option value="h265" disabled={unusable({ codec: 'h265' })}>H.265 / HEVC</option><option value="av1" disabled={unusable({ codec: 'av1' })}>AV1</option></select></label>
             {s.codec === 'h265' && <p className="muted">{t('Kleinere Datei, aber nicht jedes Gerät kann H.265 abspielen. Bitte erst mit einem kurzen Video in Incyclist testen.', 'Smaller file, but not every device can play H.265. Please test it in Incyclist with a short video first.')}</p>}
             <label className="field">{t('Auflösung', 'Resolution')}<select value={s.height} onChange={e => set({ height: Number(e.target.value) as ExportSettings['height'] })}>
-                {HEIGHTS.map(h => <option key={h} value={h}>{h === 0 ? t('Wie aufgenommen', 'As recorded') : h === 2160 ? '4K (2160p)' : `${h}p`}</option>)}</select></label>
+                {HEIGHTS.map(h => <option key={h} value={h}>{heightName(h)}</option>)}</select></label>
             <label className="field">{t('Bildrate', 'Frame rate')}<select value={s.fps} onChange={e => set({ fps: Number(e.target.value) as ExportSettings['fps'] })}>
                 {FRAME_RATES.map(f => <option key={f} value={f} disabled={!!source && f > source.fps * 1.01}>{f ? `${f} fps` : t('Automatisch (24–30 fps)', 'Automatic (24–30 fps)')}</option>)}</select></label>
             <label className="field">{t('Dateigröße', 'File size')}<select value={s.mode} onChange={e => set({ mode: e.target.value as ExportSettings['mode'] })}>
@@ -57,7 +72,7 @@ export const ExportSettingsForm = ({ seconds }: { seconds?: number }) => {
             {wide && <label className="radio"><input type="checkbox" checked={s.cropTo16x9} onChange={e => set({ cropTo16x9: e.target.checked })} />{t('Auf 16:9 zuschneiden', 'Crop to 16:9')}</label>}
             {name === undefined
                 ? <button onClick={() => setName(mine?.name ?? '')}>{t('Als Vorlage speichern …', 'Save as preset …')}</button>
-                : <div className="row"><input autoFocus value={name} aria-label={t('Name der Vorlage', 'Name of the preset')} placeholder={t('Name der Vorlage', 'Name of the preset')} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setName(undefined) }} />
+                : <div className="row"><PresetName value={name} onChange={e => setName(e.target.value)} onKeyDown={onNameKey} />
                     <button className="primary" disabled={!name.trim()} onClick={save}>{presets.some(p => p.name === name.trim()) ? t('Ersetzen', 'Replace') : t('Speichern', 'Save')}</button></div>}
         </details>
     </fieldset>

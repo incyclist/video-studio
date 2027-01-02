@@ -51,9 +51,10 @@ const fields = (b: Uint8Array): Field[] => {
     while (at.i < b.length) {
         const key = varint(b, at), type = key & 7
         if (type === 0) { res.push([key >>> 3, varint(b, at)]); continue }
-        const length = type === 2 ? varint(b, at) : type === 5 ? 4 : 8
-        if (at.i + length > b.length) throw new Error('Road data is damaged')
-        res.push([key >>> 3, b.subarray(at.i, at.i += length)])
+        const fixed = type === 5 ? 4 : 8, length = type === 2 ? varint(b, at) : fixed, end = at.i + length
+        if (end > b.length) throw new Error('Road data is damaged')
+        res.push([key >>> 3, b.subarray(at.i, end)])
+        at.i = end
     }
     return res
 }
@@ -78,43 +79,61 @@ const clip = ([x0, y0]: number[], [x1, y1]: number[]) => {
     return from < to ? [[x0 + dx * from, y0 + dy * from], [x0 + dx * to, y0 + dy * to]] : undefined
 }
 
+/** the parts of a line that are within the tile */
+const partsWithin = (line: number[][]): number[][][] => {
+    const parts: number[][][] = []
+    for (let k = 1; k < line.length; k++) {
+        const c = clip(line[k - 1], line[k])
+        if (!c) continue
+        const last = parts.at(-1)?.at(-1)
+        if (last?.[0] === c[0][0] && last[1] === c[0][1]) parts.at(-1)!.push(c[1])
+        else parts.push(c)
+    }
+    return parts
+}
+
+/** the lines of a feature, in parts of the tile */
+const linesOf = (geometry: number[], extent: number): number[][][] => {
+    const lines: number[][][] = []
+    let px = 0, py = 0, i = 0
+    while (i < geometry.length) {
+        const command = geometry[i] & 7, count = geometry[i] >> 3
+        i++
+        if (command === 7) continue
+        for (let k = 0; k < count; k++) {
+            px += zigzag(geometry[i]); py += zigzag(geometry[i + 1])
+            i += 2
+            if (command === 1 || !lines.length) lines.push([])
+            lines.at(-1)!.push([px / extent, py / extent])
+        }
+    }
+    return lines
+}
+
+const valueOf = (v: Uint8Array) => {
+    const [id, value] = fields(v)[0] ?? []
+    if (id === 1) return text(value as Uint8Array)
+    return id === 7 ? !!value : undefined
+}
+
+/** undefined: nothing that can be ridden with a bike */
+const penaltyOf = (tag: Record<string, string | boolean | undefined>): number | undefined => {
+    const penalty = PENALTY[String(tag.kind)]
+    if (penalty === undefined || tag.rail === true) return undefined
+    return penalty + (tag.bicycle === 'no' ? 2 : 0)
+}
+
 /** Roads of a tile in the Shortbread schema */
 export const readRoads = (tile: Uint8Array, x: number, y: number): Road[] => {
     const res: Road[] = []
     for (const layer of all<Uint8Array>(fields(tile), 3).map(fields)) {
         if (text(all<Uint8Array>(layer, 1)[0]) !== 'streets') continue
-        const extent = all<number>(layer, 5)[0] ?? 4096, keys = all<Uint8Array>(layer, 3).map(text)
-        const values = all<Uint8Array>(layer, 4).map(v => { const [id, value] = fields(v)[0] ?? []; return id === 1 ? text(value as Uint8Array) : id === 7 ? !!value : undefined })
+        const extent = all<number>(layer, 5)[0] ?? 4096, keys = all<Uint8Array>(layer, 3).map(text), values = all<Uint8Array>(layer, 4).map(valueOf)
         for (const feature of all<Uint8Array>(layer, 2).map(fields)) {
             const tags = numbers(all<Uint8Array>(feature, 2)[0] ?? new Uint8Array()), geometry = numbers(all<Uint8Array>(feature, 4)[0] ?? new Uint8Array())
-            const tag = Object.fromEntries(Array.from({ length: tags.length >> 1 }, (_, i) => [keys[tags[2 * i]], values[tags[2 * i + 1]]]))
-            const penalty = PENALTY[String(tag.kind)]
-            if (penalty === undefined || tag.rail === true) continue
-            const road = { penalty: penalty + (tag.bicycle === 'no' ? 2 : 0) }
-            let px = 0, py = 0, i = 0, line: number[][] = []
-            const finish = () => {
-                let part: number[][] = []
-                const store = () => { if (part.length > 1) res.push({ ...road, line: part.map(p => position(x + p[0], y + p[1])) }); part = [] }
-                for (let k = 1; k < line.length; k++) {
-                    const c = clip(line[k - 1], line[k])
-                    if (!c) { store(); continue }
-                    const last = part.at(-1)
-                    if (!last || last[0] !== c[0][0] || last[1] !== c[0][1]) { store(); part = [c[0]] }
-                    part.push(c[1])
-                }
-                store()
-                line = []
-            }
-            while (i < geometry.length) {
-                const command = geometry[i] & 7, count = geometry[i++] >> 3
-                if (command === 7) continue
-                for (let k = 0; k < count; k++) {
-                    px += zigzag(geometry[i++]); py += zigzag(geometry[i++])
-                    if (command === 1) finish()
-                    line.push([px / extent, py / extent])
-                }
-            }
-            finish()
+            const penalty = penaltyOf(Object.fromEntries(Array.from({ length: tags.length >> 1 }, (_, i) => [keys[tags[2 * i]], values[tags[2 * i + 1]]])))
+            if (penalty === undefined) continue
+            for (const part of linesOf(geometry, extent).flatMap(partsWithin)) res.push({ penalty, line: part.map(p => position(x + p[0], y + p[1])) })
         }
     }
     return res

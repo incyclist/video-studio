@@ -20,6 +20,9 @@ const gpx = ({ timed = true, jump = 0, n = 120 } = {}) => `<gpx><trk><trkseg>${A
 const video = (duration = 120): Recording => ({ id: 'v', name: 'video.mp4', created: 0, duration, chapters: [{ path: '/r/video.mp4', start: 0, duration, fps: 30, width: 1920, height: 1080, codec: 'avc1' }] })
 
 describe('reading', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'ivs-route-'))
+    afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
     test('names of HTML, translations, texts, segments and cuts', () => {
         const r = parseRouteFile(xml(`<id>x1</id><title en="The Rh&ocirc;ne &amp; more" fr="Le Rhône" /><description1>D&eacute;part</description1><next-video>other</next-video>
             <framerate>30</framerate><end-frame>3600</end-frame><elevation-shift>5</elevation-shift><cuts><cut time="0:01:00.5" /></cuts>
@@ -40,8 +43,6 @@ describe('reading', () => {
         expect(decodeXml(Buffer.from(text.replace('utf-16', 'iso-8859-1'), 'latin1'))).toContain('ä')
     })
 
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'ivs-route-'))
-    afterAll(() => rmSync(dir, { recursive: true, force: true }))
     test('finds the files, also with other capital letters or in another folder', async () => {
         const file = path.join(dir, 'Route.xml')
         const read = (content: string) => { writeFileSync(file, `<gpx-import><name>a</name>${content}</gpx-import>`); return readRouteFiles(file) }

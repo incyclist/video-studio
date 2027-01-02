@@ -4,10 +4,15 @@ import { followBox, type FollowTask } from './followBox'
 import { measure, type MeasureTask, search, type SearchReply, type SearchTask } from './faceModels'
 
 const send = (reply: SearchReply) => process.send?.(reply)
+const work = async (task: SearchTask | MeasureTask | FollowTask): Promise<SearchReply> => {
+    const progress = (at: number) => send({ type: 'progress', at })
+    if ('measure' in task) return { type: 'measured', rate: await measure(task) }
+    if ('follow' in task) return { type: 'followed', followed: await followBox(task, progress) }
+    return { type: 'done', heads: await search(task, progress) }
+}
 process.once('message', (task: SearchTask | MeasureTask | FollowTask) => {
     try { os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL) } catch { /* not allowed: does not matter */ }
-    const result = 'measure' in task ? measure(task).then(rate => send({ type: 'measured', rate })) : 'follow' in task ? followBox(task, at => send({ type: 'progress', at })).then(followed => send({ type: 'followed', followed })) : search(task, at => send({ type: 'progress', at })).then(heads => send({ type: 'done', heads }))
-    result.catch(err => send({ type: 'error', message: err instanceof Error ? err.message : String(err) }))
+    work(task).then(send).catch(err => send({ type: 'error', message: err instanceof Error ? err.message : String(err) }))
 })
 // the app has ended
 process.on('disconnect', () => process.exit())

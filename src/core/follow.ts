@@ -42,7 +42,11 @@ const SIMILAR = 0.3
 const PATIENCE = 5
 
 const COS = Float32Array.from({ length: N / 2 }, (_, i) => Math.cos(2 * Math.PI * i / N)), SIN = Float32Array.from({ length: N / 2 }, (_, i) => Math.sin(2 * Math.PI * i / N))
-const BITS = Math.log2(N), REVERSED = Array.from({ length: N }, (_, i) => { let r = 0; for (let b = 0; b < BITS; b++) if (i >> b & 1) r |= 1 << (BITS - 1 - b); return r })
+const BITS = Math.log2(N), REVERSED = Array.from({ length: N }, (_, i) => {
+    let r = 0
+    for (let b = 0; b < BITS; b++) if (i >> b & 1) r |= 1 << (BITS - 1 - b)
+    return r
+})
 
 /** Fourier transform of one row or column, in place */
 const line = (re: Float32Array, im: Float32Array, start: number, step: number, sign: number) => {
@@ -169,7 +173,8 @@ export class Follower {
         const { spot, speed } = this, cell = cellOf(spot.size)
         // far from the middle it is hardly seen: once more around the place that was found
         const rough = this.find(picture, spot.x + speed.x, spot.y + speed.y, cell)
-        const found = SCALES.map(s => { const f = this.find(picture, rough.x, rough.y, cell * s); return { ...f, s, top: s === 1 ? f.top * SAME_SIZE : f.top } }).reduce((a, b) => b.top > a.top ? b : a)
+        const tries = SCALES.map(s => { const f = this.find(picture, rough.x, rough.y, cell * s); return { ...f, s, top: s === 1 ? f.top * SAME_SIZE : f.top } })
+        const found = tries.reduce((a, b) => b.top > a.top ? b : a, tries[0])
         if (found.sure < CERTAIN || found.top < SIMILAR * this.usual) {
             if (++this.missed > PATIENCE) return undefined
             this.spot = { ...spot, x: spot.x + speed.x, y: spot.y + speed.y }

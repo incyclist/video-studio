@@ -1,6 +1,6 @@
 // A simulated ride with known truth: three traffic lights, a break with the camera switched off, and a poor GPS recording.
 const mulberry = seed => () => {
-    seed |= 0; seed = seed + 0x6D2B79F5 | 0
+    seed = (seed + 0x6D2B79F5) >>> 0
     let t = Math.imul(seed ^ seed >>> 15, 1 | seed)
     t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t
     return ((t ^ t >>> 14) >>> 0) / 4294967296
@@ -22,8 +22,8 @@ export const simulate = () => {
     const dt = 0.1
     const stops = [...LIGHTS, BREAK].sort((a, b) => a.s - b.s)
     const samples = []
-    let s = 0, v = 0, x = 0, y = 0, waited = 0, next = 0
-    for (let t = 0; s < LENGTH; t += dt) {
+    let t = 0, s = 0, v = 0, x = 0, y = 0, waited = 0, next = 0
+    while (s < LENGTH) {
         const stop = stops[next]
         const cruise = 8 + 2 * Math.sin(s / 400) - 25 * (elevation(s + 5) - elevation(s - 5)) / 10
         let target = Math.max(3.5, cruise)
@@ -37,6 +37,7 @@ export const simulate = () => {
         const heading = 0.6 + 1.1 * Math.sin(s / 330) + 0.9 * Math.tanh((s % 1500 - 750) / 12)
         s += v * dt; x += v * dt * Math.sin(heading); y += v * dt * Math.cos(heading)
         samples.push({ t: START + t, s, v, x, y })
+        t += dt
     }
     const kx = 6371008.8 * Math.PI / 180
     const at = t => {

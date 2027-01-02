@@ -16,9 +16,13 @@ export interface RouteFiles {
     preview?: string
 }
 
+const byteOrder = (data: Buffer) => {
+    if (data[0] === 0xff && data[1] === 0xfe) return 'utf-16le'
+    return data[0] === 0xfe && data[1] === 0xff ? 'utf-16be' : undefined
+}
 /** Some files are Latin-1, and many claim to be UTF-16 without being it */
 export const decodeXml = (data: Buffer): string => {
-    const wide = data[0] === 0xff && data[1] === 0xfe ? 'utf-16le' : data[0] === 0xfe && data[1] === 0xff ? 'utf-16be' : undefined
+    const wide = byteOrder(data)
     const declared = /encoding\s*=\s*["']([\w-]+)/i.exec(data.subarray(0, 200).toString('latin1'))?.[1]
     try { return new TextDecoder(wide ?? (declared && !/^utf-?16/i.test(declared) ? declared : 'utf-8')).decode(data) }
     catch { return data.toString('utf8') }

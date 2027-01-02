@@ -91,15 +91,20 @@ const isKnown = (found: Find, f: Find) => {
     return seconds > 0 && seconds >= (f.off ? lengthOfFind(found) : Math.min(lengthOfFind(found), lengthOfFind(f))) / 2
 }
 
+const byFile = (a: Searched, b: Searched) => {
+    if (a.file === b.file) return a.from - b.from
+    return a.file < b.file ? -1 : 1
+}
+
 /** The result of a search replaces what was found in this part before, but not what the user has corrected */
 export const withFinds = (privacy: Privacy, part: Searched, found: Find[]): Privacy => {
     const rest = privacy.searched.flatMap(s => s.file !== part.file || s.to <= part.from || s.from >= part.to ? [s]
         : [{ ...s, to: part.from }, { ...s, from: part.to }].filter(s => s.to - s.from > 0))
     // neighbours that were searched in the same way become one
     const searched: Searched[] = []
-    for (const s of [...rest, part].sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : a.from - b.from)) {
+    for (const s of [...rest, part].sort(byFile)) {
         const last = searched.at(-1)
-        if (last && last.file === s.file && last.model === s.model && s.from - last.to <= NEGLIGIBLE) searched[searched.length - 1] = { ...last, to: Math.max(last.to, s.to) }
+        if (last?.file === s.file && last.model === s.model && s.from - last.to <= NEGLIGIBLE) searched[searched.length - 1] = { ...last, to: Math.max(last.to, s.to) }
         else searched.push(s)
     }
     const kept = privacy.finds.flatMap(f => {
@@ -128,7 +133,7 @@ export const blursIn = (privacy: Privacy | undefined, part: FilePart): HeadTrack
 /** changes if other places are blurred */
 export const blurKey = (blurs: HeadTrack[]): string => {
     let hash = 0x811c9dc5
-    for (const c of JSON.stringify(blurs.map(b => b.path))) hash = Math.imul(hash ^ c.charCodeAt(0), 0x01000193) >>> 0
+    for (const c of JSON.stringify(blurs.map(b => b.path))) hash = Math.imul(hash ^ c.codePointAt(0)!, 0x01000193) >>> 0
     return hash.toString(36)
 }
 
@@ -177,14 +182,18 @@ export const withBox = (find: Find, box: PathPoint, followed: Pick<Followed, 'be
     return { ...find, path, points: [...points.filter(p => !isHere(p)), at].sort((a, b) => a - b), changed: true, off: undefined }
 }
 
+/** the same box at another time */
+const boxAt = ([, x, y, size]: PathPoint, at: number): PathPoint => [at, x, y, size]
+const startingAt = (find: Find, at: number): PathPoint[] => at < span(find)[0] ? [boxAt(find.path[0], at), ...find.path] : clipTrack(find, at, Infinity)[0].path
+const endingAt = (find: Find, at: number): PathPoint[] => at > span(find)[1] ? [...find.path, boxAt(find.path.at(-1)!, at)] : clipTrack(find, -Infinity, at)[0].path
+
 /** shortest find (s): about one picture */
 const SHORTEST = 0.03
 /** Another beginning or end. Where the way is not known, the blur stays in its place. */
 export const withEdge = (find: Find, edge: 'from' | 'to', at: number): Find => {
-    const { path } = find, [begin, end] = span(find), first = path[0], last = path.at(-1)!
+    const [begin, end] = span(find)
     at = Number((edge === 'from' ? Math.min(at, end - SHORTEST) : Math.max(at, begin + SHORTEST)).toFixed(3))
-    const next: PathPoint[] = edge === 'from' ? at < begin ? [[at, first[1], first[2], first[3]], ...path] : clipTrack(find, at, Infinity)[0].path
-        : at > end ? [...path, [at, last[1], last[2], last[3]]] : clipTrack(find, -Infinity, at)[0].path
+    const next = edge === 'from' ? startingAt(find, at) : endingAt(find, at)
     return { ...find, path: next, [edge]: at, changed: true, points: find.points?.filter(p => p >= next[0][0] && p <= next.at(-1)![0]) }
 }
 
@@ -192,7 +201,7 @@ export const withEdge = (find: Find, edge: 'from' | 'to', at: number): Find => {
 export const bestMoment = (find: Find, parts: FilePart[]): number => {
     const own = parts.filter(p => p.file === find.file), [begin, end] = span(find)
     const inside = find.path.filter(([at, x, y]) => x > 0 && x < 1 && y > 0 && y < 1 && own.some(p => at >= p.from && at <= p.to))
-    if (inside.length) return inside.reduce((a, b) => b[3] > a[3] ? b : a)[0]
+    if (inside.length) return inside.reduce((a, b) => b[3] > a[3] ? b : a, inside[0])[0]
     const part = own.find(p => p.to > begin && p.from < end)
     return part ? (Math.max(part.from, begin) + Math.min(part.to, end)) / 2 : begin
 }
@@ -205,7 +214,8 @@ export const withCorrections = (now: Privacy | undefined, target: Privacy | unde
         ...now.finds.flatMap(f => {
             const other = wanted.get(f.id)
             if (f.kind === 'manual') return other ? [other] : []
-            return [!other ? f : f.changed || other.changed ? other : { ...f, off: other.off }]
+            if (!other) return [f]
+            return [f.changed || other.changed ? other : { ...f, off: other.off }]
         }),
         ...(target?.finds ?? []).filter(f => f.kind === 'manual' && !known.has(f.id))
     ].sort((a, b) => span(a)[0] - span(b)[0])

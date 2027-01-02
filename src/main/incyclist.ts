@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import path from 'node:path'
 import { isObject } from '../core/check'
 import { type HandoverReason, type HandoverRoute, type IncyclistApp, type IncyclistState, type RouteState, videoFile, type VideoUse } from '../core/handover'
+import type { StudioEvent } from '../core/usage'
 import { quickDir } from './quick'
 
 const VERSION = 1
@@ -54,7 +55,9 @@ export class Incyclist {
     private queue: Promise<unknown> = Promise.resolve()
 
     /** `appData`: the folder that contains the folders of all apps. `quickFolder`: the quick previews, all files in it belong to this app */
-    constructor(private readonly appData: string, private readonly recordsFile: string, private readonly quickFolder: string, private readonly studioVersion: string, private readonly platform: string = process.platform) {}
+    constructor(private readonly appData: string, private readonly recordsFile: string, private readonly quickFolder: string, private readonly studioVersion: string, private readonly platform: string = process.platform, private readonly log: (event: StudioEvent) => void = () => {}) {}
+    /** videos that could not be deleted, reported only once */
+    private readonly stuck = new Set<string>()
 
     /** one after the other, they all change the records */
     private run<T>(fn: () => Promise<T>): Promise<T> {
@@ -166,6 +169,8 @@ export class Incyclist {
         if (!receipt && waits) return
         delete record.request
         if (!receipt) return
+        const about = { requestId, isQuickPreview: !!route.quick, wasUpdate: !!record.installed, waitSeconds: (Date.parse(receipt.updatedAt ?? '') - Date.parse(at)) / 1000 }
+        this.log(receipt.status === 'done' ? { message: 'install confirmed', ...about } : { message: 'install failed', ...about, errorCode: receipt.reason ?? 'UNKNOWN' })
         if (receipt.status === 'done') {
             record.installed = { ...route, at: receipt.updatedAt ?? new Date().toISOString() }
             delete record.failed
@@ -187,9 +192,12 @@ export class Incyclist {
         return now === 'gone' ? false : now && Number(now.size) === then.size && Math.abs(Number(now.mtimeMs) - then.changed) < 2000
     }
     private async remove(written: Records['written'], file: string) {
-        try { await rm(file); delete written[file]; return true }
+        try { await rm(file); delete written[file]; this.log({ message: 'old video cleanup', cleanupResult: 'deleted' }); return true }
         // it is being played, or the drive cannot be reached: next time
-        catch { return false }
+        catch (err) {
+            if (!this.stuck.has(file)) { this.stuck.add(file); this.log({ message: 'old video cleanup', cleanupResult: 'retry', errorCode: (err as NodeJS.ErrnoException).code }) }
+            return false
+        }
     }
 
     /** In doubt a file stays: nobody can bring it back */
@@ -200,17 +208,19 @@ export class Incyclist {
         await this.cleanUpQuick(records, entries)
     }
 
+    /** it stays for good */
+    private keep(errorCode: string) { this.log({ message: 'old video cleanup', cleanupResult: 'kept', errorCode }); return false }
     /** Deletes a video that has been replaced. true: not possible yet */
     private async hasToWait({ file, route }: Records['replaced'][number], { written, routes }: Records, entries: Entry[]): Promise<boolean> {
         const record = routes[route], entry = entries.find(e => e.id === route)
         // the user has deleted the route in Incyclist, or it was not written by this app
         if (!written[file] || !entry && !record?.request) return false
         const user = await this.usedBy(entries, file), current = record?.installed
-        if (user && user !== route) return false
+        if (user && user !== route) return this.keep('USED_BY_OTHER')
         if (user || record?.request || !entry?.file || !current || !await this.same(entry.file, current.video)) return true
-        if (await this.isNamed(current.xml, file)) return false
+        if (await this.isNamed(current.xml, file)) return this.keep('NAMED_IN_ROUTE')
         const state = await this.isUnchanged(written, file)
-        if (state === false) { delete written[file]; return false }
+        if (state === false) { delete written[file]; return this.keep('CHANGED') }
         return !state || !await this.remove(written, file)
     }
 
@@ -264,6 +274,7 @@ export class Incyclist {
         delete record.failed
         await this.save()
         await writeJson(path.join(dir, 'requests', `${requestId}.json`), { version: VERSION, requestId, createdAt: at, studioVersion: this.studioVersion, type: 'install', routeId: id, xml })
+        this.log({ message: 'install requested', requestId, isQuickPreview: !!quick, wasUpdate: !!record.installed })
     }
 
     private async withdrawOne(record: RouteRecord) {

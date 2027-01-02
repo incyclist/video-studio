@@ -25,13 +25,14 @@ const hiddenScreen = async () => {
     return { env: { ...env, DISPLAY: `:${String(number).trim()}`, XDG_SESSION_TYPE: 'x11' }, args: ['--ozone-platform=x11'] }
 }
 
-/** `run` gets everything that is needed to drive the app; screenshots go to the folder of the first argument. `env`: additional variables */
-export const withApp = async (run, env) => {
+/** Nothing is ever sent from a test, also not by an installed app. `server`: to this address instead
+ * `run` gets everything that is needed to drive the app; screenshots go to the folder of the first argument. `env`: additional variables */
+export const withApp = async (run, env, server = 'off') => {
     const temp = mkdtempSync(path.join(os.tmpdir(), 'ivs-ui-'))
     const shots = path.resolve(process.argv[2] ?? path.join(temp, 'shots')), out = path.join(temp, 'export')
     mkdirSync(shots, { recursive: true }); mkdirSync(out)
     const screen = await hiddenScreen()
-    const app = await _electron.launch({ executablePath: process.env.APP ?? electron, args: [...(process.env.APP ? [] : [root]), `--user-data-dir=${path.join(temp, 'user')}`, '--lang=de', ...screen.args], env: { ...screen.env, XDG_DATA_HOME: path.join(temp, 'share'), XDG_CONFIG_HOME: path.join(temp, 'config'), ...env } })
+    const app = await _electron.launch({ executablePath: process.env.APP ?? electron, args: [...(process.env.APP ? [] : [root]), `--user-data-dir=${path.join(temp, 'user')}`, '--lang=de', `--log-server=${server}`, ...screen.args], env: { ...screen.env, XDG_DATA_HOME: path.join(temp, 'share'), XDG_CONFIG_HOME: path.join(temp, 'config'), ...env } })
     const page = await app.firstWindow()
     page.setDefaultTimeout(8000)
     const problems = [], expected = []

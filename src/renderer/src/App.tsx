@@ -11,8 +11,9 @@ import { CandidatesPanel, FilesPanel, SyncPanel } from './Panels'
 import { Player } from './Player'
 import { PrivacyDialog } from './Privacy'
 import { ProfileView } from './ProfileView'
-import { addCandidate, addCut, addFiles, addTextHere, blurHere, cancelBox, cancelCut, cancelFollow, closeFfmpegSetup, deleteSelected, dismiss, endHere, explainCutting, followBox, isEditing, isFixed, listenToMain, loadAddon, loadFfmpeg, loadPresets, loadUnfinished, newProject, nextFind, openAddonDialog, openFfmpegSetup, openProject, openRoute, redo, saveProject, seek, setFfmpeg, startHere, type Tab, undo, useStudio } from './store'
+import { addCandidate, addCut, addFiles, addTextHere, blurHere, cancelBox, cancelCut, cancelFollow, closeFfmpegSetup, deleteSelected, dismiss, endHere, explainCutting, followBox, isEditing, isFixed, listenToMain, loadAddon, loadFfmpeg, loadPresets, loadUnfinished, loadUsage, newProject, nextFind, openAddonDialog, openFfmpegSetup, openProject, openRoute, openUsageDialog, redo, saveProject, seek, setFfmpeg, startHere, type Tab, undo, useStudio } from './store'
 import { Timeline } from './Timeline'
+import { UsageDialog } from './Usage'
 
 const PANELS: Record<Tab, () => React.ReactNode> = { files: FilesPanel, sync: SyncPanel, candidates: CandidatesPanel }
 
@@ -85,7 +86,7 @@ const useDisabled = (empty: boolean, blocked: boolean): MenuAction[] => {
 }
 
 export const App = () => {
-    const { tab, busy, cancel, messages, project, recordings, track, step, activeId, menu, exportProgress, ffmpeg, ffmpegDialog, addon, addonDialog, incyclistDialog } = useStudio()
+    const { tab, busy, cancel, messages, project, recordings, track, step, activeId, menu, exportProgress, ffmpeg, ffmpegDialog, addon, addonDialog, incyclistDialog, usage, usageDialog } = useStudio()
     const [language, setLanguage] = useState(getLang()), name = useProjectName(), fixed = useStudio(isFixed)
     const [head, setHead] = useState<HTMLElement | null>(null), [foot, setFoot] = useState<HTMLElement | null>(null)
     const Panel = PANELS[tab]
@@ -94,7 +95,7 @@ export const App = () => {
     useEffect(() => {
         const off = listenToMain()
         const actions: Record<MenuAction, () => unknown> = {
-            new: newProject, open: openProject, import: () => openRoute(), save: saveProject, undo: inText(window.studio.undoText, undo), redo: inText(window.studio.redoText, redo), ffmpeg: openFfmpegSetup, privacy: openAddonDialog,
+            new: newProject, open: openProject, import: () => openRoute(), save: saveProject, undo: inText(window.studio.undoText, undo), redo: inText(window.studio.redoText, redo), ffmpeg: openFfmpegSetup, privacy: openAddonDialog, usage: openUsageDialog,
             de: () => { setLang('de'); setLanguage('de') }, en: () => { setLang('en'); setLanguage('en') }
         }
         const offMenu = window.studio.onMenu(action => void actions[action]())
@@ -103,11 +104,12 @@ export const App = () => {
         void loadUnfinished()
         void loadFfmpeg()
         void loadAddon()
+        void loadUsage()
         return () => { off(); offMenu(); window.removeEventListener('keydown', onKey) }
     }, [])
 
     // there is nothing for this computer
-    const hidden: MenuAction[] = addon?.state === 'unavailable' ? ['privacy'] : []
+    const hidden: MenuAction[] = [...addon?.state === 'unavailable' ? ['privacy' as const] : [], ...usage?.available ? [] : ['usage' as const]]
     useEffect(() => { void window.studio.setMenu({ lang: language, disabled, hidden }) }, [language, disabled.join(), hidden.join()])
     useEffect(() => { document.documentElement.lang = language }, [language])
     useEffect(() => { document.title = empty ? 'Incyclist Video Studio' : `${name || t('Neues Projekt', 'New project')} · Incyclist Video Studio` }, [name, empty, language])
@@ -136,6 +138,7 @@ export const App = () => {
             doneText={recordings.length ? t('Die Vorschau deiner Aufnahmen wird jetzt erstellt.', 'The preview of your recordings is being created now.') : undefined} />}
         {addonDialog && <PrivacyDialog />}
         {incyclistDialog && <IncyclistDialog />}
+        {usageDialog && <UsageDialog />}
         {busy && <div className="busy"><p>{busy}{cancel && <button onClick={cancel}>{t('Abbrechen', 'Cancel')}</button>}</p></div>}
         {menu && <ContextMenu key={`${menu.x}-${menu.y}-${menu.title}`} {...menu} />}
         <div className="messages" role="alert">{messages.map(m => <p key={m.id} className={m.good ? 'good' : 'bad'}><Icon name={m.good ? 'circle-check' : 'circle-x'} /><span>{m.text}</span>{m.action && <button onClick={() => { m.action!.run(); dismiss(m.id) }}>{m.action.label}</button>}<button className="close static" aria-label={t('Schließen', 'Close')} onClick={() => dismiss(m.id)}><Icon name="x" /></button></p>)}</div>

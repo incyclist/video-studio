@@ -14,6 +14,7 @@ import type { HandoverRoute } from '../core/handover'
 import { isEncoded } from '../core/job'
 import type { MatchRequest } from '../core/match'
 import type { FilePart } from '../core/privacy'
+import type { EventFields, StudioEvent } from '../core/usage'
 import { followBox, measureSearch, searchHeads, workerFile } from './faceSearch'
 import { CancelledError, ffmpegPath, isFfmpegRunning, setFfmpegPath, stopFfmpeg } from './ffmpeg'
 import { FfmpegSetup, programFolder, usualPlaces } from './ffmpegSetup'
@@ -27,6 +28,7 @@ import { exportQuick } from './quick'
 import { readRouteFiles } from './routeFiles'
 import { findRoads } from './roads'
 import { terrainElevations } from './terrain'
+import { Usage } from './usage'
 import type { AddonReply, Choice, Question } from '../preload/api'
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'media', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } }])
@@ -43,7 +45,9 @@ const allow = (file: string) => playable.set(file, file)
 const userFile = (...parts: string[]) => path.join(app.getPath('userData'), ...parts)
 const quickFolder = () => userFile('quick')
 let handover: Incyclist | undefined
-const incyclist = () => (handover ??= new Incyclist(app.getPath('appData'), userFile('incyclist.json'), quickFolder(), app.getVersion()))
+const incyclist = () => (handover ??= new Incyclist(app.getPath('appData'), userFile('incyclist.json'), quickFolder(), app.getVersion(), process.platform, e => usage?.log(e)))
+/** undefined: not started yet, or another one is running already */
+let usage: Usage | undefined
 let autosaved: Autosave | undefined
 let setup: FfmpegSetup | undefined
 /** ffmpeg is not part of the app. During development there is one for the tests. */
@@ -126,13 +130,27 @@ const follow = async (task: FilePart & { box: PathPoint }) => {
     finally { if (following === mine) following = undefined }
 }
 
+/** numbers only, no names */
+const exportFields = ({ items, settings: s, quick }: ExportJob): EventFields => {
+    const encoded = items.filter(isEncoded), frames = (i: ExportJob['items'][number]) => i.pieces.reduce((sum, p) => sum + p.frames, 0) * i.fps.den / i.fps.num
+    return {
+        videos: items.length, encodedVideos: encoded.length, videoDuration: encoded.reduce((sum, i) => sum + frames(i), 0), isQuickPreview: !!quick, codec: s.codec, videoHeight: s.height, fps: s.fps,
+        encoderChoice: s.encoder, mode: s.mode, ...s.mode === 'quality' ? { quality: s.crf } : { bitrate: s.bitrate }, speed: s.speed,
+        hasCuts: items.some(i => i.pieces.length > 1), hasTexts: items.some(i => i.texts.length), hasBlur: items.some(i => i.pieces.some(p => p.blurs?.length)), hasRoads: items.some(i => i.roads), hasProgram: items.some(i => i.program)
+    }
+}
+
 const startExport = async (job: ExportJob) => {
     if (exporting) throw new Error('An export is already running')
     exporting = new AbortController()
     const progress = (p: ExportProgress) => window?.webContents.send('export-progress', p), quick = !!job.quick
+    const started = Date.now(), about = exportFields(job)
+    let encoder: string | undefined, size = 0
+    const finished = (fields: EventFields) => usage?.log({ message: 'export finished', ...about, encoder, size, duration: Date.now() - started, ...fields })
     // Incyclist must not read files that are only half new. Afterwards it is asked again
     let open: HandoverRoute[] = []
     const route = async (r: ExportedRoute) => {
+        if (isEncoded(job.items.find(i => i.id === r.id)!)) size += r.size
         const { id, xml, video, stamp } = r, item = job.items.find(i => i.id === id)!, made = { id, xml, video, stamp, quick }
         // the export is good, whatever goes wrong here
         try {
@@ -140,15 +158,21 @@ const startExport = async (job: ExportJob) => {
             if (!r.missing && (job.handover?.includes(id) || open.some(o => o.id === id) || quick && await incyclist().usesQuick(id))) await incyclist().install(made)
             open = open.filter(o => o.id !== id)
         }
-        catch (err) { console.warn('not given to Incyclist:', err) }
+        catch (err) { console.warn('not given to Incyclist:', err); usage?.error(err, 'handover') }
         window?.webContents.send('exported', r)
     }
     try {
         open = await incyclist().withdraw(job.items.map(i => i.id), quick)
-        return await (quick ? exportQuick(job, quickFolder(), progress, exporting.signal, route) : exportCandidates(job, progress, exporting.signal, route))
+        usage?.log({ message: 'export started', ...about })
+        const onEncoder = (name: string) => { encoder = name }
+        const done = await (quick ? exportQuick(job, quickFolder(), progress, exporting.signal, route, onEncoder) : exportCandidates(job, progress, exporting.signal, route, onEncoder))
+        finished({ outcome: 'done' })
+        return done
     }
     catch (err) {
-        if (err instanceof CancelledError) return undefined
+        if (err instanceof CancelledError) { finished({ outcome: 'cancelled' }); return undefined }
+        // the error itself is reported by `watched`
+        finished({ outcome: 'failed' })
         throw err
     }
     finally {
@@ -170,6 +194,9 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     scan: async (files: string[]) => {
         const res = await scanVideos(files)
         for (const c of res.recordings.flatMap(r => r.chapters)) { allow(c.path); if (c.lrv) allow(c.lrv) }
+        const first = res.recordings[0]?.chapters[0]
+        if (first) usage?.log({ message: 'recordings added', videos: res.recordings.length, videoDuration: res.recordings.reduce((sum, r) => sum + r.duration, 0), codec: first.codec, videoWidth: first.width, videoHeight: first.height, fps: first.fps })
+        for (const e of res.errors) usage?.error(e, 'scan')
         return res
     },
     readText: (file: string) => {
@@ -240,7 +267,26 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     inIncyclist: (ids: string[]) => incyclist().installed(ids),
     videoUsage: (files: { id: string, file: string }[]) => incyclist().usage(files),
     filesIn: (dir: string) => readdir(dir).catch(() => []),
-    install: (routes: HandoverRoute[]) => Promise.all(routes.map(r => incyclist().install(r))).then(() => {})
+    install: (routes: HandoverRoute[]) => Promise.all(routes.map(r => incyclist().install(r))).then(() => {}),
+    usage: () => usage!.state(),
+    chooseUsage: (enabled: boolean) => usage!.choose(enabled),
+    log: (event: StudioEvent) => usage?.log(event)
+}
+
+/** What the user starts. Their result is nothing if they have cancelled it */
+const FEATURES = new Set(['motion', 'terrain', 'roads', 'searchFaces', 'follow', 'installAddon', 'removeAddon', 'selectFfmpeg', 'chooseFfmpeg', 'saveProject', 'openProject', 'openRoute', 'loadBackup'])
+const watched = (name: string, fn: (...args: any[]) => unknown) => async (...args: unknown[]) => {
+    const started = Date.now(), used = (outcome: EventFields['outcome']) => { if (FEATURES.has(name)) usage?.log({ message: 'feature used', feature: name, outcome, duration: Date.now() - started }) }
+    try {
+        const res = await fn(...args)
+        const { addon, problem } = name === 'installAddon' ? res as AddonReply : {}
+        if (problem) usage?.log({ message: 'error', origin: name, errorCode: problem })
+        const cancelled = res === undefined || name === 'installAddon' && !addon
+        if (problem) used('failed')
+        else used(cancelled ? 'cancelled' : 'done')
+        return res
+    }
+    catch (err) { used('failed'); usage?.error(err, name); throw err }
 }
 
 /** before the window opens, because the desktop then looks for the icon. The app works without it, for example in a read-only home folder */
@@ -272,6 +318,8 @@ const createWindow = async () => {
         else e.preventDefault()
     })
     window.on('closed', () => { window = undefined })
+    // Windows shuts down: nothing else is called then, and it is not a crash
+    window.on('session-end', () => usage?.stop())
 
     if (process.env.ELECTRON_RENDERER_URL) await window.loadURL(process.env.ELECTRON_RENDERER_URL)
     else await window.loadFile(path.join(import.meta.dirname, '../renderer/index.html'))
@@ -286,19 +334,32 @@ app.on('second-instance', () => {
 
 const start = async () => {
     if (!app.hasSingleInstanceLock()) return
+    usage = new Usage({
+        folder: app.getPath('userData'), packaged: app.isPackaged, server: app.commandLine.hasSwitch('log-server') ? app.commandLine.getSwitchValue('log-server') : undefined,
+        fields: { version: app.getVersion(), platform: process.platform, arch: process.arch, osVersion: process.getSystemVersion(), lang: app.getLocale() }, post: (url, init) => net.fetch(url, init)
+    })
+    usage.start()
     nativeTheme.themeSource = 'dark'
     app.setAboutPanelOptions({ applicationName: 'Incyclist Video Studio', applicationVersion: app.getVersion(), website: 'https://incyclist.com', iconPath: icon })
     protocol.handle('media', req => serveMedia(req).catch(() => new Response('not found', { status: 404 })))
     // the servers of OpenStreetMap want to know which application is asking
     session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['https://tile.openstreetmap.org/*', 'https://vector.openstreetmap.org/*'] }, (details, done) =>
         done({ requestHeaders: { ...details.requestHeaders, 'User-Agent': `IncyclistVideoStudio/${app.getVersion()}` } }))
-    for (const [name, fn] of Object.entries(handlers)) ipcMain.handle(name, (_, ...args) => fn(...args))
+    for (const [name, fn] of Object.entries(handlers)) {
+        const run = watched(name, fn)
+        ipcMain.handle(name, (_, ...args) => run(...args))
+    }
     app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) void createWindow() })
     await registerOnLinux()
     void removeOldPreviews(userFile('proxies'))
     await createWindow()
 }
 app.on('ready', () => void start())
+// Electron still shows them as before
+process.on('uncaughtExceptionMonitor', err => usage?.error(err, 'main'))
+process.on('unhandledRejection', err => { console.error('unhandled rejection:', err); usage?.error(err, 'main') })
+app.on('render-process-gone', (_, __, { reason }) => { if (reason !== 'clean-exit') usage?.error({ message: 'process gone', code: reason }, 'ui') })
+app.on('child-process-gone', (_, { type, reason }) => { if (reason !== 'clean-exit') usage?.error({ message: 'process gone', code: reason }, type) })
 app.on('window-all-closed', () => app.quit())
 const quitAfterPreviews = async () => {
     await previewsEnded()
@@ -306,7 +367,7 @@ const quitAfterPreviews = async () => {
     setImmediate(() => app.quit())
 }
 app.on('will-quit', e => {
-    if (!isFfmpegRunning()) return
+    if (!isFfmpegRunning()) { usage?.stop(); return }
     e.preventDefault()
     stopFfmpeg()
     void quitAfterPreviews()

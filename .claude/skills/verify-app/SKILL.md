@@ -19,6 +19,7 @@ Every code change gets all unit tests, but only a selected UI test, if any. The 
    | `ui-roads.mjs` | matching the ride to roads |
    | `ui-privacy.mjs` | blurring faces |
    | `ui-epm.mjs` | converting a route without positions |
+   | `ui-usage.mjs` | the notice about usage data, the switch, and what is sent |
    | `ui-gps.mjs` | GPS of the camera. Not in the CI, needs real GoPro files in `testdata/gopro` |
 
    `npm run build` first, the UI tests use `out/`. Then `node test/<test> <dir>` with a folder for the screenshots outside of the repository. Run it in the background and go on working.

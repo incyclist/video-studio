@@ -284,12 +284,13 @@ const removeOld = async (job: ExportJob, item: ExportItem, written: Set<string>)
 }
 
 /** `onRoute`: a route is complete. It stays, also if the export is cancelled later */
-export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportProgress) => void, signal?: AbortSignal, onRoute?: (r: ExportedRoute) => unknown): Promise<ExportedRoute[]> => {
+export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportProgress) => void, signal?: AbortSignal, onRoute?: (r: ExportedRoute) => unknown, onEncoder?: (name: string) => void): Promise<ExportedRoute[]> => {
     for (const item of job.items) await checkItem(job, item)
     // the preview images as well: an image file can be missing or damaged
     const pictures: Buffer[] = []
     for (const item of job.items) pictures.push(await readPreview(item, signal))
     const encoder = job.items.some(isEncoded) ? await chooseEncoder(job.settings, signal) : []
+    if (encoder.length) onEncoder?.(encoder[1])
     for (const dir of [job.dir, ...job.items.map(item => dirOf(job, item))]) await mkdir(dir, { recursive: true })
     const temp = path.join(job.dir, `.incyclist-export-${process.pid}-${Date.now()}`)
     await mkdir(temp)

@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import { CODEC_NAMES, lacks } from '../../core/ffmpegGuide'
 import { parseGpx } from '../../core/gpx'
 import type { AddonProblem, AddonState } from '../../core/addon'
-import { ANSWER_TIME, type HandoverReason, type HandoverRoute, handoverStep, type IncyclistState, nextVideoName, type VideoUse } from '../../core/handover'
+import { ANSWER_TIME, handoverProblem, type HandoverReason, type HandoverRoute, handoverStep, type IncyclistState, nextVideoName, type VideoUse } from '../../core/handover'
 import { headAt, type HeadTrack, pictureTime } from '../../core/heads'
 import { createExportJob, createQuickJob, exportedFiles, fileTime, isEncoded, locate, planCandidate, rideTime, visibleParts } from '../../core/job'
 import { type Issue, listIssues, reopen, solve } from '../../core/issues'
@@ -19,6 +19,7 @@ import { isEmpty } from '../../core/texts'
 import { autoSync, isCertain, type Placement, placeRecordings, type SyncMethod, withReference } from '../../core/sync'
 import { buildTrack, markClimb, type RideTrack, sampleTrack, type TerrainSample } from '../../core/track'
 import { type Candidate, type Correction, type Cut, defaultProject, type ExportSettings, type InfoText, type Interval, type NewCorrection, type Project, readProject, type Recording, type Rights, type RoadChoice, type Solution, type TrackPoint, type Translations } from '../../core/types'
+import { errorFields, type StudioEvent, type UsageState } from '../../core/usage'
 import type { Backup, Origin } from '../../main/autosave'
 import type { ExportedRoute, ExportItem, ExportJob, ExportProgress } from '../../main/exporter'
 import type { FfmpegState } from '../../main/ffmpegSetup'
@@ -120,6 +121,9 @@ interface State {
     /** what finds faces, undefined: not known yet */
     addon?: AddonState
     addonDialog: boolean
+    /** what is reported about the use of the app */
+    usage?: UsageState
+    usageDialog: boolean
     /** bytes, or the last step */
     addonLoad?: number | 'checking'
     addonProblem?: AddonProblem
@@ -139,7 +143,7 @@ const initial = (): State => ({
     project: defaultProject(), recordings: [], points: [], rideName: '', media: {}, placements: [], time: 0, playing: false, skipCuts: true,
     view: { t0: 0, t1: 1 }, tab: 'files', step: 'stops', activeId: undefined, chosenId: undefined, opened: [], cutEdge: undefined, textId: undefined, draft: undefined, textLang: undefined, holder: undefined, licenceText: undefined, tool: 'select', speed: 1, analysing: 0, messages: [], undoStack: [], redoStack: [], file: undefined, saved: undefined, terrain: undefined, track: undefined,
     syncInfo: undefined, selection: undefined, selectedId: undefined, busy: undefined, cancel: undefined, exportProgress: undefined, exported: {}, quick: {}, incyclist: undefined, incyclistDialog: undefined, issueId: undefined, presets: [], defaultPreset: undefined, menu: undefined, started: undefined, unfinished: undefined, backups: [], ffmpeg: undefined, ffmpegDialog: false,
-    addon: undefined, addonDialog: false, addonLoad: undefined, addonProblem: undefined, search: undefined, searchFailed: undefined, unreadable: [], box: undefined, following: false, lost: undefined
+    usage: undefined, usageDialog: false, addon: undefined, addonDialog: false, addonLoad: undefined, addonProblem: undefined, search: undefined, searchFailed: undefined, unreadable: [], box: undefined, following: false, lost: undefined
 })
 
 export const useStudio = create<State>(initial)
@@ -156,9 +160,21 @@ export const dismiss = (id: string) => set(s => ({ messages: s.messages.filter(m
 const guarded = async <T>(busy: string | undefined, fn: () => Promise<T>): Promise<T | undefined> => {
     if (busy) set({ busy })
     try { return await fn() }
-    catch (err) { notify(cleanError(err)); return undefined }
+    catch (err) { reportError(err); notify(cleanError(err)); return undefined }
     finally { if (busy) set({ busy: undefined }) }
 }
+
+// ---- usage data -------------------------------------------------------------------------------------------
+
+/** the notice is shown by itself until the user has seen it */
+export const loadUsage = async () => { const usage = await window.studio.usage(); set({ usage, usageDialog: usage.available && !usage.noticed }) }
+export const openUsageDialog = () => { if (get().usage) set({ usageDialog: true }) }
+export const chooseUsage = async (enabled: boolean) => { set({ usageDialog: false }); set({ usage: await window.studio.chooseUsage(enabled) }) }
+const logEvent = (event: StudioEvent) => { void window.studio.log(event).catch(() => {}) }
+/** those of the main process are reported there */
+const reportError = (err: unknown) => { const fields = errorFields(err); if (!fields.error?.startsWith('Error invoking remote method')) logEvent({ message: 'error', origin: 'ui', ...fields }) }
+window.addEventListener('error', e => reportError(e.error ?? e.message))
+window.addEventListener('unhandledrejection', e => reportError(e.reason))
 
 // ---- ffmpeg, which the user has to get --------------------------------------------------------------------
 
@@ -949,8 +965,8 @@ const startProject = async (project: Project, origin: Origin | undefined, file?:
     autosaveOrigin = origin
     stopSearch()
     cancelBox()
-    const { busy, presets, defaultPreset, holder, licenceText, ffmpeg, ffmpegDialog, addon, addonDialog, addonLoad, addonProblem } = get()
-    set({ ...initial(), project, file, busy, presets, defaultPreset, holder, licenceText, ffmpeg, ffmpegDialog, addon, addonDialog, addonLoad, addonProblem })
+    const { busy, presets, defaultPreset, holder, licenceText, ffmpeg, ffmpegDialog, addon, addonDialog, addonLoad, addonProblem, usage, usageDialog } = get()
+    set({ ...initial(), project, file, busy, presets, defaultPreset, holder, licenceText, ffmpeg, ffmpegDialog, addon, addonDialog, addonLoad, addonProblem, usage, usageDialog })
 }
 /** for the start screen */
 export const loadUnfinished = async () => {
@@ -1135,6 +1151,8 @@ const askAboutPlayed = async ({ job, n, short, effort }: ExportFacts, played: st
             '', ...effort, working()
         ].join('\n')
     })
+    const choices = ['replace', 'keep', 'cancel'] as const
+    logEvent({ message: 'export of installed route', replaceChoice: choices[answer] ?? 'cancel', videos: played.length })
     if (answer === 0) return { ...job, handover: played }
     return answer === 1 ? { ...job, items: job.items.map(i => played.includes(i.id) ? { ...i, replaces: undefined } : i) } : undefined
 }
@@ -1294,6 +1312,10 @@ const rememberRoutes = (job: ExportJob, found: FoundVideo[], candidates: Candida
     }
 }
 
+const reportNetworkPath = (incyclist: IncyclistState | undefined, done: ExportedRoute[]) => {
+    if (incyclist?.app === 'ready' && done.some(r => handoverProblem(r.xml, r.video, incyclist.networkPaths, window.studio.system.platform) === 'NETWORK_PATH')) logEvent({ message: 'install not possible', errorCode: 'NETWORK_PATH', isQuickPreview: false })
+}
+
 /** `encoded`: how many videos were created */
 const doneText = (done: ExportedRoute[], encoded: number, save: boolean) => {
     if (save) return t('Route aktualisiert, das Video ist unverändert.', 'Route updated, the video is the same.')
@@ -1333,7 +1355,8 @@ export const runExport = (only?: string, save = false) => guarded(undefined, asy
         const done = await window.studio.export(job)
         // the message about a route can arrive after this answer
         done?.forEach(remember)
-        await loadIncyclist()
+        const incyclist = await loadIncyclist()
+        reportNetworkPath(incyclist, done ?? [])
         if (done?.length) notify(doneText(done, job.items.filter(isEncoded).length, save), true, { label: t('Im Ordner zeigen', 'Show in folder'), run: () => window.studio.reveal(done[0].xml) })
     }
     finally { remember = undefined; set({ exportProgress: undefined }) }
@@ -1397,6 +1420,7 @@ export const exportedRoutes = (): Record<string, ReadyRoute> => {
 export const installRoutes = (only?: string, quick = false): Promise<void> => guarded(undefined, async () => {
     const ids = only ? [only] : get().project.candidates.filter(c => c.enabled).map(c => c.id), xml = quick ? get().quick[ids[0]]?.xml : exportedRoutes()[ids[0]]?.xml
     const state = await loadIncyclist()
+    if (state && state.app !== 'ready') logEvent({ message: 'install not possible', errorCode: state.app === 'old' ? 'TOO_OLD' : 'NOT_INSTALLED', isQuickPreview: quick })
     if (state?.app !== 'ready') { set({ incyclistDialog: { xml, run: () => installRoutes(only, quick) } }); return }
     if (!quick && ids.some(id => !exportedRoutes()[id]?.current)) {
         await runExport(only, true)

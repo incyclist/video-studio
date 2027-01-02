@@ -6,6 +6,7 @@ import type { MatchRequest, MatchResult } from '../core/match'
 import type { FilePart } from '../core/privacy'
 import type { TerrainSample } from '../core/track'
 import type { MotionSignal, Recording } from '../core/types'
+import type { StudioEvent, UsageState } from '../core/usage'
 import type { Backup, Origin } from '../main/autosave'
 import type { MenuAction, MenuState } from '../main/menu'
 import type { FfmpegState } from '../main/ffmpegSetup'
@@ -108,6 +109,11 @@ export interface StudioApi {
     filesIn(dir: string): Promise<string[]>
     /** asks Incyclist to take these routes from where they are. It answers later, see `incyclist` */
     install(routes: HandoverRoute[]): Promise<void>
+    usage(): Promise<UsageState>
+    /** the user has seen what is sent */
+    chooseUsage(enabled: boolean): Promise<UsageState>
+    /** only sent if the user has not turned it off, and never with names, places or texts */
+    log(event: StudioEvent): Promise<void>
     onProxyProgress(fn: (file: string, progress: number) => void): () => void
     /** bytes */
     onAddonProgress(fn: (bytes: number) => void): () => void

@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { handoverProblem, handoverStep, nextVideoName, routeStamp, videoFile } from '../src/core/handover'
 import { fileBases } from '../src/core/route'
+import type { StudioEvent } from '../src/core/usage'
 import { Incyclist } from '../src/main/incyclist'
 
 describe('paths', () => {
@@ -142,6 +143,19 @@ describe('with Incyclist', () => {
         expect(await incyclist.withdraw(['r1'], false)).toMatchObject([{ id: 'r1', video: path.join(out, 'Col_v2.mp4') }])
         expect(requests()).toEqual([])
         expect((await incyclist.state(['r1'])).routes.r1.request).toBeUndefined()
+    })
+
+    test('requests and answers are reported without the names of the files', async () => {
+        const events: StudioEvent[] = [], reporting = () => new Incyclist(path.join(root, 'config'), path.join(root, 'studio', 'incyclist.json'), quick, '1.2.3', 'linux', e => events.push(e))
+        start()
+        const route = made('Col.mp4'), studio = reporting()
+        await studio.install(route); list({ r1: route.video }); answer('done'); await studio.state(['r1'])
+        await studio.install(route); answer('failed', 'NO_PERMISSION'); await studio.state(['r1'])
+        expect(events).toMatchObject([
+            { message: 'install requested', wasUpdate: false }, { message: 'install confirmed', wasUpdate: false, requestId: events[0].requestId },
+            { message: 'install requested', wasUpdate: true }, { message: 'install failed', wasUpdate: true, errorCode: 'NO_PERMISSION' }
+        ])
+        expect(JSON.stringify(events)).not.toContain('Col')
     })
 
     test('failed: nothing has changed', async () => {

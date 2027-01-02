@@ -136,7 +136,7 @@ const write = async (file: string, content: string | Buffer) => {
 }
 
 /** `onRoute`: a route is complete. It stays, also if the export is cancelled later */
-export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportProgress) => void, signal?: AbortSignal, onRoute?: (r: ExportedRoute) => unknown): Promise<ExportedRoute[]> => {
+export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportProgress) => void, signal?: AbortSignal, onRoute?: (r: ExportedRoute) => unknown, onEncoder?: (name: string) => void): Promise<ExportedRoute[]> => {
     const { settings, track } = job
     const dirOf = (item: ExportItem) => item.dir ?? job.dir
     // find problems before the video is encoded, that can take hours
@@ -156,6 +156,7 @@ export const exportCandidates = async (job: ExportJob, onProgress: (p: ExportPro
         catch (err) { throw signal?.aborted ? new CancelledError() : new Error(`"${item.title}": ${(err as Error).message}`) }
     }
     const encoder = job.items.some(isEncoded) ? await chooseEncoder(settings, signal) : []
+    if (encoder.length) onEncoder?.(encoder[1])
     for (const dir of [job.dir, ...job.items.map(dirOf)]) await mkdir(dir, { recursive: true })
     const temp = path.join(job.dir, `.incyclist-export-${process.pid}-${Date.now()}`)
     await mkdir(temp)

@@ -41,8 +41,8 @@ const LicenceDialog = ({ current, onChoose, onClose }: { current?: LicenceId, on
         <h2 id="licences-title">{t('Was dürfen andere mit deinem Video?', 'What may others do with your video?')}</h2>
         <table>
             <thead><tr><th>{t('Lizenz', 'Licence')}</th><th>{t('Weitergeben', 'Pass it on')}</th><th>{t('Verändert weitergeben', 'Share a changed version')}</th><th>{t('Geld damit verdienen', 'Earn money with it')}</th><th>{t('Müssen dich nennen', 'Must name you')}</th></tr></thead>
-            <tbody>{comparison().map(([id, ...cells]) => <tr key={id} className={id === current ? 'active' : ''} onClick={() => onChoose(id)}>
-                <td><button className="link inline" aria-pressed={id === current}>{nameOf(id)}</button></td>{cells.map((cell, i) => <td key={i}>{cell}</td>)}</tr>)}</tbody>
+            <tbody>{comparison().map(([id, share, change, earn, name]) => <tr key={id} className={id === current ? 'active' : ''} onClick={() => onChoose(id)}>
+                <td><button className="link inline" aria-pressed={id === current}>{nameOf(id)}</button></td><td>{share}</td><td>{change}</td><td>{earn}</td><td>{name}</td></tr>)}</tbody>
         </table>
         <ul className="muted">
             <li>{t('Creative Commons (CC) lässt sich nicht zurücknehmen: Wer das Video schon hat, behält diese Rechte.', 'Creative Commons (CC) cannot be taken back: anyone who already has the video keeps these rights.')}</li>

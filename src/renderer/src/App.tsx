@@ -1,4 +1,4 @@
-import { type DragEvent, useEffect, useState } from 'react'
+import { type DragEvent, useEffect, useMemo, useState } from 'react'
 import type { MenuAction } from '../../main/menu'
 import { canSave, PanelParts, StartView, StatusBar, Toolbar, useProjectName } from './Frame'
 import { IncyclistDialog } from './Handover'
@@ -16,10 +16,34 @@ import { Timeline } from './Timeline'
 
 const PANELS: Record<Tab, () => React.ReactNode> = { files: FilesPanel, sync: SyncPanel, candidates: CandidatesPanel }
 
+/** keys I and O: the edge of a video in the overview, of a range in the open video */
+const markEdge = (edge: 'start' | 'end') => {
+    const state = useStudio.getState(), { time, selection, tab } = state
+    if (isFixed(state)) return
+    if (isEditing()) useStudio.setState({ selection: edge === 'start' ? { t0: time, t1: Math.max(time + 1, selection?.t1 ?? 0) } : { t0: Math.min(time - 1, selection?.t0 ?? time - 1), t1: time } })
+    else if (tab === 'candidates') {
+        if (edge === 'start') startHere()
+        else endHere()
+    }
+}
+/** ends what has been started last */
+const escape = (privacy: boolean) => {
+    const { selection, selectedId, tool, cutEdge, box, following } = useStudio.getState()
+    if (privacy && following) cancelFollow()
+    else if (privacy && box) cancelBox()
+    else if (cutEdge) cancelCut()
+    else useStudio.setState(selection || selectedId || tool !== 'select' ? { selection: undefined, selectedId: undefined, tool: 'select' } : { started: undefined })
+}
+/** seconds for an arrow key */
+const stepOf = (e: KeyboardEvent) => {
+    if (e.altKey) return 1 / 30
+    return e.shiftKey ? 10 : 1
+}
+
 const onKey = (e: KeyboardEvent) => {
     const target = e.target as HTMLElement
     const typing = target.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select')
-    const { time, playing, selection, selectedId, tab, tool, cutEdge, step, box, following } = useStudio.getState(), editing = isEditing(), privacy = editing && step === 'privacy', overview = tab === 'candidates' && !editing, fixed = isFixed(useStudio.getState())
+    const { time, playing, selection, tab, step, box } = useStudio.getState(), editing = isEditing(), privacy = editing && step === 'privacy', overview = tab === 'candidates' && !editing
     const ctrl = e.ctrlKey || e.metaKey, key = e.key.toLowerCase()
     if (ctrl && key === 's') { e.preventDefault(); void saveProject(); return }
     // nothing behind an open dialog
@@ -28,10 +52,10 @@ const onKey = (e: KeyboardEvent) => {
         ? { z: () => e.shiftKey ? redo() : undo(), y: redo }
         : {
             ' ': () => useStudio.setState({ playing: !playing }),
-            arrowleft: () => seek(time - (e.altKey ? 1 / 30 : e.shiftKey ? 10 : 1), true),
-            arrowright: () => seek(time + (e.altKey ? 1 / 30 : e.shiftKey ? 10 : 1), true),
-            i: () => fixed ? undefined : overview ? startHere() : editing && useStudio.setState({ selection: { t0: time, t1: Math.max(time + 1, selection?.t1 ?? 0) } }),
-            o: () => fixed ? undefined : overview ? endHere() : editing && useStudio.setState({ selection: { t0: Math.min(time - 1, selection?.t0 ?? time - 1), t1: time } }),
+            arrowleft: () => seek(time - stepOf(e), true),
+            arrowright: () => seek(time + stepOf(e), true),
+            i: () => markEdge('start'),
+            o: () => markEdge('end'),
             x: () => overview ? explainCutting() : editing && selection && addCut(selection),
             s: () => { if (selection && overview) addCandidate(selection) },
             t: () => addTextHere(),
@@ -39,7 +63,7 @@ const onKey = (e: KeyboardEvent) => {
             backspace: deleteSelected,
             ...privacy ? { n: () => nextFind(e.shiftKey ? -1 : 1), b: () => blurHere() } : {},
             ...privacy && box && !target.matches('button') ? { enter: () => void followBox() } : {},
-            escape: () => privacy && following ? cancelFollow() : privacy && box ? cancelBox() : cutEdge ? cancelCut() : useStudio.setState(selection || selectedId || tool !== 'select' ? { selection: undefined, selectedId: undefined, tool: 'select' } : { started: undefined })
+            escape: () => escape(privacy)
         }
     if (actions[key]) { e.preventDefault(); actions[key]() }
 }
@@ -48,18 +72,30 @@ const isText = (e: Element | null) => !!e?.matches('input:not([type=checkbox]):n
 /** macOS sends the keys of the menu also while the user is typing */
 const inText = (command: 'undo' | 'redo', run: () => void) => () => { if (isText(document.activeElement)) document.execCommand(command); else run() }
 
+/** entries of the menu that cannot be used now */
+const useDisabled = (empty: boolean, blocked: boolean): MenuAction[] => {
+    const { undoStack, redoStack, ffmpegDialog, addon, addonDialog } = useStudio(), save = useStudio(canSave)
+    // on macOS also used for text fields
+    const mac = window.studio.system.platform === 'darwin'
+    const disabled: [MenuAction, boolean][] = [
+        ['new', empty || blocked], ['open', blocked], ['import', blocked], ['save', !save], ['ffmpeg', ffmpegDialog], ['privacy', ffmpegDialog || addonDialog || !addon],
+        ['undo', !undoStack.length && !mac], ['redo', !redoStack.length && !mac]
+    ]
+    return disabled.filter(([, off]) => off).map(([action]) => action)
+}
+
 export const App = () => {
-    const { tab, busy, cancel, messages, project, undoStack, redoStack, recordings, track, step, activeId, menu, exportProgress, ffmpeg, ffmpegDialog, addon, addonDialog, incyclistDialog } = useStudio()
-    const [lang, showLang] = useState(getLang()), name = useProjectName(), save = useStudio(canSave), fixed = useStudio(isFixed)
+    const { tab, busy, cancel, messages, project, recordings, track, step, activeId, menu, exportProgress, ffmpeg, ffmpegDialog, addon, addonDialog, incyclistDialog } = useStudio()
+    const [language, setLanguage] = useState(getLang()), name = useProjectName(), fixed = useStudio(isFixed)
     const [head, setHead] = useState<HTMLElement | null>(null), [foot, setFoot] = useState<HTMLElement | null>(null)
     const Panel = PANELS[tab]
-    const empty = !recordings.length && !track, blocked = !!busy || !!exportProgress || ffmpegDialog
+    const empty = !recordings.length && !track, blocked = !!busy || !!exportProgress || ffmpegDialog, disabled = useDisabled(empty, blocked), parts = useMemo(() => ({ head, foot }), [head, foot])
 
     useEffect(() => {
         const off = listenToMain()
         const actions: Record<MenuAction, () => unknown> = {
             new: newProject, open: openProject, import: () => openRoute(), save: saveProject, undo: inText('undo', undo), redo: inText('redo', redo), ffmpeg: openFfmpegSetup, privacy: openAddonDialog,
-            de: () => { setLang('de'); showLang('de') }, en: () => { setLang('en'); showLang('en') }
+            de: () => { setLang('de'); setLanguage('de') }, en: () => { setLang('en'); setLanguage('en') }
         }
         const offMenu = window.studio.onMenu(action => void actions[action]())
         window.addEventListener('keydown', onKey)
@@ -70,16 +106,11 @@ export const App = () => {
         return () => { off(); offMenu(); window.removeEventListener('keydown', onKey) }
     }, [])
 
-    const disabled: MenuAction[] = [
-        ...empty || blocked ? ['new' as const] : [], ...blocked ? ['open' as const, 'import' as const] : [], ...save ? [] : ['save' as const], ...ffmpegDialog ? ['ffmpeg' as const] : [], ...ffmpegDialog || addonDialog || !addon ? ['privacy' as const] : [],
-        // on macOS also used for text fields
-        ...undoStack.length || window.studio.system.platform === 'darwin' ? [] : ['undo' as const], ...redoStack.length || window.studio.system.platform === 'darwin' ? [] : ['redo' as const]
-    ]
     // there is nothing for this computer
     const hidden: MenuAction[] = addon?.state === 'unavailable' ? ['privacy'] : []
-    useEffect(() => { void window.studio.setMenu({ lang, disabled, hidden }) }, [lang, disabled.join(), hidden.join()])
-    useEffect(() => { document.documentElement.lang = lang }, [lang])
-    useEffect(() => { document.title = `${empty ? '' : `${name || t('Neues Projekt', 'New project')} · `}Incyclist Video Studio` }, [name, empty, lang])
+    useEffect(() => { void window.studio.setMenu({ lang: language, disabled, hidden }) }, [language, disabled.join(), hidden.join()])
+    useEffect(() => { document.documentElement.lang = language }, [language])
+    useEffect(() => { document.title = empty ? 'Incyclist Video Studio' : `${name || t('Neues Projekt', 'New project')} · Incyclist Video Studio` }, [name, empty, language])
 
     const drop = (e: DragEvent) => {
         e.preventDefault()
@@ -94,7 +125,7 @@ export const App = () => {
             {!fixed && <MapView />}
             <aside>
                 <div className="panel-head" ref={setHead} />
-                <PanelParts.Provider value={{ head, foot }}><div className="panel" key={`${tab}-${activeId}-${step}`}><Panel /></div></PanelParts.Provider>
+                <PanelParts.Provider value={parts}><div className="panel" key={`${tab}-${activeId}-${step}`}><Panel /></div></PanelParts.Provider>
                 <div className="foot" ref={setFoot} />
             </aside>
             {testing ? <ProfileView candidate={testing} /> : <Timeline />}

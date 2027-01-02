@@ -11,9 +11,36 @@ import { openPlaceMenu } from './Menu'
 import { TextPreview } from './Texts'
 import { activeCandidate, currentSample, endHere, ffmpegMissing, fullRange, isFixed, seek, sinceZero, startHere, toggleCut, useStudio } from './store'
 
+/** why there is no picture */
+const Notice = () => {
+    const { time, placements, media } = useStudio(), noFfmpeg = useStudio(ffmpegMissing), location = locate(placements, time), source = location && media[location.chapter.path]
+    if (source?.url) return null
+    const text = () => {
+        if (!location) return placements.length ? t('Kamera war hier aus', 'Camera was off here') : t('Noch keine Aufnahme geladen', 'No recording loaded yet')
+        if (source?.error) return source.error
+        return noFfmpeg ? t('Die Vorschau braucht ffmpeg', 'The preview needs ffmpeg') : `${t('Vorschau wird erstellt', 'Creating the preview')} … ${num((source?.progress ?? 0) * 100)} %`
+    }
+    return <p className="overlay">{text()}</p>
+}
+
+/** the cut at this place, only in the open video */
+const CutBadge = () => {
+    const { time, project: { cuts } } = useStudio(), here = cuts.filter(c => time >= c.t0 && time < c.t1), cut = here.find(c => c.enabled) ?? here[0]
+    return cut && <button className={`badge cut ${cut.enabled ? 'on' : ''}`} onClick={() => toggleCut(cut.id)}><Icon name="scissors" />{cut.enabled ? `${t('wird entfernt', 'will be removed')} · ${t('behalten', 'keep')}` : `${t('Stopp', 'Stop')} · ${t('entfernen', 'remove')}`}</button>
+}
+
+/** start and end of a video in the overview */
+const EdgeControls = () => {
+    const idle = useStudio(s => s.started === undefined)
+    return <div className="edges">
+        <button onClick={() => startHere()}><Icon name="log-in" />{idle ? t('Video hier starten', 'Start video here') : t('Neu beginnen', 'Start again')} <kbd>I</kbd></button>
+        <button className={idle ? '' : 'primary'} disabled={idle} title={idle ? t('Zuerst ein Video starten', 'Start a video first') : undefined} onClick={() => endHere()}><Icon name="log-out" />{t('Video hier beenden', 'End video here')} <kbd>O</kbd></button>
+    </div>
+}
+
 export const Player = () => {
-    const { time, playing, skipCuts, placements, project, media, track, tab, step, activeId, speed, started } = useStudio()
-    const noFfmpeg = useStudio(ffmpegMissing), fixed = useStudio(isFixed)
+    const { time, playing, skipCuts, placements, project, media, track, tab, step, activeId, speed } = useStudio()
+    const fixed = useStudio(isFixed)
     const video = useRef<HTMLVideoElement>(null)
     /** the time the player has set itself: no seek needed */
     const reported = useRef(0)
@@ -22,9 +49,8 @@ export const Player = () => {
 
     const location = locate(placements, time)
     const source = location && media[location.chapter.path]
-    const here = project.cuts.filter(c => time >= c.t0 && time < c.t1), cut = here.find(c => c.enabled) ?? here[0]
-    const testing = tab === 'candidates' && step === 'test' ? activeCandidate() : undefined
     const candidate = tab === 'candidates' ? activeCandidate() : undefined
+    const testing = step === 'test' ? candidate : undefined
     const editing = !!candidate, overview = tab === 'candidates' && !editing
     // start and end are chosen in the ride as it was filmed
     const skip = (editing && skipCuts) || !!testing
@@ -80,10 +106,9 @@ export const Player = () => {
             <video ref={video} muted playsInline preload="auto" onLoadedMetadata={e => setSize({ width: e.currentTarget.videoWidth, height: e.currentTarget.videoHeight })} style={{ visibility: location && source?.url ? 'visible' : 'hidden' }} />
             {location && source?.url && candidate && <BlurPreview file={location.chapter.path} at={location.time} {...size} />}
             {location && source?.url && candidate && step === 'privacy' && !playing && <FindFrames file={location.chapter.path} at={location.time} {...size} />}
-            {!location && <p className="overlay">{placements.length ? t('Kamera war hier aus', 'Camera was off here') : t('Noch keine Aufnahme geladen', 'No recording loaded yet')}</p>}
-            {location && !source?.url && <p className="overlay">{source?.error ?? (noFfmpeg ? t('Die Vorschau braucht ffmpeg', 'The preview needs ffmpeg') : `${t('Vorschau wird erstellt', 'Creating the preview')} … ${num((source?.progress ?? 0) * 100)} %`)}</p>}
+            <Notice />
             {candidate && (step === 'texts' || testing) && <TextPreview candidate={candidate} playing={playing} />}
-            {cut && editing && <button className={`badge cut ${cut.enabled ? 'on' : ''}`} onClick={() => toggleCut(cut.id)}><Icon name="scissors" />{cut.enabled ? `${t('wird entfernt', 'will be removed')} · ${t('behalten', 'keep')}` : `${t('Stopp', 'Stop')} · ${t('entfernen', 'remove')}`}</button>}
+            {editing && <CutBadge />}
             {s && <span className="badge values">{num(s.speed * 3.6, 1)} km/h · {num(s.ele)} m · {num(slope, 1)} %</span>}
         </div>
         <div className="controls">
@@ -96,10 +121,7 @@ export const Player = () => {
             </div>
             {editing && !testing && !fixed && <label className="skip" title={t('Schnitte überspringen', 'Skip cuts')}><input type="checkbox" checked={skipCuts} onChange={e => useStudio.setState({ skipCuts: e.target.checked })} /><Icon name="scissors" /><span>{t('Schnitte überspringen', 'Skip cuts')}</span></label>}
             {candidate && step === 'privacy' && <FindControls />}
-            {overview && track && <div className="edges">
-                <button onClick={() => startHere()}><Icon name="log-in" />{started === undefined ? t('Video hier starten', 'Start video here') : t('Neu beginnen', 'Start again')} <kbd>I</kbd></button>
-                <button className={started !== undefined ? 'primary' : ''} disabled={started === undefined} title={started === undefined ? t('Zuerst ein Video starten', 'Start a video first') : undefined} onClick={() => endHere()}><Icon name="log-out" />{t('Video hier beenden', 'End video here')} <kbd>O</kbd></button>
-            </div>}
+            {overview && track && <EdgeControls />}
         </div>
     </section>
 }

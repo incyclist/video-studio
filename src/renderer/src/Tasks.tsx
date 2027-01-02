@@ -28,10 +28,16 @@ const Mark = ({ state }: { state: Issue['state'] }) => <svg className={`mark ${s
 
 export const stateText = (i: Issue) => i.state === 'open' ? `${t('Empfehlung', 'Recommended')}: ${solutionText(i.recommended)}` : `${t('Erledigt', 'Done')}: ${solutionText(i.tried.at(-1)!)}`
 
+const solutionHint = (i: Issue, s: Solution) => {
+    if (i.state === 'open' && s === i.recommended) return t('empfohlen', 'recommended')
+    if (s === 'keep') return t('ablehnen', 'dismiss')
+    return i.tried.includes(s) ? t('schon versucht', 'tried already') : undefined
+}
+
 export const issueMenu = (i: Issue): MenuItem[] => [
     ...i.options.filter(s => i.state === 'open' || s !== i.tried.at(-1)).sort((a, b) => Number(b === i.recommended) - Number(a === i.recommended)).map(s => ({
         label: solutionText(s), run: () => solveIssues([i], s),
-        separate: s === 'keep', hint: i.state === 'open' && s === i.recommended ? t('empfohlen', 'recommended') : s === 'keep' ? t('ablehnen', 'dismiss') : i.tried.includes(s) ? t('schon versucht', 'tried already') : undefined
+        separate: s === 'keep', hint: solutionHint(i, s)
     })),
     ...i.state === 'open' ? [] : [{ label: t('Wieder öffnen', 'Open again'), run: () => reopenIssue(i) }]
 ]

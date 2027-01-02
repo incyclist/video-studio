@@ -54,16 +54,18 @@ const BoxCard = () => {
     useEffect(() => { done.current?.focus() }, [])
     if (!box) return null
     const here = Math.abs(box.time - time) < 0.02
-    return <div className="card form box-card" role="status"><strong>{box.find ? t('Rahmen ändern', 'Change the box') : t('Neue Stelle', 'New blur')} · {sinceZero(box.time)}</strong>
+    return <output className="card form box-card"><strong>{box.find ? t('Rahmen ändern', 'Change the box') : t('Neue Stelle', 'New blur')} · {sinceZero(box.time)}</strong>
         {following ? <><small>{t('Wird verfolgt …', 'Following …')}</small><progress /><div className="row"><button className="right" onClick={cancelFollow}>{t('Abbrechen', 'Cancel')}</button></div></> : <>
             <small>{t('Den Rahmen über den ganzen Kopf oder das Kennzeichen ziehen. Video Studio folgt ihm dann vor und zurück.', 'Drag the box over the whole head or the number plate. Video Studio then follows it in both directions.')}</small>
             <div className="row">{!here && <button onClick={() => seek(box.time, true)}>{t('Zum Bild', 'Go to the picture')}</button>}<button className="right" onClick={cancelBox}>{t('Abbrechen', 'Cancel')}</button><button ref={done} className="primary" onClick={() => void followBox()}>{t('Fertig', 'Done')}</button></div></>}
-    </div>
+    </output>
 }
 
-const lostText = (before: string | undefined, after: string | undefined) => before !== undefined && after !== undefined ? t(`Nur von ${before} bis ${after} gefunden. Weiter geht es mit einem neuen Rahmen am Beginn oder am Ende.`, `Only found from ${before} to ${after}. To go on, set a new box at the start or at the end.`)
-    : before !== undefined ? t(`Vor ${before} nicht gefunden. Weiter geht es mit einem neuen Rahmen dort.`, `Not found before ${before}. To go on, set a new box there.`)
-        : t(`Ab ${after} nicht mehr gefunden. Weiter geht es mit einem neuen Rahmen dort.`, `Lost from ${after} on. To go on, set a new box there.`)
+const lostText = (before: string | undefined, after: string | undefined) => {
+    if (before === undefined) return t(`Ab ${after} nicht mehr gefunden. Weiter geht es mit einem neuen Rahmen dort.`, `Lost from ${after} on. To go on, set a new box there.`)
+    if (after === undefined) return t(`Vor ${before} nicht gefunden. Weiter geht es mit einem neuen Rahmen dort.`, `Not found before ${before}. To go on, set a new box there.`)
+    return t(`Nur von ${before} bis ${after} gefunden. Weiter geht es mit einem neuen Rahmen am Beginn oder am Ende.`, `Only found from ${before} to ${after}. To go on, set a new box at the start or at the end.`)
+}
 
 /** the selected one */
 const FindCard = ({ find, at: best }: { find: Find, at: number }) => {

@@ -14,12 +14,15 @@ import {
     suggestNewCuts, toggleCut, updateCandidate, useStudio
 } from './store'
 import { RightsFields } from './Rights'
+import { blurCount } from './privacyTexts'
 import { PrivacyLine, PrivacyStep, usePrivacyOpen } from './Privacy'
 import { TasksStep } from './Tasks'
 import { TextsStep, useTexts } from './Texts'
 import { Info, type Plan, Slider, TimeInput, usePlan, useThumbnail } from './widgets'
 
 type Props = { candidate: Candidate, plan: Plan }
+type OfCandidate = { candidate: Candidate }
+const quoted = (name: string) => t(`„${name}“`, `“${name}”`)
 const overlaps = (a: Interval, b: Interval) => a.t0 < b.t1 && a.t1 > b.t0
 
 const RangeStep = ({ candidate: c, plan }: Props) => {
@@ -44,8 +47,9 @@ const RangeStep = ({ candidate: c, plan }: Props) => {
 
 const MarkerSelect = ({ join: { key: id, automatic } }: { join: Join }) => {
     const { project: { markers } } = useStudio(), value = markers[id]
-    return <label className="marker" title={t('Schreibt einen <cut> in die XML, damit Incyclist den Positionswechsel kennt', 'Writes a <cut> to the XML, so that Incyclist knows about the change of position')}>Cut-Marker
-        <select value={value === undefined ? 'auto' : value ? 'yes' : 'no'} onChange={e => setMarker(id, e.target.value === 'auto' ? undefined : e.target.value === 'yes')}>
+    let choice = 'auto'
+    if (value !== undefined) choice = value ? 'yes' : 'no'
+    return <label className="marker" title={t('Schreibt einen <cut> in die XML, damit Incyclist den Positionswechsel kennt', 'Writes a <cut> to the XML, so that Incyclist knows about the change of position')}>Cut-Marker<select value={choice} onChange={e => setMarker(id, e.target.value === 'auto' ? undefined : e.target.value === 'yes')}>
             <option value="auto">{automatic ? t('automatisch: ja', 'automatic: yes') : t('automatisch: nein', 'automatic: no')}</option><option value="yes">{t('ja', 'yes')}</option><option value="no">{t('nein', 'no')}</option></select></label>
 }
 
@@ -64,10 +68,10 @@ const StopsStep = ({ candidate: c, plan }: Props) => {
     const show = (i: Interval, id?: string) => { useStudio.setState({ selectedId: id, playing: false }); seek(i.t0 - 2); showRange(i, 60) }
     const many = (enabled: boolean) => edit({ cuts: cuts.map(x => shown.includes(x) ? { ...x, enabled } : x) })
     const row = (cut: Cut) => {
-        const join = plan.joins.find(j => j.key === cut.id), n = videoOf(cut), also = others.filter(o => overlaps(cut, o))
+        const join = plan.joins.find(j => j.key === cut.id), n = videoOf(cut), also = others.filter(o => overlaps(cut, o)).map(o => quoted(o.name)).join(', ')
         return <div className={`item stop ${cut.id === selectedId ? 'selected' : ''}`} key={cut.id}>
             <button className={`toggle ${cut.enabled ? 'on' : ''}`} aria-pressed={cut.enabled} onClick={() => toggleCut(cut.id)}>{cut.enabled ? <><Icon name="scissors" />{t('entfernt', 'removed')}</> : t('bleibt', 'kept')}</button>
-            <button className="link" onClick={() => show(cut, cut.id)}>{cut.source === 'stop' ? t('Stopp', 'Stop') : t('Schnitt', 'Cut')} {km(currentSample(track, cut.t0)!.dist)}<small>{n >= 0 && `#${n + 1} · `}{sinceZero(cut.t0)} · {t('Dauer', 'length')} {duration(cut.t1 - cut.t0)}{also.length > 0 && ` · ${t('gilt auch in', 'also applies in')} ${also.map(o => t(`„${o.name}“`, `“${o.name}”`)).join(', ')}`}</small></button>
+            <button className="link" onClick={() => show(cut, cut.id)}>{cut.source === 'stop' ? t('Stopp', 'Stop') : t('Schnitt', 'Cut')} {km(currentSample(track, cut.t0)!.dist)}<small>{n >= 0 && `#${n + 1} · `}{sinceZero(cut.t0)} · {t('Dauer', 'length')} {duration(cut.t1 - cut.t0)}{also && ` · ${t('gilt auch in', 'also applies in')} ${also}`}</small></button>
             {cut.source === 'manual' && <button className="close" title={t('Löschen', 'Delete')} onClick={() => removeItem(cut.id)}><Icon name="x" /></button>}
             {cut.id === selectedId && join && <MarkerSelect join={join} />}
         </div>
@@ -98,7 +102,7 @@ const StopsStep = ({ candidate: c, plan }: Props) => {
     </>
 }
 
-const TrackStep = ({ candidate: c }: Props) => {
+const TrackStep = ({ candidate: c }: OfCandidate) => {
     const { track, project, tool, terrain, selection } = useStudio()
     const [max, setMax] = useState(10), [delta, setDelta] = useState(5)
     const { stats } = track!, s = project.track
@@ -163,12 +167,16 @@ const TrackStep = ({ candidate: c }: Props) => {
 /** the next video is not in this project, only its id is known */
 const outsideName = (c: Candidate) => c.nextOutside === c.id ? t('diese Route noch einmal', 'this route again') : t('wie in der ursprünglichen Route', 'as in the original route')
 
-const MetaStep = ({ candidate: c }: Props) => {
+const MetaStep = ({ candidate: c }: OfCandidate) => {
     const { project: { candidates }, time, placements, selection } = useStudio()
     const privacy = useStudio(hasPrivacy), fixed = useStudio(isFixed), { picture, lost } = useThumbnail(c), update = (change: Partial<Candidate>, group?: string) => updateCandidate(c.id, change, group && `${group}-${c.id}`)
     const inside = time >= c.t0 && time <= c.t1 && !!locate(placements, time)
     const detected = countryAt(c.t0), language = [...new Set([c.localized?.title?.lang, c.localized?.description?.lang].filter(Boolean))].join(', ')
     const part = (id: string, change: Partial<RoutePart>, group?: string) => update({ parts: c.parts.map(p => p.id === id ? { ...p, ...change } : p) }, group)
+    const chooseNext = (value: string) => {
+        if (value === c.nextOutside) update({ next: undefined })
+        else update(value ? { next: value } : { next: undefined, nextOutside: undefined })
+    }
     const image = async () => {
         if ((await loadFfmpeg()).state !== 'ok') { openFfmpegSetup(); return }
         const file = await window.studio.chooseImage()
@@ -182,7 +190,7 @@ const MetaStep = ({ candidate: c }: Props) => {
         <label className="field">{t('Land', 'Country')}<span className="row"><input className="country" value={c.country} maxLength={2} placeholder="DE" onChange={e => update({ country: e.target.value.toUpperCase() }, 'country')} onBlur={endGroup} />
             {detected && c.country === detected ? <small>{t('automatisch erkannt', 'detected automatically')}</small> : detected && <button onClick={() => update({ country: detected })}>{t('Erkannt', 'Detected')}: {detected}</button>}</span></label>
         <label className="field column">{t('Beschreibung', 'Description')}<textarea rows={2} value={c.description} onChange={e => update({ description: e.target.value }, 'description')} onBlur={endGroup} /></label>
-        <label className="field">Next-Video<select value={c.next ?? c.nextOutside ?? ''} onChange={e => update(e.target.value === c.nextOutside ? { next: undefined } : e.target.value ? { next: e.target.value } : { next: undefined, nextOutside: undefined })}><option value="">{t('– keins –', '– none –')}</option>{c.nextOutside && <option value={c.nextOutside}>{outsideName(c)}</option>}{candidates.filter(o => o.id !== c.id).map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
+        <label className="field">Next-Video<select value={c.next ?? c.nextOutside ?? ''} onChange={e => chooseNext(e.target.value)}><option value="">{t('– keins –', '– none –')}</option>{c.nextOutside && <option value={c.nextOutside}>{outsideName(c)}</option>}{candidates.filter(o => o.id !== c.id).map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
         {candidates.length > 1 && <button title={t('Nach jedem Video folgt das nächste der Fahrt', 'Every video is followed by the next one of the ride')} onClick={chainAll}>{t('Alle Videos verketten', 'Chain all videos')}</button>}
 
         <h3>{t('Vorschaubild', 'Preview image')} (384×216)</h3>
@@ -215,13 +223,26 @@ const useExportStates = () => {
     return states
 }
 
+const Exporting = ({ progress: p }: { progress: NonNullable<ReturnType<typeof useStudio.getState>['exportProgress']> }) => {
+    const left = remainingSeconds((Date.now() - p.since) / 1000, p.overall), size = projectedSize(p.bytes, p.overall)
+    return <div className="exporting"><progress value={p.overall} />
+        <div className="row"><small>{t('Video', 'Video')} {p.item + 1}/{p.total} · {p.step === 'video' ? `${num(p.progress * 100)} %` : t('wird fertiggestellt', 'finishing')}{left !== undefined && ` · ${t('noch', 'still')} ${roughly(left)}`}{size !== undefined && ` · ${t('insgesamt etwa', 'about')} ${fileSize(size)}${t('', ' in total')}`}</small>
+            <button className="right" onClick={() => window.studio.cancelExport()}>{t('Abbrechen', 'Cancel')}</button></div></div>
+}
+
+/** why videos are encoded again, or not */
+const exportNote = (states: (string | undefined)[], single: boolean, privacy: boolean) => {
+    const ready = states.filter(s => s === 'ready').length
+    if (!single) return ready > 0 && t(`${ready} von ${states.length} Videos ${ready === 1 ? 'ist' : 'sind'} schon fertig und ${ready === 1 ? 'wird' : 'werden'} nicht neu berechnet.`, `${ready} of ${states.length} videos ${ready === 1 ? 'is' : 'are'} ready and not encoded again.`)
+    if (states[0] !== 'changed') return undefined
+    return privacy ? t('Start, Ende, Schnitte, unkenntliche Stellen oder Format sind anders als beim letzten Export: Das Video wird neu berechnet.', 'Start, end, cuts, blurs or format are not the same as in the last export: the video is encoded again.')
+        : t('Start, Ende, Schnitte oder Format sind anders als beim letzten Export: Das Video wird neu berechnet.', 'Start, end, cuts or format are not the same as in the last export: the video is encoded again.')
+}
+
 /** `only`: one candidate, otherwise all */
 export const ExportButton = ({ only }: { only?: string }) => {
     const { project: { candidates, imported, exports }, exportProgress: p } = useStudio(), n = candidates.length, states = useExportStates(), exportedFiles = useExportedRoutes(), privacy = useStudio(hasPrivacy)
-    const left = p && remainingSeconds((Date.now() - p.since) / 1000, p.overall), size = p && projectedSize(p.bytes, p.overall)
-    if (p) return <div className="exporting"><progress value={p.overall} />
-        <div className="row"><small>{t('Video', 'Video')} {p.item + 1}/{p.total} · {p.step === 'video' ? `${num(p.progress * 100)} %` : t('wird fertiggestellt', 'finishing')}{left !== undefined && ` · ${t('noch', 'still')} ${roughly(left)}`}{size !== undefined && ` · ${t('insgesamt etwa', 'about')} ${fileSize(size)}${t('', ' in total')}`}</small>
-            <button className="right" onClick={() => window.studio.cancelExport()}>{t('Abbrechen', 'Cancel')}</button></div></div>
+    if (p) return <Exporting progress={p} />
     const all = candidates.filter(c => !only || c.id === only).map(c => states[c.id]), ready = all.filter(s => s === 'ready').length
     if (ready && imported?.foreign && all.length === 1 && exports?.[candidates[0].id]?.imported) return <>
         <button className="primary" onClick={() => runExport(only, true)}><Icon name="save" />{t('Als Incyclist-Route speichern', 'Save as Incyclist route')}</button>
@@ -229,9 +250,7 @@ export const ExportButton = ({ only }: { only?: string }) => {
     </>
     const routes = candidates.filter(c => !only || c.id === only).flatMap(c => exportedFiles[c.id] ?? [])
     if (ready && ready === all.length) return <HandoverFoot routes={routes} only={only} />
-    const note = only || all.length === 1 ? all[0] === 'changed' && (privacy ? t('Start, Ende, Schnitte, unkenntliche Stellen oder Format sind anders als beim letzten Export: Das Video wird neu berechnet.', 'Start, end, cuts, blurs or format are not the same as in the last export: the video is encoded again.')
-        : t('Start, Ende, Schnitte oder Format sind anders als beim letzten Export: Das Video wird neu berechnet.', 'Start, end, cuts or format are not the same as in the last export: the video is encoded again.'))
-        : ready > 0 && t(`${ready} von ${all.length} Videos ${ready === 1 ? 'ist' : 'sind'} schon fertig und ${ready === 1 ? 'wird' : 'werden'} nicht neu berechnet.`, `${ready} of ${all.length} videos ${ready === 1 ? 'is' : 'are'} ready and not encoded again.`)
+    const note = exportNote(all, !!only || all.length === 1, privacy)
     return <><button className="primary" onClick={() => runExport(only)}><Icon name="upload" />{only ? t('Dieses Video exportieren …', 'Export this video …') : t(`${n} Videos exportieren …`, `Export ${n} videos …`)}</button>{note && <p className="muted foot-note">{note}</p>}</>
 }
 
@@ -246,7 +265,7 @@ export const ExportResult = ({ only }: { only?: string }) => {
         {cards.map(({ c, made, route }) => <div className="card" key={c.id}><strong>{c.name}</strong>
             {made && <small>{km(made.distance)} · {num(made.ascent)} {t('hm', 'm up')} · {duration(made.duration)}</small>}
             {route && !made?.missing && <small className="path">{t('Ordner', 'Folder')}: {route.dir} · {fileSize(route.size)}</small>}
-            {made?.blurs !== undefined && <small>{made.blurs ? t(`${made.blurs} ${made.blurs === 1 ? 'Stelle' : 'Stellen'} unkenntlich`, `${made.blurs} ${made.blurs === 1 ? 'blur' : 'blurs'}`) : t('Gesichter nicht unkenntlich', 'Faces not blurred')}</small>}
+            {made?.blurs !== undefined && <small>{made.blurs ? blurCount(made.blurs) : t('Gesichter nicht unkenntlich', 'Faces not blurred')}</small>}
             {made?.missing && <small>{t('Es fehlt', 'Missing')}: {made.base}.mp4</small>}
             {route && !made?.missing && <HandoverStatus route={route} changed={states[c.id] === 'changed'} />}
             <button onClick={() => window.studio.reveal(made?.xml ?? route!.xml)}>{t('Im Ordner zeigen', 'Show in folder')}</button></div>)}</>
@@ -270,20 +289,24 @@ const QuickResult = ({ only }: { only?: string }) => {
 /** another video that is not finished */
 const OpenTasks = ({ candidate: c }: { candidate: Candidate }) => {
     const open = usePlan(c)?.open.length
-    return open ? <Info kind="warn">{t('Offene Aufgaben', 'Open tasks')}: <button className="link inline" onClick={() => openCandidate(c.id, 'tasks')}>{t(`„${c.name}“`, `“${c.name}”`)}</button> ({open})</Info> : null
+    return open ? <Info kind="warn">{t('Offene Aufgaben', 'Open tasks')}: <button className="link inline" onClick={() => openCandidate(c.id, 'tasks')}>{quoted(c.name)}</button> ({open})</Info> : null
 }
 
 const TestStep = ({ candidate: c, plan }: Props) => {
     const { playing, speed, project: { candidates } } = useStudio()
     const { route, open } = plan, texts = useTexts(c, plan).open.length, several = candidates.length > 1
     const [all, setAll] = useState(false), only = all && several ? undefined : c.id
+    const play = () => {
+        if (!playing) seek(c.t0)
+        useStudio.setState({ playing: !playing })
+    }
     return <>
         <p className="muted">{t('So läuft das fertige Video in Incyclist: links das Bild, darunter Profil, Steigung und Geschwindigkeit. Ein Klick in das Profil springt dorthin.', 'This is how the finished video runs in Incyclist: the picture on the left, below it profile, gradient and speed. Click the profile to go there.')}</p>
-        <div className="row"><button disabled={!route} onClick={() => { if (!playing) seek(c.t0); useStudio.setState({ playing: !playing }) }}>{playing ? t('Anhalten', 'Stop') : t('Von Anfang an abspielen', 'Play from the start')}</button>
+        <div className="row"><button disabled={!route} onClick={play}>{playing ? t('Anhalten', 'Stop') : t('Von Anfang an abspielen', 'Play from the start')}</button>
             {[1, 2, 4, 8].map(v => <button key={v} className={speed === v ? 'active' : ''} onClick={() => useStudio.setState({ speed: v })}>{v}×</button>)}</div>
         {route ? <table className="gap"><tbody>
-            <tr><td>{t('Distanz', 'Distance')}</td><td>{km(route.distance)}</td></tr><tr><td>{t('Dauer', 'Duration')}</td><td>{duration(route.duration)}</td></tr><tr><td>{t('Anstieg', 'Ascent')}</td><td>{num(route.ascent)} m</td></tr>
-            <tr><td>Cut-Marker</td><td>{route.points.filter(p => p.cut).length}</td></tr><tr><td>Next-Video</td><td>{candidates.find(o => o.id === c.next)?.name ?? (c.nextOutside ? outsideName(c) : '–')}</td></tr>
+            <tr><th scope="row">{t('Distanz', 'Distance')}</th><td>{km(route.distance)}</td></tr><tr><th scope="row">{t('Dauer', 'Duration')}</th><td>{duration(route.duration)}</td></tr><tr><th scope="row">{t('Anstieg', 'Ascent')}</th><td>{num(route.ascent)} m</td></tr>
+            <tr><th scope="row">Cut-Marker</th><td>{route.points.filter(p => p.cut).length}</td></tr><tr><th scope="row">Next-Video</th><td>{candidates.find(o => o.id === c.next)?.name ?? (c.nextOutside ? outsideName(c) : '–')}</td></tr>
         </tbody></table> : <Info kind="warn">{t('In diesem Bereich wurde zu wenig gefilmt.', 'Not enough was filmed in this range.')}</Info>}
         {open.length > 0 && <Info kind="warn">{open.length} {open.length === 1 ? t('Aufgabe ist noch offen', 'task is still open') : t('Aufgaben sind noch offen', 'tasks are still open')} <button className="link inline" onClick={() => setStep('tasks')}>{t('ansehen', 'show')}</button></Info>}
         {texts > 0 && <Info kind="warn">{texts} {texts === 1 ? t('Infotext braucht noch etwas', 'info text still needs something') : t('Infotexte brauchen noch etwas', 'info texts still need something')} <button className="link inline" onClick={() => setStep('texts')}>{t('ansehen', 'show')}</button></Info>}
@@ -307,10 +330,12 @@ export const CandidateEditor = ({ candidate }: { candidate: Candidate }) => {
         ...privacy ? [['privacy', t('Privatsphäre', 'Privacy'), 'eye-off'] as [Step, string, IconName]] : [], ['test', 'Export', 'upload']
     ], steps = fixed ? all.filter(([id]) => ['texts', 'meta', 'test'].includes(id)) : all
     const index = steps.findIndex(([id]) => id === step), following = steps[index + 1], Content = STEPS[step]
+    let layout = privacy ? 'two-rows' : ''
+    if (fixed) layout = 'fixed'
     return <>
         <Head>
             <div className="row head">{!fixed && <button className="ghost" onClick={showOverview}><Icon name="chevron-left" />{t('Alle Videos', 'All videos')}</button>}<h2 title={candidate.name}>{candidate.name}</h2></div>
-            <div className={`steps-nav ${fixed ? 'fixed' : privacy ? 'two-rows' : ''}`} role="tablist">{steps.map(([id, label, icon]) => <button key={id} role="tab" aria-selected={id === step} className={id === step ? 'active' : ''} onClick={() => setStep(id)}><Icon name={icon} />{label}
+            <div className={`steps-nav ${layout}`} role="tablist">{steps.map(([id, label, icon]) => <button key={id} role="tab" aria-selected={id === step} className={id === step ? 'active' : ''} onClick={() => setStep(id)}><Icon name={icon} />{label}
                 {id === 'tasks' && plan.issues.length > 0 && <b className={`count ${plan.open.length ? '' : 'done'}`}>{plan.open.length || <Icon name="check" size={10} />}</b>}
                 {id === 'texts' && texts > 0 && <b className="count">{texts}</b>}
                 {id === 'privacy' && faces.mark && <b className="count">!</b>}</button>)}</div>

@@ -105,16 +105,21 @@ export const openCandidateMenu = (e: Place, c: Candidate, time: number) => {
 export const openRecordingMenu = (e: Place, range: { t0: number, t1: number }, time: number) =>
     open(e, sinceZero(time), [...placeItems(time, false), ...useStudio.getState().tab === 'candidates' ? [{ label: t('Video aus dieser Aufnahme', 'Video of this recording'), run: () => addCandidate(range) }] : []])
 
+/** a cut that helps to find start and end of a video */
+const edgeItems = (cut: Cut): MenuItem[] => {
+    const { started } = useStudio.getState(), stop = cut.source === 'stop', idle = started === undefined
+    return [
+        { label: stop ? t('Video hinter diesem Stopp starten', 'Start video after this stop') : t('Video hinter diesem Schnitt starten', 'Start video after this cut'), run: () => { seek(cut.t1, true); startHere(cut.t1) } },
+        { label: stop ? t('Video vor diesem Stopp beenden', 'End video before this stop') : t('Video vor diesem Schnitt beenden', 'End video before this cut'), disabled: idle, hint: idle ? t('zuerst starten', 'start it first') : undefined, run: () => { seek(cut.t0, true); endHere(cut.t0) } }
+    ]
+}
+
 /** In the open video a cut can be changed. Everywhere else it only helps to find start and end of a video. */
 export const openCutMenu = (e: Place, cut: Cut, time: number, join?: Join) => {
     if (useStudio.getState().tool !== 'select') return
     const title = `${nameOf(cut)} · ${duration(cut.t1 - cut.t0)}`, show = { label: t('Bild zeigen', 'Show the picture'), run: () => { seek(cut.t0 - 2); showRange(cut, 60) } }
     if (!isEditing()) {
-        const { tab, started } = useStudio.getState()
-        open(e, title, [...tab === 'candidates' ? [
-            { label: cut.source === 'stop' ? t('Video hinter diesem Stopp starten', 'Start video after this stop') : t('Video hinter diesem Schnitt starten', 'Start video after this cut'), run: () => { seek(cut.t1, true); startHere(cut.t1) } },
-            { label: cut.source === 'stop' ? t('Video vor diesem Stopp beenden', 'End video before this stop') : t('Video vor diesem Schnitt beenden', 'End video before this cut'), disabled: started === undefined, hint: started === undefined ? t('zuerst starten', 'start it first') : undefined, run: () => { seek(cut.t0, true); endHere(cut.t0) } }
-        ] : [], show])
+        open(e, title, [...useStudio.getState().tab === 'candidates' ? edgeItems(cut) : [], show])
         return
     }
     if (useStudio.getState().step === 'test') return
@@ -152,7 +157,7 @@ export const ContextMenu = ({ x, y, title, items }: { x: number, y: number, titl
     }
     // towards the middle of the window: there is always enough space
     const vertical = y > window.innerHeight / 2 ? { bottom: window.innerHeight - y } : { top: y }
-    return <div className="menu" role="menu" ref={box} style={{ left: Math.min(x, window.innerWidth - 290), ...vertical }} onKeyDown={key}>
+    return <div className="menu" role="menu" tabIndex={-1} ref={box} style={{ left: Math.min(x, window.innerWidth - 290), ...vertical }} onKeyDown={key}>
         <strong>{title}</strong>
         {items.map(i => <button key={i.label} role="menuitem" className={i.separate ? 'separate' : ''} disabled={i.disabled} onClick={() => { close(); i.run() }}>{i.label}{i.hint && <small>{i.hint}</small>}</button>)}
     </div>

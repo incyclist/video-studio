@@ -192,8 +192,9 @@ const TRACK_KEYS = ['track', 'corrections'] as const
 const refresh = (previous?: Project) => {
     const { project, points, terrain, recordings, track } = get()
     const trackChanged = !previous || TRACK_KEYS.some(k => previous[k] !== project[k])
+    const build = () => points.length > 1 ? buildTrack(points, project.track, project.corrections, terrain) : undefined
     set({
-        track: trackChanged ? (points.length > 1 ? buildTrack(points, project.track, project.corrections, terrain) : undefined) : track,
+        track: trackChanged ? build() : track,
         placements: placeRecordings(recordings, project.sync)
     })
 }
@@ -313,7 +314,14 @@ let preparing: Promise<void> | undefined
 const prepareMedia = () => {
     if (preparing) return preparing
     const job = prepareAll().finally(() => { if (preparing === job) preparing = undefined })
-    return preparing = job
+    preparing = job
+    return job
+}
+const addMotion = async (rec: Recording) => {
+    const mine = session, motion = await window.studio.motion(rec.chapters.map(c => get().media[c.path]?.file ?? c.path)).catch(() => ({ source: 'image' as const, values: [] }))
+    if (mine !== session) return
+    set(s => ({ recordings: s.recordings.map(r => r.id === rec.id ? { ...r, motion } : r) }))
+    refresh(get().project)
 }
 const prepareAll = async () => {
     const mine = session
@@ -333,16 +341,8 @@ const prepareAll = async () => {
         if (!rec) break
 
         const chapter = rec.chapters.find(c => !isReady(c.path))
-        if (chapter) {
-            await prepareChapter(chapter, true)
-            if (mine !== session) return
-        }
-        else {
-            const motion = await window.studio.motion(rec.chapters.map(c => get().media[c.path]?.file ?? c.path)).catch(() => ({ source: 'image' as const, values: [] }))
-            if (mine !== session) return
-            set(s => ({ recordings: s.recordings.map(r => r.id === rec.id ? { ...r, motion } : r) }))
-            refresh(get().project)
-        }
+        await (chapter ? prepareChapter(chapter, true) : addMotion(rec))
+        if (mine !== session) return
     }
     firstRun()
 }
@@ -457,7 +457,10 @@ const setSync = (sync: Project['sync'], group?: string) => {
             candidates: project.candidates.map(c => ({ ...c, t0: shift(c.t0), t1: shift(c.t1), previewT: shift(c.previewT) }))
         }, group)
     }
-    else edit({ sync, cuts: track ? mergeCuts(project.cuts, project.cuts.length ? suggestCuts(track, placeRecordings(recordings, sync), project.stops) : []) : project.cuts }, group)
+    else {
+        const stops = track && project.cuts.length ? suggestCuts(track, placeRecordings(recordings, sync), project.stops) : []
+        edit({ sync, cuts: track ? mergeCuts(project.cuts, stops) : project.cuts }, group)
+    }
     const after = get().placements
     const now = before && after.find(p => p.rec.id === before.rec.id)
     if (now) seek(now.t0 + time - before.t0, true)
@@ -542,7 +545,8 @@ export const openCandidate = (id: string, step?: Step) => {
     })
     if (time < c.t0 || time > c.t1) seek(c.t0)
     // start and end have just been chosen
-    setStep(step ?? (opened.includes(id) ? last : isFixed(get()) ? 'texts' : 'stops'))
+    const first = isFixed(get()) ? 'texts' : 'stops'
+    setStep(step ?? (opened.includes(id) ? last : first))
     setView(viewRange())
 }
 export const closeCandidate = () => { set({ activeId: undefined, selectedId: undefined, issueId: undefined, selection: undefined, cutEdge: undefined, playing: false }); closeText(); setView(fullRange()) }
@@ -814,8 +818,8 @@ export const markClimbHere = (edge: 'start' | 'end') => {
 
 const roadError = (err: unknown) => {
     const text = cleanError(err)
-    return text.includes('ROADS_OFFLINE') ? t('Straßen konnten nicht geladen werden. Bitte Internetverbindung prüfen und noch einmal versuchen.', 'Roads could not be loaded. Please check the internet connection and try again.')
-        : text.includes('ROADS_UNAVAILABLE') ? t('OpenStreetMap antwortet gerade nicht. Bitte in ein paar Minuten noch einmal versuchen.', 'OpenStreetMap is not responding. Please try again in a few minutes.') : text
+    if (text.includes('ROADS_OFFLINE')) return t('Straßen konnten nicht geladen werden. Bitte Internetverbindung prüfen und noch einmal versuchen.', 'Roads could not be loaded. Please check the internet connection and try again.')
+    return text.includes('ROADS_UNAVAILABLE') ? t('OpenStreetMap antwortet gerade nicht. Bitte in ein paar Minuten noch einmal versuchen.', 'OpenStreetMap is not responding. Please try again in a few minutes.') : text
 }
 
 /** Moves the ride onto the roads. `change`: another choice of the user, and the project afterwards. Returns false if nothing was changed. */
@@ -851,9 +855,10 @@ export const matchToRoad = async () => {
     if (!c || !await matchRange(selection ?? aroundVideo(c))) return
     const { project } = get(), missing = project.corrections.filter(isRoad).filter(r => r.t0 < c.t1 && r.t1 > c.t0).reduce((sum, r) => sum + r.missing, 0)
     const open = listIssues(roadProblems(project.corrections, [c]), project, c).filter(i => i.kind === 'road' && i.state === 'open'), n = open.length
+    const toCheck = n === 1 ? t('1 Stelle bitte prüfen.', 'Please check 1 place.') : t(`${n} Stellen bitte prüfen.`, `Please check ${n} places.`)
     notify([
         t('An Straße angepasst.', 'Matched to road.'),
-        n === 1 ? t('1 Stelle bitte prüfen.', 'Please check 1 place.') : n ? t(`${n} Stellen bitte prüfen.`, `Please check ${n} places.`) : '',
+        n ? toCheck : '',
         missing >= 50 ? t(`${km(missing)} ohne Straße auf der Karte: GPS bleibt.`, `${km(missing)} without a road on the map: GPS is kept.`) : ''
     ].filter(Boolean).join(' '), true, n ? { label: t('Ansehen', 'Show'), run: () => showIssue(open[0]) } : undefined)
 }
@@ -1056,97 +1061,141 @@ const privacyLine = (items: ExportItem[]) => {
     return hasPrivacy(s) ? privacyText(items.map(i => privacyOf(s.project.candidates.find(c => c.id === i.id)!)), s.search && searchPosition(s.search)) : undefined
 }
 
-const aboutFound = (found: FoundVideo[], several: boolean) => found.map(({ name, wanted, length, fits, recording }) => {
-    const text = length === undefined ? t('Das Video konnte nicht gelesen werden.', 'The video could not be read.')
-        : fits ? t(`Die Länge passt (${duration(length)}). Ob die Schnitte gleich sind, lässt sich nicht prüfen.`, `The length fits (${duration(length)}). Whether it has the same cuts cannot be checked.`)
-            : t(`Es ist ${duration(length)} lang, die Route ${duration(wanted)}: Bild und Strecke passen nicht zusammen.`, `It is ${duration(length)} long, the route ${duration(wanted)}: picture and route will not match.`)
-    return `${several ? `${name}: ` : ''}${text}${recording ? ` ${t('Es ist eine deiner Aufnahmen und wird nicht überschrieben. Für ein neues Video bitte einen anderen Ordner wählen.', 'It is one of your recordings and will not be overwritten. For a new video please choose another folder.')}` : ''}`
-})
+const aboutLength = ({ length, wanted, fits }: FoundVideo) => {
+    if (length === undefined) return t('Das Video konnte nicht gelesen werden.', 'The video could not be read.')
+    return fits ? t(`Die Länge passt (${duration(length)}). Ob die Schnitte gleich sind, lässt sich nicht prüfen.`, `The length fits (${duration(length)}). Whether it has the same cuts cannot be checked.`)
+        : t(`Es ist ${duration(length)} lang, die Route ${duration(wanted)}: Bild und Strecke passen nicht zusammen.`, `It is ${duration(length)} long, the route ${duration(wanted)}: picture and route will not match.`)
+}
+const aboutFound = (found: FoundVideo[], several: boolean) => found.map(f => [
+    ...several ? [`${f.name}:`] : [], aboutLength(f),
+    ...f.recording ? [t('Es ist eine deiner Aufnahmen und wird nicht überschrieben. Für ein neues Video bitte einen anderen Ordner wählen.', 'It is one of your recordings and will not be overwritten. For a new video please choose another folder.')] : []
+].join(' '))
+
+const countVideos = (n: number) => n === 1 ? t('1 Video', '1 video') : t(`${n} Videos`, `${n} videos`)
+const cancelText = () => t('Abbrechen', 'Cancel')
+const noSpace = () => t('Der Platz auf dem Laufwerk reicht vielleicht nicht.', 'There may not be enough space on the drive.')
+const working = () => t('Du kannst währenddessen weiterarbeiten, andere Programme haben Vorrang.', 'You can go on working meanwhile, other programs have priority.')
+
+/** bytes of the videos that are encoded, and of everything that is needed meanwhile */
+const spaceFor = (job: ExportJob) => {
+    const chapters = get().recordings.flatMap(r => r.chapters)
+    const sizes = job.items.filter(isEncoded).map(item => {
+        const source = chapters.find(c => c.path === item.pieces[0].path)!
+        return estimateSize(job.settings, { width: source.width, height: source.height, fps: item.fps.num / item.fps.den, seconds: secondsOf(item) })
+    })
+    return { sizes, needed: neededSpace(sizes) + job.items.reduce((s, i) => s + (i.reuse && !i.reuse.move ? i.reuse.size : 0), 0) }
+}
+
+/** names of files of somebody else that the export writes over */
+const replacedFiles = async (job: ExportJob, found: FoundVideo[]) => {
+    const filesOf = (dir: string | undefined, base: string) => exportedFiles(base, !get().project.imported?.program).map(name => ({ name, file: inFolder(dir ?? job.dir, name) }))
+    // an update replaces its own files
+    const own = job.items.flatMap(i => {
+        if (i.reuse?.move) return filesOf(i.dir, i.reuse.base)
+        return i.replaces || i.videoName ? filesOf(i.dir, i.base) : []
+    })
+    const known = [...own, ...found].map(f => f.file), others = job.items.flatMap(i => filesOf(i.dir, i.base)).filter(f => !known.some(k => sameFile(k, f.file)))
+    return (await Promise.all(others.map(async f => await window.studio.fileSize(f.file) === undefined ? '' : f.name))).filter(Boolean)
+}
+
+/** what the questions before an export are about. `n`: videos to encode, `short`: there may not be enough space, `effort`: lines about time and space */
+interface ExportFacts { job: ExportJob, n: number, short: boolean, replaced: string[], effort: string[] }
+
+const effortOf = (job: ExportJob, { sizes, needed }: ReturnType<typeof spaceFor>, free: number | undefined) => {
+    const encoded = job.items.filter(isEncoded), ready = job.items.length - encoded.length, line = privacyLine(encoded)
+    const readyText = ready === 1 ? t('1 weiteres Video ist schon fertig, es wird nicht neu berechnet', '1 more video is ready, it is not encoded again') : t(`${ready} weitere Videos sind schon fertig, sie werden nicht neu berechnet`, `${ready} more videos are ready, they are not encoded again`)
+    return [
+        `${countVideos(encoded.length)}, ${t('zusammen', 'total')} ${duration(encoded.reduce((s, item) => s + secondsOf(item), 0))}`,
+        `${t('Geschätzte Größe', 'Estimated size')}: ${sizeRange(sumSizes(sizes))}`,
+        ...ready ? [readyText] : [],
+        `${t('Während des Exports nötig', 'Needed during the export')}: ${t('bis zu', 'up to')} ${fileSize(needed)}`,
+        ...free === undefined ? [] : [`${t('Frei', 'Free')}: ${fileSize(free)}`],
+        `${t('Ordner', 'Folder')}: ${job.dir}`,
+        ...line ? [line] : []
+    ]
+}
+const overwritten = ({ replaced }: ExportFacts) => replaced.length ? ['', `${t('Diese Dateien werden ersetzt', 'These files are replaced')}: ${replaced.join(', ')}`] : []
+const withVideo = (job: ExportJob, video: (item: ExportItem) => ExportItem['video']) => ({ ...job, items: job.items.map(i => isEncoded(i) ? { ...i, video: video(i) } : i) })
+
+/** Incyclist still plays the videos that are there. They are never written over, the question is only what happens to them afterwards */
+const askAboutPlayed = async ({ job, n, short, effort }: ExportFacts, played: string[], foreign: boolean): Promise<ExportJob | undefined> => {
+    const replace = t('Ersetzen', 'Replace'), both = t('Beide behalten', 'Keep both'), first = job.items.find(i => i.id === played[0])!.videoName!
+    const question = n === 1 ? t('Das Video ersetzen, das Incyclist benutzt?', 'Replace the video that Incyclist uses?') : t('Die Videos ersetzen, die Incyclist benutzt?', 'Replace the videos that Incyclist uses?')
+    const old = foreign ? t('Das alte bleibt im Ordner.', 'The old one stays in the folder.') : t('Danach wird das alte gelöscht.', 'Then the old one is deleted.')
+    const renamed = t(`Das neue Video heißt „${first}“. Incyclist bleibt beim alten, bis du „In Incyclist aktualisieren“ klickst.`, `The new video becomes “${first}”. Incyclist stays with the old one until you click “Update in Incyclist”.`)
+    const answer = await window.studio.choose({
+        warning: short, preferred: short ? 2 : 0, buttons: [replace, both, cancelText()], message: short ? noSpace() : question,
+        detail: [
+            ...played.length === n ? [] : [t(`Betrifft ${played.length} von ${n} Videos.`, `Applies to ${played.length} of ${n} videos.`), ''],
+            `${replace}: ${t('Wenn das neue Video fertig ist, wechselt Incyclist dorthin.', 'When the new video is finished, Incyclist changes to it.')} ${old}`,
+            `${both}: ${renamed}`,
+            '', ...effort, working()
+        ].join('\n')
+    })
+    if (answer === 0) return { ...job, handover: played }
+    return answer === 1 ? { ...job, items: job.items.map(i => played.includes(i.id) ? { ...i, replaces: undefined } : i) } : undefined
+}
+
+const askToStart = async (facts: ExportFacts): Promise<ExportJob | undefined> => {
+    const { job, n, short, effort } = facts, previews = hasPrivacy(get()) && job.items.some(i => i.preview.blurs)
+    const question = n === 1 ? t('1 Video exportieren?', 'Export 1 video?') : t(`${n} Videos exportieren?`, `Export ${n} videos?`)
+    const without = [t('„Nur XML und GPX“ lässt das Video weg, zum Beispiel um es später zu erstellen.', '“Only XML and GPX” leaves out the video, for example to create it later.'), ...previews ? [t('Das Vorschaubild ist unkenntlich gemacht.', 'The preview image is blurred.')] : []]
+    const answer = await window.studio.choose({
+        warning: short, preferred: short ? 2 : 0, message: short ? noSpace() : question, detail: [...effort, ...overwritten(facts), '', working(), without.join(' ')].join('\n'),
+        buttons: [short ? t('Trotzdem exportieren', 'Export anyway') : t('Export starten', 'Start the export'), t('Nur XML und GPX', 'Only XML and GPX'), cancelText()]
+    })
+    if (answer === 0) return job
+    return answer === 1 ? withVideo(job, () => 'none') : undefined
+}
+
+const keepText = (n: number, rest: number) => {
+    if (n === 1) return t('Video behalten', 'Keep the video')
+    return rest ? t('Behalten, übrige berechnen', 'Keep them, create the others') : t('Videos behalten', 'Keep the videos')
+}
+
+/** some of the videos are in the folder already */
+const askAboutFound = async (facts: ExportFacts, found: FoundVideo[]): Promise<ExportJob | undefined> => {
+    const { job, n, short, effort } = facts, one = n === 1, rest = n - found.length, replaceable = !found.some(f => f.recording), own = found.every(f => f.own)
+    const keep = keepText(n, rest), again = one ? t('Neu berechnen', 'Create it again') : t('Alle neu berechnen', 'Create all again'), cancel = cancelText()
+    const preferred = () => {
+        if (short && (rest || own)) return cancel
+        if (replaceable && own) return again
+        return found.every(f => f.fits) ? keep : cancel
+    }
+    const buttons = [keep, ...replaceable ? [again] : [], cancel]
+    const answer = buttons[await window.studio.choose({
+        warning: true, buttons, preferred: buttons.indexOf(preferred()),
+        message: one ? t(`„${found[0].name}“ ist schon im Ordner.`, `“${found[0].name}” is already in the folder.`)
+            : t(`${found.length} von ${n} Videos sind schon im Ordner.`, `${found.length} of ${n} videos are already in the folder.`),
+        detail: [
+            ...aboutFound(found, !one), '',
+            `${keep}: ${t('Das vorhandene Video bleibt unverändert, nur XML, GPX und Vorschaubild werden geschrieben.', 'the existing video stays as it is, only XML, GPX and preview image are written.')}`,
+            ...hasPrivacy(get()) && !own ? [keptText()] : [],
+            ...replaceable ? [`${again}: ${t('Das vorhandene Video wird überschrieben.', 'the existing video is overwritten.')}`] : [], ...overwritten(facts),
+            ...replaceable || rest ? ['', ...short ? [noSpace()] : [], ...effort, working()] : []
+        ].join('\n')
+    })]
+    const isFound = (i: ExportItem) => found.some(f => f.id === i.id)
+    if (answer === keep) return withVideo(job, i => isFound(i) ? 'keep' : undefined)
+    return answer === again ? withVideo(job, i => isFound(i) ? 'replace' : undefined) : undefined
+}
+
+/** no video has to be encoded: asks only if something is wrong */
+const askWithoutVideo = async (replaced: string[], needed: number, free: number | undefined) => {
+    if (free !== undefined && free < needed && !await window.studio.ask({ warning: true, message: noSpace(), detail: `${t('Nötig', 'Needed')}: ${fileSize(needed)}\n${t('Frei', 'Free')}: ${fileSize(free)}`, yes: t('Trotzdem exportieren', 'Export anyway'), no: cancelText() })) return false
+    return !replaced.length || await window.studio.ask({ warning: true, message: t('Vorhandene Dateien überschreiben?', 'Overwrite existing files?'), detail: replaced.join('\n'), yes: t('Überschreiben', 'Overwrite'), no: cancelText() })
+}
 
 /**
  * Shows what is going to happen, before the computer is busy for a long time or files are replaced. The user can also leave out the video,
  * or keep the one that is in the folder. Returns the job as the user wants it, undefined: cancelled
  */
 const confirmExport = async (job: ExportJob, found: FoundVideo[], { played, foreign }: { played: string[], foreign: boolean }, free: number | undefined): Promise<ExportJob | undefined> => {
-    const chapters = get().recordings.flatMap(r => r.chapters), encoded = job.items.filter(isEncoded), ready = job.items.length - encoded.length
-    const copied = job.items.reduce((s, i) => s + (i.reuse && !i.reuse.move ? i.reuse.size : 0), 0)
-    const videos = encoded.map(item => {
-        const source = chapters.find(c => c.path === item.pieces[0].path)!
-        return { width: source.width, height: source.height, fps: item.fps.num / item.fps.den, seconds: secondsOf(item) }
-    })
-    const sizes = videos.map(v => estimateSize(job.settings, v)), needed = neededSpace(sizes) + copied, short = free !== undefined && free < needed
-    const noSpace = t('Der Platz auf dem Laufwerk reicht vielleicht nicht.', 'There may not be enough space on the drive.')
-    // an update replaces its own files
-    const filesOf = (dir: string | undefined, base: string) => exportedFiles(base, !get().project.imported?.program).map(name => ({ name, file: inFolder(dir ?? job.dir, name) }))
-    const own = job.items.flatMap(i => i.reuse?.move ? filesOf(i.dir, i.reuse.base) : i.replaces || i.videoName ? filesOf(i.dir, i.base) : []), known = [...own, ...found].map(f => f.file)
-    const others = job.items.flatMap(i => filesOf(i.dir, i.base)).filter(f => !known.some(k => sameFile(k, f.file)))
-    const replaced = (await Promise.all(others.map(async f => await window.studio.fileSize(f.file) === undefined ? '' : f.name))).filter(Boolean)
-    const cancel = t('Abbrechen', 'Cancel')
-
-    if (!encoded.length) {
-        if (short && !await window.studio.ask({ warning: true, message: noSpace, detail: `${t('Nötig', 'Needed')}: ${fileSize(needed)}\n${t('Frei', 'Free')}: ${fileSize(free)}`, yes: t('Trotzdem exportieren', 'Export anyway'), no: cancel })) return undefined
-        if (replaced.length && !await window.studio.ask({ warning: true, message: t('Vorhandene Dateien überschreiben?', 'Overwrite existing files?'), detail: replaced.join('\n'), yes: t('Überschreiben', 'Overwrite'), no: cancel })) return undefined
-        return job
-    }
-
-    const line = privacyLine(encoded), previews = hasPrivacy(get()) && job.items.some(i => i.preview.blurs)
-    const n = videos.length, total = duration(videos.reduce((s, v) => s + v.seconds, 0)), rest = n - found.length
-    const effort = [
-        `${n === 1 ? t('1 Video', '1 video') : t(`${n} Videos`, `${n} videos`)}, ${t('zusammen', 'total')} ${total}`,
-        `${t('Geschätzte Größe', 'Estimated size')}: ${sizeRange(sumSizes(sizes))}`,
-        ...ready ? [ready === 1 ? t('1 weiteres Video ist schon fertig, es wird nicht neu berechnet', '1 more video is ready, it is not encoded again') : t(`${ready} weitere Videos sind schon fertig, sie werden nicht neu berechnet`, `${ready} more videos are ready, they are not encoded again`)] : [],
-        `${t('Während des Exports nötig', 'Needed during the export')}: ${t('bis zu', 'up to')} ${fileSize(needed)}`,
-        ...free === undefined ? [] : [`${t('Frei', 'Free')}: ${fileSize(free)}`],
-        `${t('Ordner', 'Folder')}: ${job.dir}`,
-        ...line ? [line] : []
-    ]
-    const overwritten = replaced.length ? ['', `${t('Diese Dateien werden ersetzt', 'These files are replaced')}: ${replaced.join(', ')}`] : []
-    const working = t('Du kannst währenddessen weiterarbeiten, andere Programme haben Vorrang.', 'You can go on working meanwhile, other programs have priority.')
-    const choose = (video: (item: ExportItem) => ExportItem['video']) => ({ ...job, items: job.items.map(i => isEncoded(i) ? { ...i, video: video(i) } : i) })
-    const isFound = (i: ExportItem) => found.some(f => f.id === i.id)
-
-    // Incyclist still plays the videos that are there. They are never written over, the question is only what happens to them afterwards
-    if (played.length) {
-        const replace = t('Ersetzen', 'Replace'), both = t('Beide behalten', 'Keep both'), all = played.length === n, first = job.items.find(i => i.id === played[0])!.videoName!
-        const answer = await window.studio.choose({
-            warning: short, preferred: short ? 2 : 0, buttons: [replace, both, cancel],
-            message: short ? noSpace : n === 1 ? t('Das Video ersetzen, das Incyclist benutzt?', 'Replace the video that Incyclist uses?') : t('Die Videos ersetzen, die Incyclist benutzt?', 'Replace the videos that Incyclist uses?'),
-            detail: [
-                ...all ? [] : [t(`Betrifft ${played.length} von ${n} Videos.`, `Applies to ${played.length} of ${n} videos.`), ''],
-                `${replace}: ${t('Wenn das neue Video fertig ist, wechselt Incyclist dorthin.', 'When the new video is finished, Incyclist changes to it.')} ${foreign ? t('Das alte bleibt im Ordner.', 'The old one stays in the folder.') : t('Danach wird das alte gelöscht.', 'Then the old one is deleted.')}`,
-                `${both}: ${t(`Das neue Video heißt „${first}“. Incyclist bleibt beim alten, bis du „In Incyclist aktualisieren“ klickst.`, `The new video becomes “${first}”. Incyclist stays with the old one until you click “Update in Incyclist”.`)}`,
-                '', ...effort, working
-            ].join('\n')
-        })
-        return answer === 0 ? { ...job, handover: played } : answer === 1 ? { ...job, items: job.items.map(i => played.includes(i.id) ? { ...i, replaces: undefined } : i) } : undefined
-    }
-
-    if (!found.length) {
-        const answer = await window.studio.choose({
-            warning: short, preferred: short ? 2 : 0, message: short ? noSpace : n === 1 ? t('1 Video exportieren?', 'Export 1 video?') : t(`${n} Videos exportieren?`, `Export ${n} videos?`),
-            detail: [...effort, ...overwritten, '', working, t('„Nur XML und GPX“ lässt das Video weg, zum Beispiel um es später zu erstellen.', '“Only XML and GPX” leaves out the video, for example to create it later.') + (previews ? ` ${t('Das Vorschaubild ist unkenntlich gemacht.', 'The preview image is blurred.')}` : '')].join('\n'),
-            buttons: [short ? t('Trotzdem exportieren', 'Export anyway') : t('Export starten', 'Start the export'), t('Nur XML und GPX', 'Only XML and GPX'), cancel]
-        })
-        return answer === 0 ? job : answer === 1 ? choose(() => 'none') : undefined
-    }
-
-    const one = n === 1, replaceable = !found.some(f => f.recording)
-    const keep = one ? t('Video behalten', 'Keep the video') : rest ? t('Behalten, übrige berechnen', 'Keep them, create the others') : t('Videos behalten', 'Keep the videos')
-    const again = one ? t('Neu berechnen', 'Create it again') : t('Alle neu berechnen', 'Create all again')
-    const buttons = [keep, ...replaceable ? [again] : [], cancel]
-    const answer = buttons[await window.studio.choose({
-        warning: true, buttons, preferred: buttons.indexOf(short && (rest || found.every(f => f.own)) ? cancel : replaceable && found.every(f => f.own) ? again : found.every(f => f.fits) ? keep : cancel),
-        message: one ? t(`„${found[0].name}“ ist schon im Ordner.`, `“${found[0].name}” is already in the folder.`)
-            : t(`${found.length} von ${n} Videos sind schon im Ordner.`, `${found.length} of ${n} videos are already in the folder.`),
-        detail: [
-            ...aboutFound(found, !one), '',
-            `${keep}: ${t('Das vorhandene Video bleibt unverändert, nur XML, GPX und Vorschaubild werden geschrieben.', 'the existing video stays as it is, only XML, GPX and preview image are written.')}`,
-            ...hasPrivacy(get()) && !found.every(f => f.own) ? [keptText()] : [],
-            ...replaceable ? [`${again}: ${t('Das vorhandene Video wird überschrieben.', 'the existing video is overwritten.')}`] : [], ...overwritten,
-            ...replaceable || rest ? ['', ...short ? [noSpace] : [], ...effort, working] : []
-        ].join('\n')
-    })]
-    return answer === keep ? choose(i => isFound(i) ? 'keep' : undefined) : answer === again ? choose(i => isFound(i) ? 'replace' : undefined) : undefined
+    const n = job.items.filter(isEncoded).length, space = spaceFor(job), replaced = await replacedFiles(job, found)
+    if (!n) return await askWithoutVideo(replaced, space.needed, free) ? job : undefined
+    const facts: ExportFacts = { job, n, short: free !== undefined && free < space.needed, replaced, effort: effortOf(job, space, free) }
+    if (played.length) return askAboutPlayed(facts, played, foreign)
+    return found.length ? askAboutFound(facts, found) : askToStart(facts)
 }
 
 /** new: never exported. changed: has to be encoded again. ready: the description can be saved without encoding */
@@ -1218,6 +1267,38 @@ export const runQuick = (only?: string) => guarded(undefined, async () => {
     finally { remember = undefined; set({ exportProgress: undefined }) }
 })
 
+/** Saving an imported route writes over the files next to its video. Returns false if the user does not want that */
+const mayReplaceOriginal = async (foreign: ExportItem[]) => {
+    const theirs = (await Promise.all(foreign.flatMap(i => exportedFiles(i.base, !i.program).filter(f => !f.endsWith('.mp4')).map(async name => await window.studio.fileSize(inFolder(i.dir!, name)) === undefined ? [] : [name])))).flat()
+    return !theirs.length || await window.studio.ask({
+        warning: true, message: t('Die Dateien der ursprünglichen Route ersetzen?', 'Replace the files of the original route?'),
+        detail: [...theirs, '', t('Das Video bleibt unverändert. Mit „In anderen Ordner …“ bleibt die ursprüngliche Route erhalten.', 'The video stays as it is. With “To another folder …” the original route is kept.')].join('\n'),
+        yes: t('Ersetzen', 'Replace'), no: t('Abbrechen', 'Cancel')
+    })
+}
+
+/** notes every route as soon as it is finished */
+const rememberRoutes = (job: ExportJob, found: FoundVideo[], candidates: Candidate[]) => {
+    const visible = hasPrivacy(get()), blurred = Object.fromEntries(job.items.map(i => [i.id, privacyOf(candidates.find(c => c.id === i.id)!).blurred]))
+    return (route: ExportedRoute) => {
+        const { id, video, dir, base, key, frames, size, missing, stamp } = route, item = job.items.find(i => i.id === id), kept = item?.video === 'keep', record = { dir, base, key: key!, frames, size, stamp }
+        // a video that does not fit is not taken for the video of this route
+        const known = !missing && (!kept || found.some(f => f.id === id && f.fits))
+        // the path protects a kept video: it is not renamed together with the route
+        const ours = !kept && !item?.reuse?.keep && recordedVideo(record) === video, exports = known ? { [id]: ours ? record : { ...record, video } } : {}
+        set(s => ({ exported: { ...s.exported, [id]: { ...route, blurs: visible && !missing && !kept ? blurred[id] : undefined } }, project: { ...s.project, exports: { ...s.project.exports, ...exports }, created: { ...s.project.created, [id]: s.project.created?.[id] ?? thisYear() } } }))
+        saveSoon()
+    }
+}
+
+/** `encoded`: how many videos were created */
+const doneText = (done: ExportedRoute[], encoded: number, save: boolean) => {
+    if (save) return t('Route aktualisiert, das Video ist unverändert.', 'Route updated, the video is the same.')
+    if (done.some(r => r.missing)) return t('XML, GPX und Vorschaubild geschrieben. Das Video fehlt noch.', 'XML, GPX and preview image written. The video is still missing.')
+    if (!encoded) return t('XML, GPX und Vorschaubild geschrieben, das Video ist unverändert.', 'XML, GPX and preview image written, the video is the same.')
+    return done.length === 1 ? t('1 Video exportiert.', '1 video exported.') : t(`${done.length} Videos exportiert.`, `${done.length} videos exported.`)
+}
+
 /** All candidates, or only one. `save`: only the description has changed, the files stay where they are */
 export const runExport = (only?: string, save = false) => guarded(undefined, async () => {
     const { project, placements, track } = get()
@@ -1228,17 +1309,13 @@ export const runExport = (only?: string, save = false) => guarded(undefined, asy
     const states = await exportStates(), ready = Object.keys(states).filter(id => states[id] === 'ready')
     // the files can have disappeared a moment ago
     save &&= project.candidates.every(c => only && c.id !== only || ready.includes(c.id))
-    const dir = save ? undefined : await window.studio.chooseFolder(only ? project.exports?.[only]?.dir : Object.values(project.exports ?? {}).at(-1)?.dir)
+    const before = only ? project.exports?.[only] : Object.values(project.exports ?? {}).at(-1)
+    const dir = save ? undefined : await window.studio.chooseFolder(before?.dir)
     if (!dir && !save) return
     const inIncyclist = await window.studio.inIncyclist(project.candidates.map(c => c.id))
     const { job: plan, ...use } = await nameVideos(createExportJob(project, placements, track, dir, only, ready, inIncyclist))
     const foreign = save ? plan.items.filter(i => project.exports![i.id].imported) : []
-    const theirs = (await Promise.all(foreign.flatMap(i => exportedFiles(i.base, !i.program).filter(f => !f.endsWith('.mp4')).map(async name => await window.studio.fileSize(inFolder(i.dir!, name)) === undefined ? [] : [name])))).flat()
-    if (theirs.length && !await window.studio.ask({
-        warning: true, message: t('Die Dateien der ursprünglichen Route ersetzen?', 'Replace the files of the original route?'),
-        detail: [...theirs, '', t('Das Video bleibt unverändert. Mit „In anderen Ordner …“ bleibt die ursprüngliche Route erhalten.', 'The video stays as it is. With “To another folder …” the original route is kept.')].join('\n'),
-        yes: t('Ersetzen', 'Replace'), no: t('Abbrechen', 'Cancel')
-    })) return
+    if (!await mayReplaceOriginal(foreign)) return
     // the question above has named the files
     const found = await findVideos(plan), job = foreign.length ? plan : await confirmExport(plan, found, use, dir && await window.studio.freeSpace(dir).catch(() => undefined) || undefined)
     if (!job) return
@@ -1248,27 +1325,13 @@ export const runExport = (only?: string, save = false) => guarded(undefined, asy
     }
     startProgress(job.items.length)
     // at once for every video: the finished ones are not encoded again after the others were cancelled
-    const visible = hasPrivacy(get()), blurred = Object.fromEntries(job.items.map(i => [i.id, privacyOf(project.candidates.find(c => c.id === i.id)!).blurred]))
-    remember = route => {
-        const { id, video, dir, base, key, frames, size, missing, stamp } = route, item = job.items.find(i => i.id === id), kept = item?.video === 'keep', record = { dir, base, key: key!, frames, size, stamp }
-        // a video that does not fit is not taken for the video of this route
-        const known = !missing && (!kept || found.some(f => f.id === id && f.fits))
-        // the path protects a kept video: it is not renamed together with the route
-        const exports = known ? { [id]: !kept && !item?.reuse?.keep && recordedVideo(record) === video ? record : { ...record, video } } : {}
-        set(s => ({ exported: { ...s.exported, [id]: { ...route, blurs: visible && !missing && !kept ? blurred[id] : undefined } }, project: { ...s.project, exports: { ...s.project.exports, ...exports }, created: { ...s.project.created, [id]: s.project.created?.[id] ?? thisYear() } } }))
-        saveSoon()
-    }
+    remember = rememberRoutes(job, found, project.candidates)
     try {
         const done = await window.studio.export(job)
         // the message about a route can arrive after this answer
         done?.forEach(remember)
         await loadIncyclist()
-        if (done?.length) {
-            const encoded = job.items.filter(isEncoded).length
-            notify(save ? t('Route aktualisiert, das Video ist unverändert.', 'Route updated, the video is the same.')
-                : done.some(r => r.missing) ? t('XML, GPX und Vorschaubild geschrieben. Das Video fehlt noch.', 'XML, GPX and preview image written. The video is still missing.')
-                    : !encoded ? t('XML, GPX und Vorschaubild geschrieben, das Video ist unverändert.', 'XML, GPX and preview image written, the video is the same.') : done.length === 1 ? t('1 Video exportiert.', '1 video exported.') : t(`${done.length} Videos exportiert.`, `${done.length} videos exported.`), true, { label: t('Im Ordner zeigen', 'Show in folder'), run: () => window.studio.reveal(done[0].xml) })
-        }
+        if (done?.length) notify(doneText(done, job.items.filter(isEncoded).length, save), true, { label: t('Im Ordner zeigen', 'Show in folder'), run: () => window.studio.reveal(done[0].xml) })
     }
     finally { remember = undefined; set({ exportProgress: undefined }) }
 })
@@ -1438,13 +1501,48 @@ export const stopSearch = () => {
     set({ search: undefined })
     void window.studio.stopSearch()
 }
+/** the export has priority. Also ends if the search is stopped meanwhile */
+const exportEnded = (current: () => boolean) => new Promise<undefined>(resolve => {
+    const off = useStudio.subscribe(s => {
+        if (s.exportProgress && current()) return
+        off()
+        resolve(undefined)
+    })
+})
+/** undefined: it had to wait for an export or was interrupted by one, or has failed */
+const searchPart = async (part: FilePart, waiting: boolean, current: () => boolean) => {
+    if (waiting) return exportEnded(current)
+    try { return await window.studio.searchFaces(part) }
+    catch (err) {
+        if (!current()) return undefined
+        console.warn('search failed', err)
+        const key = `${part.file}:${part.from}`
+        if (failed.has(key)) set(s => ({ unreadable: [...s.unreadable, part] }))
+        else { failed.add(key); searchRun++; set({ search: undefined, searchFailed: true }) }
+        return undefined
+    }
+}
+const showSearchResult = (ids: string[]) => notify(searchResult(ids), true, { label: t('Ansehen', 'Show'), run: () => openCandidate(ids.find(id => get().project.candidates.some(c => c.id === id)) ?? '', 'privacy') })
+const searchResult = (ids: string[]) => {
+    const { found, blurred, blur } = privacyState(get().project.privacy, partsOfVideos(ids))
+    if (!found) return t('Suche fertig: keine Gesichter gefunden. Bitte sieh das Video vor dem Teilen trotzdem einmal an.', 'Search finished: no faces found. Please still watch the video once before you share it.')
+    return blur ? `${t('Suche fertig', 'Search finished')}: ${blurs(blurred)}.` : t(`${found} Stellen gefunden, sie bleiben sichtbar.`, `${found} places found, they stay visible.`)
+}
+
+/** version of the add-on that searches. undefined: something is missing, the dialog about it is open then */
+const searchModel = async () => {
+    const { addon } = get()
+    if (addon?.state !== 'on') { openAddonDialog(); return undefined }
+    if ((await loadFfmpeg()).state !== 'ok') { openFfmpegSetup(); return undefined }
+    return addon.version
+}
+
 /** `again`: also what has been searched already. What was found before stays until its part has been searched again. */
 export const startSearch = async (ids: string[], again = false) => {
-    const { addon, search } = get()
-    if (search) return
-    if (addon?.state !== 'on') { openAddonDialog(); return }
-    if ((await loadFfmpeg()).state !== 'ok') { openFfmpegSetup(); return }
-    const run = ++searchRun, model = addon.version, current = () => run === searchRun, started = get().project.privacy?.searched ?? []
+    if (get().search) return
+    const model = await searchModel()
+    if (model === undefined) return
+    const run = ++searchRun, current = () => run === searchRun, started = get().project.privacy?.searched ?? []
     let fresh: FilePart[] = [], spent = 0, done = 0
     if (!again) setPrivacy(p => ({ ...p, unfinished: true }))
     set({ searchFailed: undefined, unreadable: [] })
@@ -1454,31 +1552,14 @@ export const startSearch = async (ids: string[], again = false) => {
         const { wanted, parts } = rest(), [part] = divide(parts), waiting = !!get().exportProgress
         if (!part) break
         set({ search: { ids, part: waiting ? undefined : part, at: part.from, total: lengthOf(missingParts(wanted, [])), missing: lengthOf(parts), waiting, spent, done } })
-        // the export has priority
-        if (waiting) {
-            await new Promise<void>(resolve => { const off = useStudio.subscribe(s => { if (!s.exportProgress || !current()) { off(); resolve() } }) })
-            if (!current()) return
-            continue
-        }
-        const since = Date.now()
-        try {
-            const heads = await window.studio.searchFaces(part)
-            if (!current()) return
-            // interrupted by an export
-            if (!heads) continue
-            const found = heads.map(h => ({ ...h, id: newId(), file: part.file, kind: 'face' as const }))
-            setPrivacy(p => withFinds(p, { ...part, model }, found))
-            fresh = [...fresh, part]
-            spent += Date.now() - since
-            done += part.to - part.from
-        }
-        catch (err) {
-            if (!current()) return
-            console.warn('search failed', err)
-            const key = `${part.file}:${part.from}`
-            if (!failed.has(key)) { failed.add(key); searchRun++; set({ search: undefined, searchFailed: true }); return }
-            set(s => ({ unreadable: [...s.unreadable, part] }))
-        }
+        const since = Date.now(), heads = await searchPart(part, waiting, current)
+        if (!current()) return
+        if (!heads) continue
+        const found = heads.map(h => ({ ...h, id: newId(), file: part.file, kind: 'face' as const }))
+        setPrivacy(p => withFinds(p, { ...part, model }, found))
+        fresh = [...fresh, part]
+        spent += Date.now() - since
+        done += part.to - part.from
     }
     const { unreadable, project: { privacy } } = get()
     set({ search: undefined })
@@ -1486,9 +1567,7 @@ export const startSearch = async (ids: string[], again = false) => {
     // a short one says little about the speed
     if (done > 60) { await window.studio.setSearchRate(spent / 1000 / done); await loadAddon() }
     if (unreadable.length && !privacy?.searched.length && !started.length) return
-    const { found, blurred, blur } = privacyState(get().project.privacy, partsOfVideos(ids))
-    notify(!found ? t('Suche fertig: keine Gesichter gefunden. Bitte sieh das Video vor dem Teilen trotzdem einmal an.', 'Search finished: no faces found. Please still watch the video once before you share it.')
-        : blur ? `${t('Suche fertig', 'Search finished')}: ${blurs(blurred)}.` : t(`${found} Stellen gefunden, sie bleiben sichtbar.`, `${found} places found, they stay visible.`), true, { label: t('Ansehen', 'Show'), run: () => openCandidate(ids.find(id => get().project.candidates.some(c => c.id === id)) ?? '', 'privacy') })
+    showSearchResult(ids)
 }
 
 // ---- single places that are blurred, corrected by the user ---------------------------------------------------
@@ -1526,7 +1605,8 @@ export const setFindEdge = (id: string, edge: 'from' | 'to', time = get().time, 
     if (!find || at === undefined) return
     const picture = pictureTime(at, fpsOf(find.file), 0)
     // a little more than the picture: the times are rounded
-    changeFinds(finds => finds.map(f => f.id === id ? withEdge(f, edge, edge === 'from' ? picture - 0.002 : picture + 0.002) : f), group)
+    const t = edge === 'from' ? picture - 0.002 : picture + 0.002
+    changeFinds(finds => finds.map(f => f.id === id ? withEdge(f, edge, t) : f), group)
     set(s => ({ selectedId: id, lost: s.lost?.id === id ? undefined : s.lost }))
 }
 

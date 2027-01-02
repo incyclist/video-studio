@@ -94,7 +94,7 @@ const Fields = ({ id, text, focus, example }: { id: string, text: Translations, 
 }
 
 /** the wording of the user is kept, also if the fields say something else now */
-const RightsChanged = ({ text: { id, rights }, now }: { text: InfoText, now: string }) => !rights || rights.edited === undefined || rights.edited === now || !now ? null :
+const RightsChanged = ({ text: { id, rights }, now }: { text: InfoText, now: string }) => rights?.edited === undefined || rights.edited === now || !now ? null :
     <div className="row check"><small>{t('Copyright oder Lizenz unter „Angaben“ sind inzwischen anders.', 'Copyright or licence in “Details” have changed since.')}</small><button className="right" onClick={() => followRights(id)}>{t('Text ersetzen', 'Replace the text')}</button></div>
 
 export const TextsStep = ({ candidate: c, plan }: { candidate: Candidate, plan: Plan }) => {

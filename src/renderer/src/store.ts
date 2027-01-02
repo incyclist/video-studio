@@ -4,12 +4,12 @@ import { CODEC_NAMES, lacks } from '../../core/ffmpegGuide'
 import { parseGpx } from '../../core/gpx'
 import type { AddonProblem, AddonState } from '../../core/addon'
 import { ANSWER_TIME, handoverProblem, type HandoverReason, type HandoverRoute, handoverStep, type IncyclistState, nextVideoName, type VideoUse } from '../../core/handover'
-import { headAt, pictureTime } from '../../core/heads'
+import { headAt, type HeadTrack, pictureTime } from '../../core/heads'
 import { createExportJob, createQuickJob, exportedFiles, fileTime, isEncoded, locate, planCandidate, rideTime, visibleParts } from '../../core/job'
 import { type Issue, listIssues, reopen, solve } from '../../core/issues'
 import { type Preset, readPresets, sameSettings, STANDARD } from '../../core/presets'
 import { estimateSize, neededSpace, sumSizes } from '../../core/size'
-import { bestMoment, divide, type FilePart, type Find, FOLLOW_LIMIT, lengthOf, missingParts, type PrivacyState, privacyState, shownIn, span, withBox, withCorrections, withEdge, withFinds } from '../../core/privacy'
+import { bestMoment, divide, type FilePart, type Find, FOLLOW_LIMIT, lengthOf, missingParts, type PrivacyState, privacyState, type Searched, shownIn, span, withBox, withCorrections, withEdge, withFinds } from '../../core/privacy'
 import { type ExportState, exportState, inFolder, recordedVideo, videoKey } from '../../core/reuse'
 import { hasRights, rightsKey, textsOf, thisYear } from '../../core/rights'
 import { importedRecordings, projectOfRoute } from '../../core/routeImport'
@@ -980,9 +980,12 @@ export const newProject = async () => {
 }
 
 const loadProject = async (json: string, origin: Origin | undefined, file?: string) => {
-    const project = readProject(json)
+    let lost = 0
+    const project = readProject(json, n => { lost = n })
     if (!project) throw new Error(t('Keine gültige Projektdatei', 'Not a valid project file'))
     await startProject(project, origin, file)
+    if (lost) notify(lost === 1 ? t('1 Eintrag der Projektdatei ist beschädigt und wurde weggelassen.', '1 entry of the project file is damaged and was left out.')
+        : t(`${lost} Einträge der Projektdatei sind beschädigt und wurden weggelassen.`, `${lost} entries of the project file are damaged and were left out.`))
     if (project.imported) { await loadImported(); return }
     needsSync = !project.candidates.length
     if (project.gpxFile) await loadGpx(project.gpxFile)
@@ -1517,8 +1520,8 @@ const setPrivacy = (change: (p: NonNullable<Project['privacy']>) => NonNullable<
 
 /** changes with every search: what is still running for an earlier one is ignored */
 let searchRun = 0
-/** a second error in the same part: the search goes on behind it */
-const failed = new Set<string>()
+/** parts with an error, also in earlier searches: everything else is searched before they are tried again */
+let failed: FilePart[] = []
 export const stopSearch = () => {
     if (!get().search) return
     searchRun++
@@ -1540,11 +1543,23 @@ const searchPart = async (part: FilePart, waiting: boolean, current: () => boole
     catch (err) {
         if (!current()) return undefined
         console.warn('search failed', err)
-        const key = `${part.file}:${part.from}`
-        if (failed.has(key)) set(s => ({ unreadable: [...s.unreadable, part] }))
-        else { failed.add(key); searchRun++; set({ search: undefined, searchFailed: true }) }
+        failed = [...failed, part]
+        set(s => ({ unreadable: [...s.unreadable, part] }))
         return undefined
     }
+}
+/** false: an error, which has nothing to do with the recording. The same would happen with every other part, so the search ends */
+const saveFinds = (part: Searched, heads: HeadTrack[]) => {
+    try { setPrivacy(p => withFinds(p, part, heads.map(h => ({ ...h, id: newId(), file: part.file, kind: 'face' as const })))) }
+    catch (err) {
+        console.error('finds not saved', err)
+        searchRun++
+        set({ search: undefined, searchFailed: true })
+        notify(`${t('Das Ergebnis der Suche konnte nicht gespeichert werden', 'The result of the search could not be saved')}: ${cleanError(err)}`)
+        return false
+    }
+    failed = missingParts(failed, [part])
+    return true
 }
 const showSearchResult = (ids: string[]) => notify(searchResult(ids), true, { label: t('Ansehen', 'Show'), run: () => openCandidate(ids.find(id => get().project.candidates.some(c => c.id === id)) ?? '', 'privacy') })
 const searchResult = (ids: string[]) => {
@@ -1561,6 +1576,22 @@ const searchModel = async () => {
     return addon.version
 }
 
+/** parts that had an error come last */
+const nextPart = (parts: FilePart[]): FilePart | undefined => {
+    const untried = missingParts(parts, failed)
+    return divide(untried.length ? untried : parts)[0]
+}
+/** `spent`: ms for `done` seconds of recordings, `before`: something had been searched earlier */
+const finishSearch = async (ids: string[], spent: number, done: number, before: boolean) => {
+    const { unreadable, project: { privacy } } = get()
+    set({ search: undefined })
+    setPrivacy(p => ({ ...p, unfinished: undefined }))
+    // a short one says little about the speed
+    if (done > 60) { await window.studio.setSearchRate(spent / 1000 / done); await loadAddon() }
+    if (unreadable.length && !privacy?.searched.length && !before) return
+    showSearchResult(ids)
+}
+
 /** `again`: also what has been searched already. What was found before stays until its part has been searched again. */
 export const startSearch = async (ids: string[], again = false) => {
     if (get().search) return
@@ -1573,25 +1604,18 @@ export const startSearch = async (ids: string[], again = false) => {
     /** the user can change the videos meanwhile */
     const rest = () => { const wanted = partsOfVideos(ids); return { wanted, parts: missingParts(wanted, [...again ? fresh : get().project.privacy?.searched ?? [], ...get().unreadable]) } }
     for (;;) {
-        const { wanted, parts } = rest(), [part] = divide(parts), waiting = !!get().exportProgress
+        const { wanted, parts } = rest(), part = nextPart(parts), waiting = !!get().exportProgress
         if (!part) break
         set({ search: { ids, part: waiting ? undefined : part, at: part.from, total: lengthOf(missingParts(wanted, [])), missing: lengthOf(parts), waiting, spent, done } })
         const since = Date.now(), heads = await searchPart(part, waiting, current)
         if (!current()) return
         if (!heads) continue
-        const found = heads.map(h => ({ ...h, id: newId(), file: part.file, kind: 'face' as const }))
-        setPrivacy(p => withFinds(p, { ...part, model }, found))
+        if (!saveFinds({ ...part, model }, heads)) return
         fresh = [...fresh, part]
         spent += Date.now() - since
         done += part.to - part.from
     }
-    const { unreadable, project: { privacy } } = get()
-    set({ search: undefined })
-    setPrivacy(p => ({ ...p, unfinished: undefined }))
-    // a short one says little about the speed
-    if (done > 60) { await window.studio.setSearchRate(spent / 1000 / done); await loadAddon() }
-    if (unreadable.length && !privacy?.searched.length && !started.length) return
-    showSearchResult(ids)
+    await finishSearch(ids, spent, done, started.length > 0)
 }
 
 // ---- single places that are blurred, corrected by the user ---------------------------------------------------

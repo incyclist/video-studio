@@ -35,6 +35,8 @@ For a beta or a release, use the `release` skill.
 - **The export must load in Incyclist.** `test/pipeline.test.ts` checks it. Do not change the format of the XML or GPX
   without that test, and keep the route id the same when a video is exported again.
 - **Saved projects must keep loading.** New fields in the project are optional or get a default.
+- **Never trust the content of a file.** Users edit project and settings files. Every field is checked when a file is read (`core/projectFile.ts`
+  with the checks in `core/check.ts`): what is missing gets a default, a wrong entry is left out and the user is told. A new field in the project needs its check there.
 - **Corrections of positions must not change the speed.** Incyclist takes the speed of the video from the distances between the points:
   move them along the road by the metres that were recorded, never each one to the nearest place.
 - **Recordings never leave the computer.** The search for faces runs locally. Only map tiles and, if the user selects it, road and terrain tiles are loaded. Servers get

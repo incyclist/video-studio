@@ -14,6 +14,6 @@ export const UsageDialog = () => {
         {usage.server && <p className="muted">{t('Server', 'Server')}: <code>{usage.server}</code></p>}
         <label className="radio"><input type="checkbox" checked={on} onChange={e => setOn(e.target.checked)} /><strong>{t('Nutzungsdaten senden', 'Send usage data')}</strong></label>
         <p className="muted">{t('Du kannst das jederzeit ändern: Menü „Hilfe“, „Nutzungsdaten …“.', 'You can change this at any time: menu “Help”, “Usage data …”.')}</p>
-        <div className="row actions"><button className="link inline" onClick={() => window.open('https://incyclist.com/privacy/')}>{t('Datenschutzerklärung', 'Privacy statement')}</button><span className="right" /><button className="primary" autoFocus onClick={() => void chooseUsage(on)}>OK</button></div>
+        <div className="row actions"><button className="link inline" onClick={() => window.open('https://incyclist.com/privacy/', '_blank', 'noopener')}>{t('Datenschutzerklärung', 'Privacy statement')}</button><span className="right" /><button className="primary" autoFocus onClick={() => void chooseUsage(on)}>OK</button></div>
     </dialog>
 }

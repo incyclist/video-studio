@@ -221,7 +221,7 @@ export const Timeline = () => {
     const cutAt = (px: number): Target | undefined => {
         // zoomed out on a long ride they overlap: the closest one is meant
         const near = cuts.map(cut => ({ cut, chip: geometry.chip(cut) })).filter(({ chip }) => px >= chip.a && px <= chip.b).map(({ cut, chip }) => ({ cut, distance: Math.abs(px - (chip.a + chip.b) / 2) }))
-        const c = near.sort((a, b) => a.distance - b.distance)[0]?.cut
+        const c = near.toSorted((a, b) => a.distance - b.distance)[0]?.cut
         return c && { id: c.id, type: 'cut', chip: true, edge: active && geometry.x(c.t1) - geometry.x(c.t0) > 4 * EDGE ? edgeOf(px, c) : undefined }
     }
     const hit = (px: number, py: number): Target | undefined => {

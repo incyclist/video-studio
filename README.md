@@ -98,7 +98,14 @@ Windows: *More info → Run anyway*. Linux: make the AppImage executable. At eve
 updates its entry in the app menu (`~/.local/share/applications/incyclist-video-studio.desktop`), so that it has an icon and can be pinned to the dock.
 To remove the app, delete the AppImage: the entry disappears from the menu.
 
-Recordings and videos never leave the computer. The models that find faces are loaded from the GitHub pages of their makers (only if you turn it on). The map loads tiles from OpenStreetMap, matching to the road loads the roads of the area from there (only when you use it), and the terrain model (only if selected) from the AWS Terrain Tiles.
+Recordings and videos never leave the computer. Video Studio sends usage data: versions of app and operating system, a random number of the installation, features used and how long they took,
+format and size of the videos, encoder, errors. File names and folders, GPS positions, titles, info texts and the name of the copyright holder are never sent, and are removed from error messages.
+A notice at the first start explains it, nothing is sent before you have closed it. *Help → Usage data …* turns it off.
+
+To use another log collector, or none at all, start the app with `--log-server=https://logs.example.org` or `--log-server=off`. To keep it that way, add `"server": "off"` (or the address) to
+`usage.json` in the folder of the app (Windows `%APPDATA%`, macOS `~/Library/Application Support`, Linux `~/.config`, then `Incyclist Video Studio`), while the app is closed. The events are sent to `<address>/api/v1/log`.
+
+The models that find faces are loaded from the GitHub pages of their makers (only if you turn it on). The map loads tiles from OpenStreetMap, matching to the road loads the roads of the area from there (only when you use it), and the terrain model (only if selected) from the AWS Terrain Tiles.
 
 ## Good to know
 
@@ -120,9 +127,9 @@ Recordings and videos never leave the computer. The models that find faces are l
 ```
 npm install
 npm run testdata   # simulated ride with known truth: videos + bad GPX, in testdata/
-npm run dev
+npm run dev        # sends no usage data. To see it: npm run dev -- -- --log-server=http://localhost:4000
 npm test           # includes a complete export that is loaded with the parser of incyclist-services
-npm run build && node test/ui.mjs && node test/ui-videos.mjs && node test/ui-incyclist.mjs && node test/ui-gps.mjs && node test/ui-privacy.mjs && node test/ui-epm.mjs   # drive the real app
+npm run build && node test/ui.mjs && node test/ui-videos.mjs && node test/ui-incyclist.mjs && node test/ui-usage.mjs && node test/ui-gps.mjs && node test/ui-privacy.mjs && node test/ui-epm.mjs   # drive the real app
 npm run dist       # installer for this computer
 ```
 

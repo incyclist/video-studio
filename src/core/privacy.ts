@@ -9,7 +9,7 @@ export interface Find extends HeadTrack {
     file: string
     /** `manual`: set by the user, maybe not a face at all */
     kind: 'face' | 'manual'
-    /** the user wants to see it: it is not blurred */
+    /** deleted by the user: it is neither blurred nor shown, and only kept so that a new search does not bring it back */
     off?: boolean
     /** the user has changed the beginning, the end or the box */
     changed?: boolean
@@ -116,9 +116,12 @@ export const withFinds = (privacy: Privacy, part: Searched, found: Find[]): Priv
 
 export const findsIn = (finds: Find[], parts: FilePart[]) => finds.filter(f => parts.some(p => p.file === f.file && span(f)[0] < p.to && span(f)[1] > p.from))
 
+/** what the user has not deleted */
+export const shownIn = (privacy: Privacy | undefined, parts: FilePart[]) => findsIn(privacy?.finds ?? [], parts).filter(f => !f.off)
+
 /** What has to be blurred in this part. Undefined: nothing, the video is exported as always */
 export const blursIn = (privacy: Privacy | undefined, part: FilePart): HeadTrack[] | undefined => {
-    const list = privacy?.blur ? findsIn(privacy.finds, [part]).filter(f => !f.off).map(({ path }) => ({ path })) : []
+    const list = privacy?.blur ? shownIn(privacy, [part]).map(({ path }) => ({ path })) : []
     return list.length ? list : undefined
 }
 
@@ -134,8 +137,8 @@ export interface PrivacyState { blur: boolean, found: number, blurred: number, m
 
 /** What can be said about these parts. `missing`, `total`: seconds */
 export const privacyState = (privacy: Privacy | undefined, parts: FilePart[]): PrivacyState => {
-    const finds = findsIn(privacy?.finds ?? [], parts), total = lengthOf(missingParts(parts, [])), missing = lengthOf(missingParts(parts, privacy?.searched ?? []))
-    return { blur: !!privacy?.blur, found: finds.length, blurred: privacy?.blur ? finds.filter(f => !f.off).length : 0, missing, total, searched: missing < total - NEGLIGIBLE }
+    const finds = shownIn(privacy, parts), total = lengthOf(missingParts(parts, [])), missing = lengthOf(missingParts(parts, privacy?.searched ?? []))
+    return { blur: !!privacy?.blur, found: finds.length, blurred: privacy?.blur ? finds.length : 0, missing, total, searched: missing < total - NEGLIGIBLE }
 }
 
 /** heads in this moment of a file */

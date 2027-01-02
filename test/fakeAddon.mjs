@@ -11,6 +11,8 @@ const find = ({ data, dims: [, , h, w] }) => {
         if (data[i] > 180 && data[i + w * h] < 90 && data[i + 2 * w * h] > 180) { n++; sx += x; sy += y; x0 = Math.min(x0, x); x1 = Math.max(x1, x) }
     }
     if (n > 3) return { x: sx / n, y: sy / n, size: x1 - x0 + 8 }
+    // the second look is a small square around the face
+    if (${always} && w === h) return { x: w / 2, y: h / 2, size: 60 }
     return ${always} && calls++ % 100 < 40 ? { x: w * (0.3 + calls % 100 / 200), y: h * 0.35, size: 120 } : undefined
 }
 const faces = input => {

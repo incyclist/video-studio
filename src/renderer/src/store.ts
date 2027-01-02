@@ -8,7 +8,7 @@ import { createExportJob, createQuickJob, exportedFiles, fileTime, isEncoded, lo
 import { type Issue, listIssues, reopen, solve } from '../../core/issues'
 import { type Preset, readPresets, sameSettings, STANDARD } from '../../core/presets'
 import { estimateSize, neededSpace, sumSizes } from '../../core/size'
-import { bestMoment, divide, type FilePart, type Find, findsIn, FOLLOW_LIMIT, lengthOf, missingParts, type PrivacyState, privacyState, span, withBox, withCorrections, withEdge, withFinds } from '../../core/privacy'
+import { bestMoment, divide, type FilePart, type Find, FOLLOW_LIMIT, lengthOf, missingParts, type PrivacyState, privacyState, shownIn, span, withBox, withCorrections, withEdge, withFinds } from '../../core/privacy'
 import { type ExportState, exportState, inFolder, recordedVideo, videoKey } from '../../core/reuse'
 import { hasRights, rightsKey, textsOf, thisYear } from '../../core/rights'
 import { importedRecordings, projectOfRoute } from '../../core/routeImport'
@@ -778,7 +778,7 @@ export const deleteSelected = () => {
     const { textId, step } = get()
     if (isEditing() && step === 'texts' && textId) { deleteText(textId); return }
     const find = isEditing() && step === 'privacy' ? selectedFind() : undefined
-    if (find) { if (!find.off || find.kind === 'manual') toggleFind(find.id); return }
+    if (find) { deleteFind(find.id); return }
     const { selectedId, project } = get(), cut = project.cuts.find(c => c.id === selectedId)
     if (!cut || !isEditing()) return
     removeItem(cut.id)
@@ -1260,7 +1260,7 @@ export const cancelAddon = () => { void window.studio.cancelAddon(); set({ addon
 
 const blursOf = ({ privacy }: Project) => privacy?.blur ? privacy.finds.filter(f => !f.off).length : 0
 /** The tab is there if the user wants it. A project that blurs something never does it without showing it. */
-export const hasPrivacy = (s: State) => !isFixed(s) && (s.addon?.state === 'on' || blursOf(s.project) > 0 || (s.step === 'privacy' && !!s.project.privacy?.finds.length))
+export const hasPrivacy = (s: State) => !isFixed(s) && (s.addon?.state === 'on' || blursOf(s.project) > 0 || (s.step === 'privacy' && !!s.project.privacy?.finds.some(f => !f.off)))
 
 export const removeAddon = async () => {
     const n = blursOf(get().project)
@@ -1369,21 +1369,20 @@ export const findsOfVideo = () => {
     const { project, placements } = get(), c = activeCandidate()
     if (!c || !project.privacy) return []
     const parts = partsOfVideos([c.id])
-    return findsIn(project.privacy.finds, parts).flatMap(find => { const at = bestMoment(find, parts), time = rideTime(placements, find.file, at); return time === undefined ? [] : [{ find, at, time }] }).sort((a, b) => a.time - b.time)
+    return shownIn(project.privacy, parts).flatMap(find => { const at = bestMoment(find, parts), time = rideTime(placements, find.file, at); return time === undefined ? [] : [{ find, at, time }] }).sort((a, b) => a.time - b.time)
 }
 export const showFind = (id: string, time: number) => { set({ selectedId: id, selection: undefined, playing: false }); seek(time, true) }
 export const nextFind = (direction: 1 | -1) => {
     const { time } = get(), list = findsOfVideo(), next = direction > 0 ? list.find(f => f.time > time + 0.02) : list.findLast(f => f.time < time - 0.02)
     if (next) showFind(next.find.id, next.time)
 }
-/** Found: blurred or not. Set by hand: it is deleted. */
-export const toggleFind = (id: string) => {
+/** What was found is remembered, so that it stays away after the next search */
+export const deleteFind = (id: string) => {
     const find = get().project.privacy?.finds.find(f => f.id === id)
     if (!find) return
-    if (find.kind === 'face') { changeFinds(finds => finds.map(f => f.id === id ? { ...f, off: f.off ? undefined : true } : f)); return }
-    changeFinds(finds => finds.filter(f => f.id !== id))
+    changeFinds(finds => find.kind === 'face' ? finds.map(f => f.id === id ? { ...f, off: true } : f) : finds.filter(f => f.id !== id))
     set({ selectedId: undefined })
-    notify(t('Stelle gelöscht.', 'Blur deleted.'), true, { label: t('Rückgängig', 'Undo'), run: () => { if (!get().project.privacy?.finds.some(f => f.id === id)) changeFinds(finds => [...finds, find]) } })
+    notify(t('Stelle gelöscht.', 'Blur deleted.'), true, { label: t('Rückgängig', 'Undo'), run: () => { if (!get().project.privacy?.finds.some(f => f.id === id && !f.off)) changeFinds(finds => [...finds.filter(f => f.id !== id), find]) } })
 }
 const fpsOf = (file: string) => get().recordings.flatMap(r => r.chapters).find(c => c.path === file)?.fps ?? 30
 /** the picture of this time is the first or the last one that is blurred */

@@ -217,7 +217,7 @@ export const Timeline = () => {
             if (b - a > w + 20) { g.fillStyle = C.panel; g.fillRect(Math.max(a, 0) + 6, CLIP_Y + 1, w, CLIPS - 2); label(text, a + 4, b - a, CLIP_Y + CLIPS / 2, C.muted) }
         }
         for (const f of [...finds].sort((a, b) => Number(a.id === selectedId) - Number(b.id === selectedId))) {
-            const { a, w, y, h } = findBar(f), blurred = !f.find.off && privacy!.blur
+            const { a, w, y, h } = findBar(f), blurred = privacy!.blur
             if (a + w < 0 || a > size.w) continue
             g.beginPath(); g.roundRect(a + (blurred ? 0 : 0.5), y + (blurred ? 0 : 0.5), w - (blurred ? 0 : 1), h - (blurred ? 0 : 1), 2)
             g.fillStyle = blurred ? C.speed : C.panel; g.fill()

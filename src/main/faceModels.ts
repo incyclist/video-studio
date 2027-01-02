@@ -2,7 +2,7 @@
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
-import { type Box, FOLLOW_RATE, HeadFinder, type HeadTrack, readFaces, readPeople, SEARCH_HEIGHT, SEARCH_RATE, TILE, withoutDoubles } from '../core/heads'
+import { type Box, FOLLOW_RATE, HeadFinder, type HeadTrack, isFace, LOOK, LOOK_SIZES, readFaces, readPeople, SEARCH_HEIGHT, SEARCH_RATE, TILE, withoutDoubles } from '../core/heads'
 import type { Followed } from '../core/follow'
 import { pictures, type PicturesOf } from './pictures'
 
@@ -33,6 +33,24 @@ const findFaces = async ({ ort, faces }: Models, image: Buffer, width: number, h
     return withoutDoubles([8, 16, 32].flatMap(s => readFaces(out[`cls_${s}`].data, out[`obj_${s}`].data, out[`bbox_${s}`].data, w / s, s)), 0.3)
 }
 
+/** The second look at a face that was found: the picture around it is enlarged or reduced, the result is the best score in the middle for each size */
+const lookAgain = async ({ ort, faces }: Models, image: Buffer, width: number, height: number, face: Box): Promise<number[]> => {
+    const res: number[] = [], plane = LOOK * LOOK
+    for (const size of LOOK_SIZES) {
+        const scale = Math.max(face.w, face.h) / size, input = new Float32Array(3 * plane).fill(128)
+        for (let y = 0, o = 0; y < LOOK; y++) for (let x = 0; x < LOOK; x++, o++) {
+            const u = face.x + (x + 0.5 - LOOK / 2) * scale - 0.5, v = face.y + (y + 0.5 - LOOK / 2) * scale - 0.5, x0 = Math.floor(u), y0 = Math.floor(v)
+            if (x0 < 0 || y0 < 0 || x0 > width - 2 || y0 > height - 2) continue
+            const i = (y0 * width + x0) * 3, below = i + width * 3, fx = u - x0, fy = v - y0
+            for (let c = 0; c < 3; c++) input[o + c * plane] = (image[i + c] * (1 - fx) + image[i + 3 + c] * fx) * (1 - fy) + (image[below + c] * (1 - fx) + image[below + 3 + c] * fx) * fy
+        }
+        const out = await faces.run({ [faces.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, LOOK, LOOK]) })
+        const found = [8, 16, 32].flatMap(s => readFaces(out[`cls_${s}`].data, out[`obj_${s}`].data, out[`bbox_${s}`].data, LOOK / s, s))
+        res.push(Math.max(0, ...found.filter(f => Math.hypot(f.x - LOOK / 2, f.y - LOOK / 2) < 0.5 * size).map(f => f.score)))
+    }
+    return res
+}
+
 const findPeople = async ({ ort, people }: Models, image: Buffer, width: number, height: number, left: number, size: number): Promise<Box[]> => {
     const plane = size * size, input = new Float32Array(3 * plane).fill(114), scale = TILE / size
     for (let y = 0; y < size; y++) {
@@ -60,7 +78,7 @@ export const search = async (task: SearchTask, onProgress: (at: number) => void)
         if (n % (FOLLOW_RATE / SEARCH_RATE) && !finder.busy) continue
         const faces = await findFaces(models, image, width, height), people: Box[] = []
         for (const left of finder.tiles(time, faces)) people.push(...await findPeople(models, image, width, height, left, size))
-        finder.add(time, faces, people)
+        for (const { face, confirm } of finder.add(time, faces, people)) if (isFace(await lookAgain(models, image, width, height, face))) confirm()
     }
     return finder.finish(task.from, task.to)
 }

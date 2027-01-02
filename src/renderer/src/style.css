@@ -139,8 +139,6 @@ nav button.active, nav button.active:hover:not(:disabled) { background: none; co
 .find .open { display: grid; gap: 0; width: 100%; padding: 0; border: 0; border-radius: 0; }
 .find time { display: flex; align-items: center; justify-content: center; gap: 3px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .find .close { position: absolute; right: 2px; top: 2px; padding: 3px; border-radius: 50%; background: #000c; color: var(--text); }
-.find.off .picture { opacity: .4; }
-.find.off time { text-decoration: line-through; color: var(--text-muted); }
 .picture { display: block; width: 100%; aspect-ratio: 1; background: var(--bg-viewer); }
 .picture img { display: block; width: 100%; height: 100%; }
 .moments { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }

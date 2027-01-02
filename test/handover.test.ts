@@ -65,7 +65,7 @@ test('the stamp changes with everything that Incyclist gets to know, not with th
 
 describe('with Incyclist', () => {
     let root: string, appDir: string, out: string, quick: string, incyclist: Incyclist
-    const create = () => new Incyclist(path.join(root, 'config'), path.join(root, 'studio', 'incyclist.json'), quick, '1.2.3', 'linux')
+    const create = () => new Incyclist(path.join(root, 'config'), path.join(root, 'studio', 'incyclist.json'), quick, '1.2.3')
     const start = (info: object = {}, dir = appDir) => {
         mkdirSync(path.join(dir, 'video-studio'), { recursive: true })
         writeFileSync(path.join(dir, 'video-studio', 'app.json'), JSON.stringify({ versions: [1], appVersion: '1', uiVersion: '1', startedAt: new Date().toISOString(), routes: path.join(dir, 'routes', 'db.json'), networkPaths: true, ...info }))
@@ -146,7 +146,7 @@ describe('with Incyclist', () => {
     })
 
     test('requests and answers are reported without the names of the files', async () => {
-        const events: StudioEvent[] = [], reporting = () => new Incyclist(path.join(root, 'config'), path.join(root, 'studio', 'incyclist.json'), quick, '1.2.3', 'linux', e => events.push(e))
+        const events: StudioEvent[] = [], reporting = () => new Incyclist(path.join(root, 'config'), path.join(root, 'studio', 'incyclist.json'), quick, '1.2.3', process.platform, e => events.push(e))
         start()
         const route = made('Col.mp4'), studio = reporting()
         await studio.install(route); list({ r1: route.video }); answer('done'); await studio.state(['r1'])
@@ -233,7 +233,8 @@ describe('with Incyclist', () => {
             list({ r1: next.video }); answer('done'); await incyclist.state([])
             expect(existsSync(other)).toBe(true)
         })
-        test.skipIf(process.getuid?.() === 0)('is deleted later if that is not possible now', async () => {
+        // on Windows the rights of a folder do not stop it
+        test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('is deleted later if that is not possible now', async () => {
             const next = await update()
             list({ r1: next.video }); answer('done'); chmodSync(out, 0o500)
             await incyclist.state([]); expect(old()).toBe(true)

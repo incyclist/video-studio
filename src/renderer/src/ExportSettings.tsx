@@ -1,9 +1,10 @@
-import { type KeyboardEvent, useState } from 'react'
+import { type ComponentProps, type KeyboardEvent, useState } from 'react'
 import { CODEC_NAMES, lacks } from '../../core/ffmpegGuide'
 import { BITRATE_RANGE, BUILT_IN, changeCodec, crfRange, FRAME_RATES, HEIGHTS, KEYFRAMES, sameSettings } from '../../core/presets'
 import type { ExportSettings } from '../../core/types'
 import { num, t } from './i18n'
 import { deletePreset, edit, savePreset, setDefaultPreset, useStudio } from './store'
+import { useFocus } from './useFocus'
 import { Slider } from './widgets'
 
 const builtIn = (): [keyof typeof BUILT_IN, string][] => [
@@ -11,12 +12,14 @@ const builtIn = (): [keyof typeof BUILT_IN, string][] => [
     ['uhd', '4K (2160p)'], ['fast', t('Schnell, mit Grafikkarte (1080p)', 'Fast, with graphics card (1080p)')], ['h265', t('H.265, kleinere Datei (1080p)', 'H.265, smaller file (1080p)')], ['av1', t('AV1, sehr klein (1080p)', 'AV1, very small (1080p)')]
 ]
 
-/** `seconds`: length of the video, for the size of the file */
 const heightName = (height: number) => {
     if (!height) return t('Wie aufgenommen', 'As recorded')
     return height === 2160 ? '4K (2160p)' : `${height}p`
 }
 
+const PresetName = (props: ComponentProps<'input'>) => <input ref={useFocus<HTMLInputElement>()} aria-label={t('Name der Vorlage', 'Name of the preset')} placeholder={t('Name der Vorlage', 'Name of the preset')} {...props} />
+
+/** `seconds`: length of the video, for the size of the file */
 export const ExportSettingsForm = ({ seconds }: { seconds?: number }) => {
     const { project: { exportSettings: s }, placements, exportProgress, presets, defaultPreset } = useStudio()
     const [name, setName] = useState<string>()
@@ -69,7 +72,7 @@ export const ExportSettingsForm = ({ seconds }: { seconds?: number }) => {
             {wide && <label className="radio"><input type="checkbox" checked={s.cropTo16x9} onChange={e => set({ cropTo16x9: e.target.checked })} />{t('Auf 16:9 zuschneiden', 'Crop to 16:9')}</label>}
             {name === undefined
                 ? <button onClick={() => setName(mine?.name ?? '')}>{t('Als Vorlage speichern …', 'Save as preset …')}</button>
-                : <div className="row"><input autoFocus value={name} aria-label={t('Name der Vorlage', 'Name of the preset')} placeholder={t('Name der Vorlage', 'Name of the preset')} onChange={e => setName(e.target.value)} onKeyDown={onNameKey} />
+                : <div className="row"><PresetName value={name} onChange={e => setName(e.target.value)} onKeyDown={onNameKey} />
                     <button className="primary" disabled={!name.trim()} onClick={save}>{presets.some(p => p.name === name.trim()) ? t('Ersetzen', 'Replace') : t('Speichern', 'Save')}</button></div>}
         </details>
     </fieldset>

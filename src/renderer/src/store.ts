@@ -1359,17 +1359,11 @@ export const installRoutes = (only?: string, quick = false): Promise<void> => gu
     const routes = quick ? ids.flatMap((id): HandoverRoute[] => { const q = get().quick[id]; return q ? [{ id, xml: q.xml, video: q.video, stamp: q.stamp, quick }] : [] }) : ids.map(id => exportedRoutes()[id])
     // what Incyclist has already, or has just been asked for while the files were written
     const now = (quick ? state : await loadIncyclist()) ?? state
-    const wanted = routes.filter(r => !['open', 'answer'].includes(handoverStep(now.routes[r.id], r.stamp, r.video, quick)))
+    const wanted = routes.filter(r => !['done', 'answer'].includes(handoverStep(now.routes[r.id], r.stamp, r.video, quick)))
     await window.studio.install(wanted.map(({ id, xml, video, stamp }) => ({ id, xml, video, stamp, quick })))
     await loadIncyclist()
 }) as Promise<void>
 
-export const openIncyclist = (id?: string) => guarded(undefined, async () => {
-    const { launched, answered, reason } = await window.studio.openIncyclist(id)
-    if (reason) notify(reasonText(reason))
-    else if (!launched && !answered) notify(t('Bitte öffne Incyclist.', 'Please open Incyclist.'), true)
-    await loadIncyclist()
-})
 export const closeIncyclistDialog = () => set({ incyclistDialog: undefined })
 
 export const reasonText = (reason: HandoverReason): string => ({
@@ -1379,7 +1373,6 @@ export const reasonText = (reason: HandoverReason): string => ({
     INVALID_ROUTE: t('Incyclist konnte die Route nicht lesen.', 'Incyclist could not read the route.'),
     NOT_LOCAL: t('Incyclist kann Routen nur aus einem Ordner übernehmen.', 'Incyclist can only take routes from a folder.'),
     NOT_SAVED: t('Incyclist konnte die Route nicht speichern. Ist das Laufwerk voll?', 'Incyclist could not save the route. Is the drive full?'),
-    ROUTE_NOT_FOUND: t('Die Route ist nicht mehr in Incyclist.', 'The route is not in Incyclist any more.'),
     RIDE: t('In Incyclist läuft gerade eine Fahrt. Bitte nach der Fahrt noch einmal versuchen.', 'A ride is going on in Incyclist. Please try again after the ride.'),
     UNSUPPORTED_VERSION: t('Incyclist braucht zuerst ein Update.', 'Incyclist needs an update first.'),
     UNKNOWN: t('Incyclist konnte die Route nicht übernehmen.', 'Incyclist could not take the route.')

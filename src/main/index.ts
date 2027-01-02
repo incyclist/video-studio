@@ -263,14 +263,13 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     videoUsage: (files: { id: string, file: string }[]) => incyclist().usage(files),
     filesIn: (dir: string) => readdir(dir).catch(() => []),
     install: (routes: HandoverRoute[]) => Promise.all(routes.map(r => incyclist().install(r))).then(() => {}),
-    openIncyclist: (id?: string) => incyclist().open(id),
     usage: () => usage!.state(),
     chooseUsage: (enabled: boolean) => usage!.choose(enabled),
     log: (event: StudioEvent) => usage?.log(event)
 }
 
 /** What the user starts. Their result is nothing if they have cancelled it */
-const FEATURES = new Set(['motion', 'terrain', 'roads', 'searchFaces', 'follow', 'installAddon', 'removeAddon', 'selectFfmpeg', 'chooseFfmpeg', 'saveProject', 'openProject', 'openRoute', 'loadBackup', 'openIncyclist'])
+const FEATURES = new Set(['motion', 'terrain', 'roads', 'searchFaces', 'follow', 'installAddon', 'removeAddon', 'selectFfmpeg', 'chooseFfmpeg', 'saveProject', 'openProject', 'openRoute', 'loadBackup'])
 const watched = (name: string, fn: (...args: any[]) => unknown) => async (...args: unknown[]) => {
     const started = Date.now(), used = (outcome: EventFields['outcome']) => { if (FEATURES.has(name)) usage?.log({ message: 'feature used', feature: name, outcome, duration: Date.now() - started }) }
     try {

@@ -50,7 +50,7 @@ The dialog can also search again or use an installed program that you choose, an
      Later you can change title, texts, cut markers, preview image or profile and press *Update in Incyclist* or *Update the exported route*: the exported video stays as it is.
      It is encoded again only if start, end, cuts, reference point or video format have changed.
    - **Quick preview** (button in *Export*) – a small 480p version of the video, created as fast as possible, to ride it in Incyclist before the long export. If the camera has written LRV files,
-     they are used and it is much faster. Nothing is asked: it is kept in the folder of the app, *Try it in Incyclist* shows it there, and the next one replaces it.
+     they are used and it is much faster. Nothing is asked: it is kept in the folder of the app, *Try it in Incyclist* gives it to Incyclist, and the next one replaces it.
      The route has *(Preview)* in its title and the same id as the exported route, so the final version takes its place in Incyclist. The preview is deleted then.
 
 ### Blurring faces

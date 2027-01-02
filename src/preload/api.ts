@@ -1,6 +1,6 @@
 import type { AddonProblem, AddonState } from '../core/addon'
 import type { Followed } from '../core/follow'
-import type { HandoverRoute, IncyclistState, OpenReply, VideoUse } from '../core/handover'
+import type { HandoverRoute, IncyclistState, VideoUse } from '../core/handover'
 import type { HeadTrack, PathPoint } from '../core/heads'
 import type { MatchRequest, MatchResult } from '../core/match'
 import type { FilePart } from '../core/privacy'
@@ -109,8 +109,6 @@ export interface StudioApi {
     filesIn(dir: string): Promise<string[]>
     /** asks Incyclist to take these routes from where they are. It answers later, see `incyclist` */
     install(routes: HandoverRoute[]): Promise<void>
-    /** starts it or brings it to the front, and shows this route */
-    openIncyclist(id?: string): Promise<OpenReply>
     usage(): Promise<UsageState>
     /** the user has seen what is sent */
     chooseUsage(enabled: boolean): Promise<UsageState>

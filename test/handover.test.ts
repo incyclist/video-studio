@@ -33,13 +33,13 @@ describe('paths', () => {
 describe('what is next', () => {
     const at = new Date(100_000).toISOString(), full = { video: '/a/x.mp4', stamp: 's', quick: false }
     const step = (state: Partial<Parameters<typeof handoverStep>[0] & object>, stamp = 's', quick = false, now = 200_000) => handoverStep({ unused: [], ...state }, stamp, '/a/x.mp4', quick, now)
-    test('install, wait, open, update, retry', () => {
+    test('install, wait, done, update, retry', () => {
         expect(step({})).toBe('install')
         expect(step({ request: { ...full, at } }, 's', false, 101_000)).toBe('answer')
         expect(step({ request: { ...full, at } })).toBe('wait')
         expect(step({ request: { ...full, at, waiting: 'RIDE' } }, 's', false, 101_000)).toBe('wait')
         expect(step({ request: { ...full, at, waiting: 'FOLDER_NOT_REACHABLE' } })).toBe('retry')
-        expect(step({ installed: { ...full, at } })).toBe('open')
+        expect(step({ installed: { ...full, at } })).toBe('done')
         expect(step({ installed: { ...full, at } }, 'changed')).toBe('update')
         expect(step({ installed: { ...full, at, video: '/a/x_v1.mp4' } })).toBe('update')
         expect(step({ installed: { quick: false, video: '/a/x.mp4' } })).toBe('update')
@@ -269,21 +269,6 @@ describe('with Incyclist', () => {
         expect((await incyclist.state(['r1'])).routes.r1).toMatchObject({ installed: { quick: false }, unused: [] })
         expect(existsSync(dir)).toBe(false)
         expect(await incyclist.usesQuick('r1')).toBe(false)
-    })
-
-    test('opens a route: starts the program and waits for the answer', async () => {
-        const program = path.join(root, 'incyclist.sh'), log = path.join(root, 'log')
-        writeFileSync(program, `#!/bin/sh\necho "started $APPIMAGE" > ${log}\n`, { mode: 0o755 })
-        start({ launch: program })
-        vi.stubEnv('APPIMAGE', '/studio.AppImage')
-        const reply = incyclist.open('r1')
-        await vi.waitFor(() => expect(requests()).toMatchObject([{ type: 'open', routeId: 'r1' }]))
-        answer('failed', 'RIDE')
-        expect(await reply).toEqual({ launched: true, answered: true, reason: 'RIDE' })
-        await vi.waitFor(() => expect(readFileSync(log, 'utf8')).toBe('started \n'))
-        vi.unstubAllEnvs()
-        start({ launch: path.join(root, 'gone') })
-        expect(await incyclist.open()).toEqual({ launched: false })
     })
 
     test('suggests the video folder, and nothing else of the settings', async () => {

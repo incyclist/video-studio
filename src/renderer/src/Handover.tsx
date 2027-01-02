@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { handoverProblem, handoverStep, isRemovable, type RouteState } from '../../core/handover'
 import { fileSize, getLang, t } from './i18n'
 import { Icon, type IconName } from './Icon'
-import { closeIncyclistDialog, exportedRoutes, installRoutes, openIncyclist, type ReadyRoute, reasonText, runExport, useStudio } from './store'
+import { closeIncyclistDialog, exportedRoutes, installRoutes, type ReadyRoute, reasonText, runExport, useStudio } from './store'
 
 const { platform } = window.studio.system
 
@@ -40,7 +40,7 @@ export const HandoverStatus = ({ route, quick = false, changed = false }: { rout
         {!changed && step === 'wait' && <small role="status">{request?.waiting === 'RIDE' ? t('Bereit für Incyclist. Incyclist übernimmt die Route nach deiner Fahrt.', 'Ready for Incyclist. Incyclist takes the route over after your ride.')
             : t('Bereit für Incyclist. Incyclist übernimmt die Route, wenn du es öffnest, oder nach deiner Fahrt. Du kannst Video Studio schließen.', 'Ready for Incyclist. Incyclist takes the route over when you open it, or after your ride. You can close Video Studio.')}</small>}
         {!changed && step === 'retry' && <small className="warn" role="status">{reasonText(failed?.reason ?? request?.waiting ?? 'UNKNOWN')} {t('In Incyclist hat sich nichts geändert.', 'Nothing has changed in Incyclist.')}</small>}
-        {!changed && step === 'open' && <small><b className="ok"><Icon name="check" size={12} /> {t(`In Incyclist seit ${at}`, `In Incyclist since ${at}`)}</b></small>}
+        {!changed && step === 'done' && <small><b className="ok"><Icon name="check" size={12} /> {t(`In Incyclist seit ${at}`, `In Incyclist since ${at}`)}</b></small>}
         {(changed ? installed && !installed.quick : step === 'update') && <small>{at ? t(`Geändert. Incyclist hat noch den Stand von ${at}.`, `Changed. Incyclist still has the version of ${at}.`) : t('Incyclist hat diese Route schon.', 'Incyclist has this route already.')}</small>}
         {!quick && installed?.quick && <small>{t('Incyclist hat noch die Schnellvorschau.', 'Incyclist still has the quick preview.')}</small>}
         {other === 'NETWORK_PATH' && <small>{t('Incyclist kann diesen Netzwerkordner nur über einen Laufwerksbuchstaben öffnen.', 'Incyclist can open this network folder only with a drive letter.')}</small>}
@@ -49,17 +49,15 @@ export const HandoverStatus = ({ route, quick = false, changed = false }: { rout
     </>
 }
 
-/** the next step for these routes. undefined: Incyclist cannot take them from where they are */
-export const useHandoverButton = (routes: Route[], only?: string, quick = false): { icon: IconName, text: string, disabled?: boolean, run: () => unknown } | undefined => {
+/** the next step for these routes. `done`: there is nothing to do here. undefined: Incyclist cannot take them from where they are */
+export const useHandoverButton = (routes: Route[], only?: string, quick = false): { icon: IconName, text: string, run: () => unknown } | 'done' | undefined => {
     const incyclist = useStudio(s => s.incyclist), n = routes.length
     if (!n || !incyclist || routes.some(r => handoverProblem(r.xml, r.video, incyclist.app !== 'ready' || incyclist.networkPaths, platform))) return undefined
     const steps = routes.map(r => stepOf(r, incyclist.routes[r.id], quick)), has = (step: typeof steps[number]) => steps.includes(step), install = () => installRoutes(only, quick)
     if (has('retry')) return { icon: 'redo-2', text: t('Erneut versuchen', 'Try again'), run: install }
     if (has('install')) return { icon: 'download', run: install, text: quick ? t('In Incyclist ausprobieren', 'Try it in Incyclist') : n === 1 ? t('In Incyclist installieren', 'Install into Incyclist') : t(`${n} Videos in Incyclist installieren`, `Install ${n} videos into Incyclist`) }
     if (has('update')) return { icon: 'download', run: install, text: t('In Incyclist aktualisieren', 'Update in Incyclist') }
-    if (has('wait')) return { icon: 'external-link', run: () => openIncyclist(n === 1 ? routes[0].id : undefined), text: t('Incyclist öffnen', 'Open Incyclist') }
-    // it has been asked a moment ago: the answer decides what is next
-    return { icon: 'external-link', disabled: has('answer'), run: () => openIncyclist(n === 1 ? routes[0].id : undefined), text: n === 1 ? t('In Incyclist öffnen', 'Open in Incyclist') : t('Incyclist öffnen', 'Open Incyclist') }
+    return 'done'
 }
 
 /** when all videos are ready */
@@ -72,7 +70,7 @@ export const HandoverFoot = ({ routes, only }: { routes: ReadyRoute[], only?: st
         <p className="muted foot-note">{still} <button className="link inline" onClick={again}>{t('In anderen Ordner …', 'To another folder …')}</button></p>
     </>
     return <>
-        <button className="primary" disabled={button.disabled || busy} onClick={button.run}><Icon name={button.icon} />{button.text}</button>
+        {button !== 'done' && <button className="primary" disabled={busy} onClick={button.run}><Icon name={button.icon} />{button.text}</button>}
         <p className="muted foot-note">{still} {(!current || !here) && <><button className="link inline" onClick={() => runExport(only, true)}>{save}</button> · </>}<button className="link inline" onClick={again}>{t('Erneut exportieren …', 'Export again …')}</button></p>
     </>
 }
@@ -86,7 +84,6 @@ export const IncyclistDialog = () => {
             : t('Installiere Incyclist und öffne es einmal.', 'Install Incyclist and open it once.')} {t('Komm dann hierher zurück, es geht von selbst weiter.', 'Then come back here, it goes on by itself.')}</p>
         {!old && <div className="info message"><Icon name="info" /><div>{t('Du fährst an einem anderen Computer? Importiere den Ordner dort in Incyclist.', 'Do you ride on another computer? Import the folder in Incyclist there.')} {xml && <button className="link inline" onClick={() => window.studio.reveal(xml)}>{t('Im Ordner zeigen', 'Show in folder')}</button>}</div></div>}
         <div className="row actions"><span className="right" /><button onClick={closeIncyclistDialog}>{t('Schließen', 'Close')}</button>
-            {!old && <button className="primary" onClick={() => window.open('https://incyclist.com', '_blank', 'noopener')}><Icon name="external-link" />{t('Incyclist holen', 'Get Incyclist')}</button>}
-            {old && platform === 'darwin' && <button className="primary" onClick={() => openIncyclist()}><Icon name="external-link" />{t('Incyclist öffnen', 'Open Incyclist')}</button>}</div>
+            {!old && <button className="primary" onClick={() => window.open('https://incyclist.com', '_blank', 'noopener')}><Icon name="external-link" />{t('Incyclist holen', 'Get Incyclist')}</button>}</div>
     </dialog>
 }

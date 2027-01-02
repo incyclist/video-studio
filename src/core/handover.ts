@@ -3,7 +3,7 @@ import type { ExportItem } from '../main/exporter'
 import type { RideTrack } from './track'
 
 /** why Incyclist did not take a route, or not yet */
-export type HandoverReason = 'FOLDER_NOT_REACHABLE' | 'NO_PERMISSION' | 'VIDEO_NOT_FOUND' | 'INVALID_ROUTE' | 'NOT_LOCAL' | 'NOT_SAVED' | 'ROUTE_NOT_FOUND' | 'RIDE' | 'UNSUPPORTED_VERSION' | 'UNKNOWN'
+export type HandoverReason = 'FOLDER_NOT_REACHABLE' | 'NO_PERMISSION' | 'VIDEO_NOT_FOUND' | 'INVALID_ROUTE' | 'NOT_LOCAL' | 'NOT_SAVED' | 'RIDE' | 'UNSUPPORTED_VERSION' | 'UNKNOWN'
 
 /** `old`: it cannot take routes yet, or was not started since its last update */
 export type IncyclistApp = 'missing' | 'old' | 'ready'
@@ -40,9 +40,6 @@ export interface IncyclistState {
 
 /** Who uses a video in Incyclist. `this`: the route itself, `foreign`: also, but this app has not written the video and never deletes it. `asked`: Incyclist was asked to take it, without an answer yet */
 export type VideoUse = 'none' | 'this' | 'foreign' | 'other' | 'asked'
-
-/** `launched`: the program has been started or was running, otherwise the user has to open it */
-export interface OpenReply { launched: boolean, answered?: boolean, reason?: HandoverReason }
 
 /** Incyclist answers within this time if it is running, ms */
 export const ANSWER_TIME = 10_000
@@ -105,15 +102,15 @@ export const routeStamp = (item: ExportItem, track: RideTrack): string => {
     return h.end()
 }
 
-export type HandoverStep = 'install' | 'update' | 'retry' | 'wait' | 'open'
+export type HandoverStep = 'install' | 'update' | 'retry' | 'wait' | 'answer' | 'done'
 /** What is next for a route whose video is ready. `stamp`: of the route as it is now */
-export const handoverStep = (state: RouteState | undefined, stamp: string | undefined, video: string, quick = false, now = Date.now()): HandoverStep | 'answer' => {
+export const handoverStep = (state: RouteState | undefined, stamp: string | undefined, video: string, quick = false, now = Date.now()): HandoverStep => {
     const { installed, request, failed } = state ?? {}
     const same = (s: { stamp?: string, video?: string, quick: boolean }) => s.quick === quick && samePath(s.video, video) && !!stamp && s.stamp === stamp
     // `answer`: it has just been asked
     if (request?.waiting && request.waiting !== 'RIDE' && request.quick === quick) return 'retry'
     if (request && same(request)) return !request.waiting && now - Date.parse(request.at) < ANSWER_TIME ? 'answer' : 'wait'
     if (failed?.quick === quick) return 'retry'
-    if (installed && same(installed)) return 'open'
+    if (installed && same(installed)) return 'done'
     return installed && installed.quick === quick ? 'update' : 'install'
 }

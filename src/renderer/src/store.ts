@@ -1552,6 +1552,22 @@ const searchModel = async () => {
     return addon.version
 }
 
+/** parts that had an error come last */
+const nextPart = (parts: FilePart[]): FilePart | undefined => {
+    const untried = missingParts(parts, failed)
+    return divide(untried.length ? untried : parts)[0]
+}
+/** `spent`: ms for `done` seconds of recordings, `before`: something had been searched earlier */
+const finishSearch = async (ids: string[], spent: number, done: number, before: boolean) => {
+    const { unreadable, project: { privacy } } = get()
+    set({ search: undefined })
+    setPrivacy(p => ({ ...p, unfinished: undefined }))
+    // a short one says little about the speed
+    if (done > 60) { await window.studio.setSearchRate(spent / 1000 / done); await loadAddon() }
+    if (unreadable.length && !privacy?.searched.length && !before) return
+    showSearchResult(ids)
+}
+
 /** `again`: also what has been searched already. What was found before stays until its part has been searched again. */
 export const startSearch = async (ids: string[], again = false) => {
     if (get().search) return
@@ -1564,7 +1580,7 @@ export const startSearch = async (ids: string[], again = false) => {
     /** the user can change the videos meanwhile */
     const rest = () => { const wanted = partsOfVideos(ids); return { wanted, parts: missingParts(wanted, [...again ? fresh : get().project.privacy?.searched ?? [], ...get().unreadable]) } }
     for (;;) {
-        const { wanted, parts } = rest(), untried = missingParts(parts, failed), [part] = divide(untried.length ? untried : parts), waiting = !!get().exportProgress
+        const { wanted, parts } = rest(), part = nextPart(parts), waiting = !!get().exportProgress
         if (!part) break
         set({ search: { ids, part: waiting ? undefined : part, at: part.from, total: lengthOf(missingParts(wanted, [])), missing: lengthOf(parts), waiting, spent, done } })
         const since = Date.now(), heads = await searchPart(part, waiting, current)
@@ -1575,13 +1591,7 @@ export const startSearch = async (ids: string[], again = false) => {
         spent += Date.now() - since
         done += part.to - part.from
     }
-    const { unreadable, project: { privacy } } = get()
-    set({ search: undefined })
-    setPrivacy(p => ({ ...p, unfinished: undefined }))
-    // a short one says little about the speed
-    if (done > 60) { await window.studio.setSearchRate(spent / 1000 / done); await loadAddon() }
-    if (unreadable.length && !privacy?.searched.length && !started.length) return
-    showSearchResult(ids)
+    await finishSearch(ids, spent, done, started.length > 0)
 }
 
 // ---- single places that are blurred, corrected by the user ---------------------------------------------------

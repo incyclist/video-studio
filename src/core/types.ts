@@ -223,6 +223,8 @@ export interface ExportRecord {
     size: number
     /** if it has another name */
     video?: string
+    /** of the files next to the video, see `routeStamp`. Undefined: of an older version */
+    stamp?: string
     /** the files were not written by this project */
     imported?: boolean
 }

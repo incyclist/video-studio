@@ -1,4 +1,5 @@
 import type { ExportItem, ExportJob } from '../main/exporter'
+import { routeStamp } from './handover'
 import { quickSettings } from './presets'
 import { blursIn, type FilePart, partsOf } from './privacy'
 import { recordedVideo, videoKey } from './reuse'
@@ -66,10 +67,12 @@ export const visibleParts = (c: Candidate, project: Project, placements: Placeme
     return [...partsOf(pieces, fps.num / fps.den), ...preview ? [preview] : []]
 }
 
-/** `ready`: ids of the videos that do not have to be encoded. Without `dir` they stay in the folder where they are */
-export const createExportJob = (project: Project, placements: Placement[], track: RideTrack, dir: string | undefined, only?: string, ready: string[] = []): ExportJob => {
+/** `ready`: ids of the videos that do not have to be encoded. Without `dir` they stay in the folder where they are. `installed`: Incyclist has these routes, in the same folder their files keep their names */
+export const createExportJob = (project: Project, placements: Placement[], track: RideTrack, dir: string | undefined, only?: string, ready: string[] = [], installed: string[] = []): ExportJob => {
     // the names must not depend on what is exported this time
-    const all = [...project.candidates].sort((a, b) => a.t0 - b.t0), bases = fileBases(all)
+    const all = [...project.candidates].sort((a, b) => a.t0 - b.t0), keeps = (c: Candidate) => { const r = installed.includes(c.id) ? project.exports?.[c.id] : undefined; return r && (!dir || r.dir === dir) ? r.base : undefined }
+    // these names are taken first
+    const order = [...all].sort((a, b) => Number(!keeps(a)) - Number(!keeps(b))), names = fileBases(order.map(c => ({ name: c.name, country: c.country, base: keeps(c) ?? c.base }))), bases = all.map(c => names[order.indexOf(c)])
     const item = (c: Candidate): ExportItem => {
         const { kept, pieces, fps } = planCandidate(c, project, placements, track)
         const frame = locate(placements, c.previewT) ?? (kept[0] && locate(placements, kept[0].t0))
@@ -79,7 +82,7 @@ export const createExportJob = (project: Project, placements: Placement[], track
         if (!pieces.length || !preview) throw new Error(`"${c.name}": nothing was filmed in this part`)
         const record = ready.includes(c.id) ? project.exports?.[c.id] : undefined, target = dir ?? record?.dir
         if (!target) throw new Error('No folder')
-        return {
+        const made: ExportItem = {
             dir: target, key: videoKey(pieces, fps, project.exportSettings),
             ...record ? { reuse: { video: recordedVideo(record), base: record.base, size: record.size, frames: record.frames, move: record.dir === target, keep: record.dir === target && !!record.video } } : {},
             id: c.id, title: c.name, base: bases[all.indexOf(c)], country: c.country, description: c.description, fps, pieces, preview,
@@ -87,6 +90,7 @@ export const createExportJob = (project: Project, placements: Placement[], track
             parts: c.parts, range: { t0: c.t0, t1: c.t1 }, texts: textsOf(c, project), ...project.rights ? { rights: { fields: project.rights, years: yearsOf(project.created?.[c.id]) } } : {}, roads: usesRoads(project, c),
             ...project.imported?.program ? { program: project.imported.program } : {}
         }
+        return { ...made, stamp: routeStamp(made, track) }
     }
     const items = all.filter(c => only ? c.id === only : c.enabled).map(item)
     return { dir: dir ?? items[0].dir!, track, settings: project.exportSettings, items, recordings: placements.flatMap(p => p.rec.chapters.map(c => c.path)) }
@@ -101,7 +105,7 @@ export const createQuickJob = (project: Project, placements: Placement[], track:
     return {
         ...job, quick: true,
         items: job.items.map(({ dir: _, key: __, ...item }) => ({
-            ...item, base: `${item.base}_quick`, video: 'replace' as const, title: mark(item.title), pieces: item.pieces.map(p => ({ ...p, path: small.get(p.path) ?? p.path })),
+            ...item, base: `${item.base}_quick`, title: mark(item.title), pieces: item.pieces.map(p => ({ ...p, path: small.get(p.path) ?? p.path })),
             ...item.localized?.title ? { localized: { ...item.localized, title: { ...item.localized.title, all: Object.fromEntries(Object.entries(item.localized.title.all).map(([l, v]) => [l, mark(v)])) } } } : {}
         }))
     }

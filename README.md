@@ -109,6 +109,7 @@ Recordings and videos never leave the computer. The models that find faces are l
 
 ```
 npm install
+npx install-electron   # downloads Electron, npm install does not do it. Without it: "Electron uninstall"
 npm run testdata   # simulated ride with known truth: videos + bad GPX, in testdata/
 npm run dev
 npm test           # includes a complete export that is loaded with the parser of incyclist-services

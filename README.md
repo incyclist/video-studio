@@ -41,6 +41,7 @@ The dialog can also search again or use an installed program that you choose, an
    - **Details** – title, country (detected), description, segments, preview image (384×216, from the film or an imported JPG, PNG or WebP) and *Next-Video*.
      Optional: *copyright holder* (kept for the next ride, the year is added) and *licence*, for example a Creative Commons licence, private use only or your own.
      They are written to the XML and to the metadata of every video that the app writes. A video that stays as it is, for example that of an opened route, is never changed.
+     Below the list you see what the licence means. *Compare licences* shows what each one allows.
    - **Privacy** – only if you have turned it on, see [Blurring faces](#blurring-faces).
    - **Export** – plays the result without the cuts, with elevation profile, gradient and speed, and exports it, or all videos together. There are presets for the video format
      (H.264, H.265 or AV1, resolution, frame rate, quality or bitrate, software or graphics card). Your own can be saved and used for new projects.

@@ -5,8 +5,7 @@ import { headAt, type PathPoint } from '../../core/heads'
 import { type Find, span } from '../../core/privacy'
 import { t } from './i18n'
 import { Icon } from './Icon'
-import { blurHere, cancelBox, cancelFollow, editFind, findsOfVideo, followBox, nextFind, seek, setFindEdge, showFind, sinceZero, toggleFind, useStudio } from './store'
-import { Info } from './widgets'
+import { blurHere, cancelBox, cancelFollow, deleteFind, editFind, findsOfVideo, followBox, nextFind, seek, setFindEdge, showFind, sinceZero, useStudio } from './store'
 
 /** small pictures that have been made, only for this session */
 const pictures = new Map<string, Promise<string>>()
@@ -76,7 +75,7 @@ const FindCard = ({ find, at: best }: { find: Find, at: number }) => {
     return <div className="card form"><strong>{manual ? t('Von Hand gesetzt', 'Set by hand') : t('Stelle', 'Blur')} · {sinceZero(timeOf(begin))} – {sinceZero(timeOf(end))}</strong>
         <div className="moments">{moments.map(([label, at]) => <button key={label} onClick={() => seek(timeOf(at), true)}><Picture file={find.file} place={placeAt(find, at)} />{label}</button>)}</div>
         <div className="row"><button onClick={() => setFindEdge(find.id, 'from')}>{t('Beginnt hier', 'Starts here')}</button><button onClick={() => setFindEdge(find.id, 'to')}>{t('Endet hier', 'Ends here')}</button>
-            <button className="right" onClick={() => toggleFind(find.id)}>{manual ? <><Icon name="trash" size={14} />{t('Löschen', 'Delete')}</> : find.off ? t('Wieder unkenntlich', 'Blur again') : t('Nicht unkenntlich', 'Do not blur')}</button></div>
+            <button className="right" onClick={() => deleteFind(find.id)}><Icon name="trash" size={14} />{t('Löschen', 'Delete')}</button></div>
         {gone && <small>{lostText(gone.before === undefined ? undefined : sinceZero(timeOf(begin)), gone.after === undefined ? undefined : sinceZero(timeOf(end)))}</small>}
         {manual && <small>{t('Bitte Beginn und Ende prüfen: Video Studio merkt nicht immer, wenn etwas aus dem Bild verschwindet.', 'Please check start and end: Video Studio does not always notice when something leaves the picture.')}</small>}
         <small>{t('Sitzt der Rahmen an einer Stelle falsch? Dort anhalten und ihn', 'Is the box wrong at some place? Stop there and')} <button className="link inline" onClick={() => editFind(find.id)}>{t('verschieben', 'move it')}</button>.</small>
@@ -92,22 +91,17 @@ export const FindCards = () => {
 
 /** all places of the open video, in small pictures */
 export const FindList = () => {
-    const { selectedId } = useStudio(), all = useFinds(), off = all.filter(f => f.find.off), [onlyOff, setOnlyOff] = useState(false), list = onlyOff && off.length ? off : all
+    const { selectedId } = useStudio(), all = useFinds()
     const selected = useRef<HTMLDivElement>(null)
     useEffect(() => { selected.current?.scrollIntoView({ block: 'nearest' }) }, [selectedId])
     if (!all.length) return null
     return <>
         <h2>{t(`${all.length} ${all.length === 1 ? 'Stelle' : 'Stellen'}`, `${all.length} ${all.length === 1 ? 'blur' : 'blurs'}`)}</h2>
-        <p className="muted">{t('Klick zeigt die Stelle. × macht sie nicht mehr unkenntlich, zum Beispiel wenn es gar kein Gesicht ist.', 'Click to go there. × stops blurring it, for example if it is not a face at all.')}</p>
-        {off.length > 0 && <div className="choice"><button className={onlyOff ? '' : 'active'} onClick={() => setOnlyOff(false)}>{t('Alle', 'All')} ({all.length})</button><button className={onlyOff ? 'active' : ''} onClick={() => setOnlyOff(true)}>{t('Nicht unkenntlich', 'Not blurred')} ({off.length})</button></div>}
-        {off.length === all.length && <Info>{t('Keine Stelle ist unkenntlich.', 'Nothing is blurred.')}</Info>}
-        <div className="finds">{list.map(({ find, at, time }) => {
-            const label = find.kind === 'manual' ? t('Löschen', 'Delete') : find.off ? t('Wieder unkenntlich machen', 'Blur again') : t('Nicht unkenntlich machen', 'Do not blur')
-            return <div key={find.id} ref={find.id === selectedId ? selected : undefined} className={`find ${find.off ? 'off' : ''} ${find.id === selectedId ? 'selected' : ''}`}>
-                <button className="open" aria-label={`${t('Stelle', 'Blur')} ${sinceZero(time)}`} onClick={() => showFind(find.id, time)}><Picture file={find.file} place={placeAt(find, at)} /><time>{find.kind === 'manual' && <Icon name="pencil" size={10} />}{sinceZero(time)}</time></button>
-                <button className="close static" aria-label={label} title={label} onClick={() => toggleFind(find.id)}><Icon name={find.off ? 'eye-off' : 'x'} size={12} /></button>
-            </div>
-        })}</div>
+        <p className="muted">{t('Klick zeigt die Stelle. × löscht sie, zum Beispiel wenn es gar kein Gesicht ist.', 'Click to go there. × deletes it, for example if it is not a face at all.')}</p>
+        <div className="finds">{all.map(({ find, at, time }) => <div key={find.id} ref={find.id === selectedId ? selected : undefined} className={`find ${find.id === selectedId ? 'selected' : ''}`}>
+            <button className="open" aria-label={`${t('Stelle', 'Blur')} ${sinceZero(time)}`} onClick={() => showFind(find.id, time)}><Picture file={find.file} place={placeAt(find, at)} /><time>{find.kind === 'manual' && <Icon name="pencil" size={10} />}{sinceZero(time)}</time></button>
+            <button className="close static" aria-label={t('Löschen', 'Delete')} title={t('Löschen', 'Delete')} onClick={() => deleteFind(find.id)}><Icon name="x" size={12} /></button>
+        </div>)}</div>
     </>
 }
 /** below the player */

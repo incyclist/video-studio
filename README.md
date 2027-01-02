@@ -41,6 +41,7 @@ The dialog can also search again or use an installed program that you choose, an
    - **Details** – title, country (detected), description, segments, preview image (384×216, from the film or an imported JPG, PNG or WebP) and *Next-Video*.
      Optional: *copyright holder* (kept for the next ride, the year is added) and *licence*, for example a Creative Commons licence, private use only or your own.
      They are written to the XML and to the metadata of every video that the app writes. A video that stays as it is, for example that of an opened route, is never changed.
+     Below the list you see what the licence means. *Compare licences* shows what each one allows.
    - **Privacy** – only if you have turned it on, see [Blurring faces](#blurring-faces).
    - **Export** – plays the result without the cuts, with elevation profile, gradient and speed, and exports it, or all videos together. There are presets for the video format
      (H.264, H.265 or AV1, resolution, frame rate, quality or bitrate, software or graphics card). Your own can be saved and used for new projects.
@@ -56,10 +57,10 @@ The dialog can also search again or use an installed program that you choose, an
 
 For videos that you share with others. *Edit → Blur faces …* in the menu downloads an add-on from GitHub once (20 MB, no account needed) and adds the tab *Privacy* to step 4.
 There you see how long a search takes on your computer, about as long as the video, longer where many people are, and start it. You can go on working, stop it and continue later.
-Only what ends up in the video is searched. Heads with a visible face are followed and blurred in the preview, in the export and in the preview image from the film.
+Only what ends up in the video is searched. Heads with a clearly visible face are followed and blurred in the preview, in the export and in the preview image from the film.
 The results are saved in the project. If you change start, end or cuts, only the rest has to be searched. One switch turns the blur on or off for the whole project.
 
-Everything found is blurred, and you can look through it: small pictures of all places are listed, `N` and `Shift+N` jump from one to the next. `×` stops blurring a place that is not a face.
+Everything found is blurred, and you can look through it: small pictures of all places are listed, `N` and `Shift+N` jump from one to the next. `×` deletes a place that is not a face, and a new search does not bring it back.
 If a face was missed, right-click it in the picture and choose *Blur here* (or press `B`), drag the box over the head and press *Done*. The app follows it up to 10 seconds in both directions.
 Check start and end then: *Starts here* and *Ends here* change them, and a box that is wrong at some place can be moved there. This also works for a number plate, and without a search.
 Your changes are kept when you search again.
@@ -119,6 +120,7 @@ Recordings and videos never leave the computer. The models that find faces are l
 
 ```
 npm install
+npx install-electron   # downloads Electron, npm install does not do it. Without it: "Electron uninstall"
 npm run testdata   # simulated ride with known truth: videos + bad GPX, in testdata/
 npm run dev
 npm test           # includes a complete export that is loaded with the parser of incyclist-services

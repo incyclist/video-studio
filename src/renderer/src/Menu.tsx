@@ -5,7 +5,7 @@ import { rideTime } from '../../core/job'
 import type { Candidate, Cut } from '../../core/types'
 import { duration, t } from './i18n'
 import {
-    activeCandidate, addCandidate, addTextHere, blurHere, cancelCut, cutHere, deleteCandidate, deleteText, endHere, hasPrivacy, inVideo, isEditing, isFixed, type MenuItem, moveCut, moveText, openCandidate, openText, removeItem, routeAlong, seek, setEdge, setFindEdge, setMarker, showRange, sinceZero, splitCandidate, startHere, toggleCut, toggleFind, useStudio
+    activeCandidate, addCandidate, addTextHere, blurHere, cancelCut, cutHere, deleteCandidate, deleteText, endHere, hasPrivacy, inVideo, isEditing, isFixed, type MenuItem, moveCut, moveText, openCandidate, openText, removeItem, routeAlong, seek, setEdge, setFindEdge, setMarker, showRange, sinceZero, splitCandidate, startHere, toggleCut, deleteFind, useStudio
 } from './store'
 
 type Place = { clientX: number, clientY: number }
@@ -78,7 +78,7 @@ export const openFindMenu = (e: Place, find: Find, time: number) => {
     open(e, `${t('Stelle', 'Blur')} · ${begin} – ${end}`, [
         { label: t('Beginnt hier', 'Starts here'), run: () => setFindEdge(find.id, 'from', time) },
         { label: t('Endet hier', 'Ends here'), run: () => setFindEdge(find.id, 'to', time) },
-        { label: find.kind === 'manual' ? t('Löschen', 'Delete') : find.off ? t('Wieder unkenntlich machen', 'Blur again') : t('Nicht unkenntlich machen', 'Do not blur'), separate: true, run: () => toggleFind(find.id) }
+        { label: t('Löschen', 'Delete'), separate: true, run: () => deleteFind(find.id) }
     ])
 }
 

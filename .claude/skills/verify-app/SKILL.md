@@ -21,7 +21,8 @@ Only test what the change can break. The CI runs all unit tests and the UI tests
    | `ui-epm.mjs` | converting a route without positions |
    | `ui-gps.mjs` | GPS of the camera. Not in the CI, needs real GoPro files in `testdata/gopro` |
 
-   `npm run build` first, the UI tests use `out/`. Then `node test/<test> <dir>` with a folder for the screenshots outside of the repository. On Linux without a display, put `xvfb-run -a` in front.
+   `npm run build` first, the UI tests use `out/`. Then `node test/<test> <dir>` with a folder for the screenshots outside of the repository. Run it in the background and go on working.
+   On Linux the app runs on an invisible screen (needs `xvfb`), no window opens. `SHOW=1` shows it: only if the user asks for it. On Windows and Mac the windows are visible: ask before you start a UI test there.
    The app starts with an empty user folder, real projects are never touched.
 
 **Once per change.** Do not test again after the commit, the push or a rebase. After conflicts in a rebase: the type check, and the unit tests of a file whose logic was merged.

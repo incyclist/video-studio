@@ -61,22 +61,38 @@ const MESSAGES = ['app start', 'app stop', 'app crashed', 'feature used', 'recor
 export interface StudioEvent extends EventFields { message: typeof MESSAGES[number] }
 
 const FILE = String.raw`\.(?:mp4|mov|lrv|thm|avi|mkv|gpx|tcx|fit|xml|epm|ivsproj|json|jpe?g|png|webp|txt|tmp|onnx|exe|dll|node|zip|gz|7z|xz)\b`
+/** opening and closing quotes */
+const QUOTES = [['"', '"'], ['“„«', '”“»'], ["'", "'"]]
+/** Up to the last closing quote: titles and paths can contain quotes themselves */
+const hideQuoted = (text: string): string => {
+    const ends = QUOTES.map(([, close]) => Math.max(...[...close].map(c => text.lastIndexOf(c))))
+    let res = '', from = 0, i = 0
+    while (i < text.length) {
+        const kind = QUOTES.findIndex(([open]) => open.includes(text[i]))
+        // an apostrophe is not a quote
+        if (kind < 0 || ends[kind] <= i || text[i] === "'" && /[\p{L}\d]$/u.test(text.slice(Math.max(0, i - 2), i))) { i++; continue }
+        res += `${text.slice(from, i)}<name>`
+        from = i = ends[kind] + 1
+    }
+    return res + text.slice(from)
+}
 /** Removes everything that can come from the user. In doubt too much is removed: names can contain nearly every character */
-export const cleanText = (text: string): string => text
-    // titles and paths are usually quoted, and can contain quotes themselves
-    .replaceAll(/"[\s\S]*"|[“„«][\s\S]*[”“»]|(?<![\p{L}\d])'[\s\S]*'/gu, '<name>')
+export const cleanText = (text: string): string => hideQuoted(text)
     .split(/\n| \/ /).map(line => line
         .replaceAll(/\b[a-z][a-z\d+.-]+:\/\/\S*/gi, '<url>')
         // file names can contain spaces: up to the last ending, or to the colon before the explanation
         .replace(new RegExp(String.raw`(?:(?<![\w.])[a-z]:[\\/]|\\\\|(?<![\w.<])~?/(?=\S)).*${FILE}`, 'i'), '<path>')
         .replaceAll(/(?:(?<![\w.])[a-z]:[\\/]|\\\\|(?<![\w.<])~?\/(?=\S))[^:]*/gi, '<path>')
         .replace(new RegExp(`[^:]*${FILE}`, 'gi'), ' <file>')
-        .replaceAll(/-?\d+[.,]\d{3,}/g, '<number>').trim()
+        .replaceAll(/-?\d[\d.,]*/g, n => /[.,]\d{3}/.test(n) ? '<number>' : n).trim()
     ).filter(Boolean).join(' / ').slice(0, 300)
 
 /** only the names of our functions and the places in our files */
-const cleanStack = (stack: string): string => [...stack.matchAll(/^\s*at (?:(?:async )?([\w.$<>]+) \()?.*?([\w-]+\.(?:c|m)?js|[\w-]+\.tsx?):(\d+):(\d+)\)?$/gm)]
-    .slice(0, 8).map(([, name, file, line, column]) => `${name ?? ''}@${file}:${line}:${column}`).join(' ')
+const cleanStack = (stack: string): string => stack.split('\n').flatMap(text => {
+    const line = text.trim(), name = /^at (?:async )?([\w.$<>]+) \(/.exec(line)?.[1] ?? ''
+    const [file, row, column] = (line.split(/[\s\\/(]/).at(-1) ?? '').replace(')', '').split(':')
+    return line.startsWith('at ') && /^[\w-]+\.(?:[cm]?js|tsx?)$/.test(file) && /^\d+$/.test(row) && /^\d+$/.test(column) ? [`${name}@${file}:${row}:${column}`] : []
+}).slice(0, 8).join(' ')
 
 /** What may leave the computer. The events come from several places, also from the user interface: nothing is taken over that is not known. undefined: not an event of this app */
 export const cleanEvent = (event: StudioEvent): StudioEvent | undefined => {
@@ -105,5 +121,8 @@ export const DEFAULT_SERVER = 'https://analytics.incyclist.com'
 /** Where the events are sent. Who names a server never gets another one: what cannot be used turns it off. Started from the source code nothing is sent by default */
 export const logServer = (chosen: string | undefined, packaged: boolean): string | undefined => {
     if (chosen === undefined) return packaged ? DEFAULT_SERVER : undefined
-    return /^https?:$/.test(URL.parse(chosen)?.protocol ?? '') ? chosen.replace(/\/+$/, '') : undefined
+    if (!/^https?:$/.test(URL.parse(chosen)?.protocol ?? '')) return undefined
+    let url = chosen
+    while (url.endsWith('/')) url = url.slice(0, -1)
+    return url
 }

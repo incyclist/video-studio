@@ -31,7 +31,7 @@ export class Usage {
     private queue: object[] = []
     /** what is in the file */
     private saved: object[] = []
-    private crashed: Saved['running']
+    private readonly crashed: Saved['running']
     private readonly session = randomUUID()
     private readonly started = Date.now()
     private timer: NodeJS.Timeout | undefined

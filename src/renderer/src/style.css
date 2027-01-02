@@ -305,6 +305,12 @@ dialog::backdrop { background: #000a; }
 dialog h2 { font-size: var(--fs-dialog); margin-bottom: 12px; }
 dialog code { display: inline-block; background: var(--bg-input); border: 1px solid var(--line); border-radius: var(--r-mark); padding: 1px 6px; user-select: text; overflow-wrap: anywhere; }
 dialog li > div { margin-top: 5px; }
+dialog.licences { width: 760px; }
+.licences :is(th, td) { padding: 6px 8px; text-align: left; vertical-align: top; }
+.licences tbody tr { cursor: pointer; }
+.licences tbody tr:hover { background: var(--bg-hover); }
+.licences tbody tr.active { background: var(--bg-selected); }
+.licences ul { margin: 14px 0 0; padding-left: 18px; }
 .message { display: flex; gap: 8px; margin: 10px 0; border-left: 0; border-radius: var(--r-control); }
 .message > .i, .info > .i { margin-top: 2px; }
 .message.good > .i { color: var(--good); }

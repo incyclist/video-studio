@@ -1,6 +1,7 @@
 import { type DragEvent, useEffect, useState } from 'react'
 import type { MenuAction } from '../../main/menu'
 import { canSave, PanelParts, StartView, StatusBar, Toolbar, useProjectName } from './Frame'
+import { IncyclistDialog } from './Handover'
 import { Icon } from './Icon'
 import { FfmpegDialog } from './FfmpegDialog'
 import { getLang, setLang, t } from './i18n'
@@ -48,7 +49,7 @@ const isText = (e: Element | null) => !!e?.matches('input:not([type=checkbox]):n
 const inText = (command: 'undo' | 'redo', run: () => void) => () => { if (isText(document.activeElement)) document.execCommand(command); else run() }
 
 export const App = () => {
-    const { tab, busy, cancel, messages, project, undoStack, redoStack, recordings, track, step, activeId, menu, exportProgress, ffmpeg, ffmpegDialog, addon, addonDialog } = useStudio()
+    const { tab, busy, cancel, messages, project, undoStack, redoStack, recordings, track, step, activeId, menu, exportProgress, ffmpeg, ffmpegDialog, addon, addonDialog, incyclistDialog } = useStudio()
     const [lang, showLang] = useState(getLang()), name = useProjectName(), save = useStudio(canSave), fixed = useStudio(isFixed)
     const [head, setHead] = useState<HTMLElement | null>(null), [foot, setFoot] = useState<HTMLElement | null>(null)
     const Panel = PANELS[tab]
@@ -103,6 +104,7 @@ export const App = () => {
             reason={t('Video Studio braucht es für die Vorschau, den automatischen Abgleich und den Export.', 'Video Studio needs it for the preview, the automatic matching and the export.')}
             doneText={recordings.length ? t('Die Vorschau deiner Aufnahmen wird jetzt erstellt.', 'The preview of your recordings is being created now.') : undefined} />}
         {addonDialog && <PrivacyDialog />}
+        {incyclistDialog && <IncyclistDialog />}
         {busy && <div className="busy"><p>{busy}{cancel && <button onClick={cancel}>{t('Abbrechen', 'Cancel')}</button>}</p></div>}
         {menu && <ContextMenu key={`${menu.x}-${menu.y}-${menu.title}`} {...menu} />}
         <div className="messages" role="alert">{messages.map(m => <p key={m.id} className={m.good ? 'good' : 'bad'}><Icon name={m.good ? 'circle-check' : 'circle-x'} /><span>{m.text}</span>{m.action && <button onClick={() => { m.action!.run(); dismiss(m.id) }}>{m.action.label}</button>}<button className="close static" aria-label={t('Schließen', 'Close')} onClick={() => dismiss(m.id)}><Icon name="x" /></button></p>)}</div>

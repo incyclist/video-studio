@@ -7,6 +7,7 @@ import type { Candidate, Correction, Cut, ElevationSource, Interval, RoutePart }
 import { ExportSettingsForm } from './ExportSettings'
 import { Foot, Head } from './Frame'
 import { clock, duration, fileSize, km, num, roughly, t } from './i18n'
+import { HandoverFoot, HandoverStatus, useExportedRoutes, useHandoverButton } from './Handover'
 import { Icon, type IconName } from './Icon'
 import {
     addCorrection, chainAll, countryAt, currentSample, edit, endGroup, exportStates, hasPrivacy, isFixed, loadFfmpeg, loadTerrain, markClimbHere, matchToRoad, notify, openCandidate, openFfmpegSetup, removeItem, removeRoadChoice, runExport, runQuick, seek, setEdge, setMarker, setStep, showOverview, showRange, sinceZero, splitCandidate, type Step,
@@ -216,7 +217,7 @@ const useExportStates = () => {
 
 /** `only`: one candidate, otherwise all */
 export const ExportButton = ({ only }: { only?: string }) => {
-    const { project: { candidates, imported, exports }, exportProgress: p } = useStudio(), n = candidates.length, states = useExportStates(), privacy = useStudio(hasPrivacy)
+    const { project: { candidates, imported, exports }, exportProgress: p } = useStudio(), n = candidates.length, states = useExportStates(), exportedFiles = useExportedRoutes(), privacy = useStudio(hasPrivacy)
     const left = p && remainingSeconds((Date.now() - p.since) / 1000, p.overall), size = p && projectedSize(p.bytes, p.overall)
     if (p) return <div className="exporting"><progress value={p.overall} />
         <div className="row"><small>{t('Video', 'Video')} {p.item + 1}/{p.total} · {p.step === 'video' ? `${num(p.progress * 100)} %` : t('wird fertiggestellt', 'finishing')}{left !== undefined && ` · ${t('noch', 'still')} ${roughly(left)}`}{size !== undefined && ` · ${t('insgesamt etwa', 'about')} ${fileSize(size)}${t('', ' in total')}`}</small>
@@ -226,37 +227,44 @@ export const ExportButton = ({ only }: { only?: string }) => {
         <button className="primary" onClick={() => runExport(only, true)}><Icon name="save" />{t('Als Incyclist-Route speichern', 'Save as Incyclist route')}</button>
         <p className="muted foot-note">{t('Die neuen Dateien kommen neben das Video. Das Video und die ursprüngliche Route bleiben unverändert.', 'The new files are written next to the video. The video and the original route stay as they are.')} <button className="link inline" onClick={() => runExport(only)}>{t('In anderen Ordner …', 'To another folder …')}</button></p>
     </>
-    if (ready && ready === all.length) return <>
-        <button className="primary" onClick={() => runExport(only, true)}><Icon name="save" />{t('Exportierte Route aktualisieren', 'Update the exported route')}</button>
-        <p className="muted foot-note">{only ? t('Das exportierte Video passt noch, es wird nicht neu berechnet.', 'The exported video still fits, it is not encoded again.') : t('Die exportierten Videos passen noch, sie werden nicht neu berechnet.', 'The exported videos still fit, they are not encoded again.')} <button className="link inline" onClick={() => runExport(only)}>{t('In anderen Ordner …', 'To another folder …')}</button></p>
-    </>
+    const routes = candidates.filter(c => !only || c.id === only).flatMap(c => exportedFiles[c.id] ?? [])
+    if (ready && ready === all.length) return <HandoverFoot routes={routes} only={only} />
     const note = only || all.length === 1 ? all[0] === 'changed' && (privacy ? t('Start, Ende, Schnitte, unkenntliche Stellen oder Format sind anders als beim letzten Export: Das Video wird neu berechnet.', 'Start, end, cuts, blurs or format are not the same as in the last export: the video is encoded again.')
         : t('Start, Ende, Schnitte oder Format sind anders als beim letzten Export: Das Video wird neu berechnet.', 'Start, end, cuts or format are not the same as in the last export: the video is encoded again.'))
         : ready > 0 && t(`${ready} von ${all.length} Videos ${ready === 1 ? 'ist' : 'sind'} schon fertig und ${ready === 1 ? 'wird' : 'werden'} nicht neu berechnet.`, `${ready} of ${all.length} videos ${ready === 1 ? 'is' : 'are'} ready and not encoded again.`)
     return <><button className="primary" onClick={() => runExport(only)}><Icon name="upload" />{only ? t('Dieses Video exportieren …', 'Export this video …') : t(`${n} Videos exportieren …`, `Export ${n} videos …`)}</button>{note && <p className="muted foot-note">{note}</p>}</>
 }
 
+/** the videos that have been exported, just now or before */
 export const ExportResult = ({ only }: { only?: string }) => {
-    const { exportProgress, exported } = useStudio(), done = Object.values(exported).filter(e => !only || e.id === only)
-    if (exportProgress || !done.length) return null
-    return <>{done.some(e => e.missing)
+    const { exportProgress, exported, incyclist, project: { candidates } } = useStudio(), routes = useExportedRoutes(), states = useExportStates(), missing = Object.values(exported).some(e => e.missing && (!only || e.id === only))
+    const cards = candidates.filter(c => !only || c.id === only).flatMap(c => exported[c.id] || routes[c.id] && states[c.id] !== undefined && states[c.id] !== 'new' ? [{ c, made: exported[c.id], route: routes[c.id] }] : [])
+    if (exportProgress || !cards.length) return null
+    return <>{missing
         ? <Info>{t('XML, GPX und Vorschaubild sind geschrieben. Das Video fehlt noch: Importiere den Ordner erst danach in Incyclist.', 'XML, GPX and preview image are written. The video is still missing: import the folder in Incyclist only after that.')}</Info>
-        : <Info kind="good">{t('Fertig! In Incyclist den Ordner importieren.', 'Done! Import the folder in Incyclist.')}</Info>}
-        {done.map(e => <div className="card" key={e.xml}><strong>{e.title}</strong><small>{km(e.distance)} · {num(e.ascent)} {t('hm', 'm up')} · {duration(e.duration)}</small>
-            {e.blurs !== undefined && <small>{e.blurs ? t(`${e.blurs} ${e.blurs === 1 ? 'Stelle' : 'Stellen'} unkenntlich`, `${e.blurs} ${e.blurs === 1 ? 'blur' : 'blurs'}`) : t('Gesichter nicht unkenntlich', 'Faces not blurred')}</small>}
-            {e.missing && <small>{t('Es fehlt', 'Missing')}: {e.base}.mp4</small>}
-            <button onClick={() => window.studio.reveal(e.xml)}>{t('Im Ordner zeigen', 'Show in folder')}</button></div>)}</>
+        : incyclist?.app === 'missing' && cards.some(c => c.made) && <Info kind="good">{t('Fertig! In Incyclist den Ordner importieren.', 'Done! Import the folder in Incyclist.')}</Info>}
+        {cards.map(({ c, made, route }) => <div className="card" key={c.id}><strong>{c.name}</strong>
+            {made && <small>{km(made.distance)} · {num(made.ascent)} {t('hm', 'm up')} · {duration(made.duration)}</small>}
+            {route && !made?.missing && <small className="path">{t('Ordner', 'Folder')}: {route.dir} · {fileSize(route.size)}</small>}
+            {made?.blurs !== undefined && <small>{made.blurs ? t(`${made.blurs} ${made.blurs === 1 ? 'Stelle' : 'Stellen'} unkenntlich`, `${made.blurs} ${made.blurs === 1 ? 'blur' : 'blurs'}`) : t('Gesichter nicht unkenntlich', 'Faces not blurred')}</small>}
+            {made?.missing && <small>{t('Es fehlt', 'Missing')}: {made.base}.mp4</small>}
+            {route && !made?.missing && <HandoverStatus route={route} changed={states[c.id] === 'changed'} />}
+            <button onClick={() => window.studio.reveal(made?.xml ?? route!.xml)}>{t('Im Ordner zeigen', 'Show in folder')}</button></div>)}</>
 }
 
 const QuickButton = ({ only }: { only?: string }) => useStudio(s => s.exportProgress) ? null :
     <button className="quick" title={t('Klein (480p) und schnell berechnet, um das Ergebnis vor dem Export in Incyclist anzusehen', 'Small (480p) and created fast, to see the result in Incyclist before the export')} onClick={() => runQuick(only)}><Icon name="play" />{only ? t('Schnellvorschau', 'Quick preview') : t('Schnellvorschau aller Videos', 'Quick preview of all videos')}</button>
 
 const QuickResult = ({ only }: { only?: string }) => {
-    const { exportProgress, quick } = useStudio(), done = Object.values(quick).filter(e => !only || e.id === only)
+    const { exportProgress, quick, project: { candidates }, incyclist } = useStudio(), done = Object.values(quick).filter(e => !only || e.id === only)
+    const all = done.length === (only ? 1 : candidates.length), next = useHandoverButton(all ? done : [], only, true), button = next === 'done' ? undefined : next
     if (exportProgress || !done.length) return null
-    return <><Info kind="good">{t('Schnellvorschau fertig: Importiere sie in Incyclist. Die nächste ersetzt sie.', 'Quick preview ready: import it in Incyclist. The next one replaces it.')}</Info>
+    return <><Info kind="good">{incyclist?.app === 'missing' ? t('Schnellvorschau fertig: Importiere sie in Incyclist. Die nächste ersetzt sie.', 'Quick preview ready: import it in Incyclist. The next one replaces it.') : t('Schnellvorschau fertig: So siehst du die Route vor dem langen Export in Incyclist. Die nächste ersetzt sie.', 'Quick preview ready: see the route in Incyclist before the long export. The next one replaces it.')}</Info>
         {done.map(e => <div className="card" key={e.xml}><strong>{e.title}</strong><small>480p · {duration(e.duration)} · {fileSize(e.size)}</small>
-            <button onClick={() => window.studio.reveal(e.xml)}>{t('Im Ordner zeigen', 'Show in folder')}</button></div>)}</>
+            <HandoverStatus route={e} quick />
+            {done.length === 1 && button && <button onClick={button.run}><Icon name={button.icon} />{button.text}</button>}
+            <button onClick={() => window.studio.reveal(e.xml)}>{t('Im Ordner zeigen', 'Show in folder')}</button></div>)}
+        {done.length > 1 && button && <button onClick={button.run}><Icon name={button.icon} />{button.text}</button>}</>
 }
 
 /** another video that is not finished */

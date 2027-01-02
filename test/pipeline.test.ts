@@ -189,6 +189,24 @@ describe.skipIf(!existsSync(path.join(data, 'truth.json')))('simulated ride', ()
         for (let time = 5; time < old.duration - 5; time += 5) expect(distanceBetween(at(before, time), at(after, time)), `${time} s`).toBeLessThan(12)
     }, 60_000)
 
+    test('Incyclist plays the video: the new one gets another name, the other files keep theirs', async () => {
+        const dir = path.join(out, 'installed'), track = buildTrack(parseGpx(readFileSync(path.join(data, 'activity_garmin.gpx'), 'utf8')).points, project.track), [c] = project.candidates
+        const jobOf = (p: Project, ready: string[] = []) => createExportJob({ ...p, exportSettings: { ...p.exportSettings, height: 480, speed: 'ultrafast' } }, placements, track, dir, c.id, ready, [c.id])
+        const [first] = await exportCandidates(jobOf(project), () => {}), before = readFileSync(first.video)
+        const installed = { ...project, candidates: project.candidates.map(o => o === c ? { ...o, name: 'Neu' } : o), exports: { [c.id]: { dir, base: first.base, key: first.key!, frames: first.frames, size: first.size } } }
+        const job = jobOf(installed), videoName = `${first.base}_v2.mp4`
+        const [second] = await exportCandidates({ ...job, items: job.items.map(i => ({ ...i, videoName })) }, () => {})
+        expect(readdirSync(dir).sort()).toEqual([`${first.base}.gpx`, `${first.base}.mp4`, `${first.base}.xml`, `${first.base}_preview.jpg`, videoName].sort())
+        expect(readFileSync(first.video).equals(before)).toBe(true)
+        expect(second.stamp).not.toBe(first.stamp)
+        expect((await importRoute(second.xml)).data).toMatchObject({ title: 'Neu', id: c.id, videoUrl: expect.stringContaining(videoName) })
+        // only the description has changed, and the route is not in Incyclist any more: the older video stays as well
+        const removed = { ...installed, exports: { [c.id]: { ...installed.exports[c.id], video: second.video, frames: second.frames, size: second.size } } }
+        const last = createExportJob({ ...removed, exportSettings: job.settings }, placements, track, undefined, c.id, [c.id])
+        await exportCandidates(last, () => {})
+        expect(readdirSync(dir).sort()).toEqual(['DE_Neu.gpx', 'DE_Neu.xml', 'DE_Neu_preview.jpg', `${first.base}.mp4`, videoName].sort())
+    }, 60_000)
+
     test('every video that is written says who owns it, the original stays as it is', async () => {
         const year = new Date().getFullYear(), tag = (from: string) => `© ${from}${year} "A & B" <C>. Licence: CC BY-NC-SA 4.0, https://creativecommons.org/licenses/by-nc-sa/4.0/`
         const old = routes.find(r => r.title === 'Alles')!, before = readFileSync(old.video)
@@ -226,7 +244,9 @@ describe.skipIf(!existsSync(path.join(data, 'truth.json')))('simulated ride', ()
         const first = await quick('Alt'), folder = path.dirname(first.xml)
         writeFileSync(path.join(folder, 'note.txt'), 'of the user')
         const route = await quick('Neu')
-        expect(readdirSync(folder).sort()).toEqual(['DE_Neu_quick.gpx', 'DE_Neu_quick.mp4', 'DE_Neu_quick.xml', 'DE_Neu_quick_preview.jpg', 'note.txt'])
+        // Incyclist may still play the first one: nothing is written over it
+        expect(readdirSync(folder).sort()).toEqual(['DE_Alt_quick.gpx', 'DE_Alt_quick.mp4', 'DE_Alt_quick.xml', 'DE_Alt_quick_preview.jpg', 'DE_Alt_quick_v2.mp4', 'note.txt'])
+        expect(readFileSync(route.xml, 'utf8')).toContain('<video-file-path>DE_Alt_quick_v2.mp4</video-file-path>')
         expect(readdirSync(root)).toHaveLength(1)
         expect((await readVideoInfo(route.video)).video!.height).toBeLessThanOrEqual(480)
         const full = routes.find(r => r.id === id)!, [a, b] = [await importRoute(full.xml), await importRoute(route.xml)]

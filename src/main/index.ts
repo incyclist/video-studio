@@ -1,5 +1,5 @@
 import { createReadStream, existsSync } from 'node:fs'
-import { readFile, stat, statfs, writeFile } from 'node:fs/promises'
+import { readdir, readFile, stat, statfs, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
@@ -10,12 +10,15 @@ import { Addon, AddonError } from './addon'
 import { Autosave, type Origin } from './autosave'
 import { MAC_PRIVACY_SETTINGS } from '../core/ffmpegGuide'
 import type { HeadTrack, PathPoint } from '../core/heads'
+import type { HandoverRoute } from '../core/handover'
+import { isEncoded } from '../core/job'
 import type { MatchRequest } from '../core/match'
 import type { FilePart } from '../core/privacy'
 import { followBox, measureSearch, searchHeads, workerFile } from './faceSearch'
 import { CancelledError, ffmpegPath, isFfmpegRunning, setFfmpegPath, stopFfmpeg } from './ffmpeg'
 import { FfmpegSetup, programFolder, usualPlaces } from './ffmpegSetup'
 import { exportCandidates, type ExportedRoute, type ExportJob, type ExportProgress } from './exporter'
+import { Incyclist } from './incyclist'
 import { registerAppImage } from './linuxEntry'
 import { type MenuState, setMenu } from './menu'
 import { createProxy, expandFolders, measureMotion, previewsEnded, readVideoInfo, scanVideos } from './media'
@@ -37,8 +40,9 @@ let following: AbortController | undefined
 /** the user interface can only play files that have been opened by the user */
 const playable = new Set<string>()
 const userFile = (...parts: string[]) => path.join(app.getPath('userData'), ...parts)
-/** the user has to find it: Incyclist imports the route from there */
-const quickFolder = () => path.join(app.getPath('videos'), 'Incyclist Video Studio', 'Quick preview')
+const quickFolder = () => userFile('quick')
+let handover: Incyclist | undefined
+const incyclist = () => (handover ??= new Incyclist(app.getPath('appData'), userFile('incyclist.json'), quickFolder(), app.getVersion()))
 let autosaved: Autosave | undefined
 let setup: FfmpegSetup | undefined
 /** ffmpeg is not part of the app. During development there is one for the tests. */
@@ -123,13 +127,34 @@ const follow = async (task: FilePart & { box: PathPoint }) => {
 const startExport = async (job: ExportJob) => {
     if (exporting) throw new Error('An export is already running')
     exporting = new AbortController()
-    const progress = (p: ExportProgress) => window?.webContents.send('export-progress', p), route = (r: ExportedRoute) => window?.webContents.send('exported', r)
-    try { return await (job.quick ? exportQuick(job, quickFolder(), progress, exporting.signal, route) : exportCandidates(job, progress, exporting.signal, route)) }
+    const progress = (p: ExportProgress) => window?.webContents.send('export-progress', p), quick = !!job.quick
+    // Incyclist must not read files that are only half new. Afterwards it is asked again
+    let open: HandoverRoute[] = []
+    const route = async (r: ExportedRoute) => {
+        const { id, xml, video, stamp } = r, item = job.items.find(i => i.id === id)!, made = { id, xml, video, stamp, quick }
+        // the export is good, whatever goes wrong here
+        try {
+            if (isEncoded(item) || item.reuse && path.relative(item.reuse.video, video)) await incyclist().written(made, item.replaces, item.reuse?.move ? item.reuse.video : undefined)
+            if (!r.missing && (job.handover?.includes(id) || open.some(o => o.id === id) || quick && await incyclist().usesQuick(id))) await incyclist().install(made)
+            open = open.filter(o => o.id !== id)
+        }
+        catch (err) { console.warn('not given to Incyclist:', err) }
+        window?.webContents.send('exported', r)
+    }
+    try {
+        open = await incyclist().withdraw(job.items.map(i => i.id), quick)
+        return await (quick ? exportQuick(job, quickFolder(), progress, exporting.signal, route) : exportCandidates(job, progress, exporting.signal, route))
+    }
     catch (err) {
         if (err instanceof CancelledError) return undefined
         throw err
     }
-    finally { exporting = undefined; window?.setProgressBar(-1) }
+    finally {
+        // these routes are as they were
+        for (const o of open) await incyclist().install(o).catch(err => console.warn('not given to Incyclist:', err))
+        exporting = undefined
+        window?.setProgressBar(-1)
+    }
 }
 
 const handlers: Record<string, (...args: any[]) => unknown> = {
@@ -139,7 +164,7 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     chooseImage: async () => (await choose({ properties: ['openFile'], filters: [{ name: 'JPG, PNG, WebP', extensions: ['jpg', 'jpeg', 'png', 'webp', 'JPG', 'JPEG', 'PNG', 'WEBP'] }] }))[0],
     expand: (paths: string[]) => expandFolders(paths),
     chooseGpx: async () => (await choose({ properties: ['openFile'], filters: [{ name: 'GPX, TCX', extensions: ['gpx', 'tcx', 'GPX', 'TCX'] }] }))[0],
-    chooseFolder: async () => (await choose({ properties: ['openDirectory', 'createDirectory'] }))[0],
+    chooseFolder: async (dir?: string) => (await choose({ properties: ['openDirectory', 'createDirectory'], defaultPath: dir ?? await incyclist().videoFolder() }))[0],
     scan: async (files: string[]) => {
         const res = await scanVideos(files)
         for (const c of res.recordings.flatMap(r => r.chapters)) { playable.add(c.path); if (c.lrv) playable.add(c.lrv) }
@@ -205,7 +230,12 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     ask: async (q: Question) => (await dialog.showMessageBox(window!, { type: q.warning ? 'warning' : 'question', message: q.message, detail: q.detail, buttons: [q.yes, q.no], defaultId: q.warning ? 1 : 0, cancelId: 1 })).response === 0,
     export: withFfmpeg(startExport),
     cancelExport: () => exporting?.abort(),
-    reveal: (file: string) => shell.showItemInFolder(file)
+    reveal: (file: string) => shell.showItemInFolder(file),
+    incyclist: (ids: string[]) => incyclist().state(ids),
+    inIncyclist: (ids: string[]) => incyclist().installed(ids),
+    videoUsage: (files: { id: string, file: string }[]) => incyclist().usage(files),
+    filesIn: (dir: string) => readdir(dir).catch(() => []),
+    install: (routes: HandoverRoute[]) => Promise.all(routes.map(r => incyclist().install(r))).then(() => {})
 }
 
 /** before the window opens, because the desktop then looks for the icon. The app works without it, for example in a read-only home folder */
@@ -242,7 +272,12 @@ const createWindow = async () => {
     else await window.loadFile(path.join(import.meta.dirname, '../renderer/index.html'))
 }
 
+// Two of them would overwrite each other's notes about unfinished projects and installed routes
+if (!app.requestSingleInstanceLock()) app.quit()
+app.on('second-instance', () => { if (window?.isMinimized()) window.restore(); window?.focus() })
+
 void app.whenReady().then(() => {
+    if (!app.hasSingleInstanceLock()) return
     nativeTheme.themeSource = 'dark'
     app.setAboutPanelOptions({ applicationName: 'Incyclist Video Studio', applicationVersion: app.getVersion(), website: 'https://incyclist.com', iconPath: icon })
     protocol.handle('media', req => serveMedia(req).catch(() => new Response('not found', { status: 404 })))

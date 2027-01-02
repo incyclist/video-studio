@@ -47,11 +47,11 @@ The dialog can also search again or use an installed program that you choose, an
      (H.264, H.265 or AV1, resolution, frame rate, quality or bitrate, software or graphics card). Your own can be saved and used for new projects.
      Before it starts you see the estimated size and the free space. *Only XML and GPX* leaves out the video: create it later with another export into the same folder.
      If there is already a video with this name, you can keep it. It is not changed, only the files next to it are written. The app compares its length with the route.
-     Later you can change title, texts, cut markers, preview image or profile and press *Update the exported route*: the exported video stays as it is.
+     Later you can change title, texts, cut markers, preview image or profile and press *Update in Incyclist* or *Update the exported route*: the exported video stays as it is.
      It is encoded again only if start, end, cuts, reference point or video format have changed.
    - **Quick preview** (button in *Export*) – a small 480p version of the video, created as fast as possible, to ride it in Incyclist before the long export. If the camera has written LRV files,
-     they are used and it is much faster. Nothing is asked: it is written to `Incyclist Video Studio/Quick preview` in your videos folder, and the next one replaces it.
-     The route has *(Preview)* in its title and the same id as the exported route, so the final version takes its place in Incyclist.
+     they are used and it is much faster. Nothing is asked: it is kept in the folder of the app, *Try it in Incyclist* gives it to Incyclist, and the next one replaces it.
+     The route has *(Preview)* in its title and the same id as the exported route, so the final version takes its place in Incyclist. The preview is deleted then.
 
 ### Blurring faces
 
@@ -80,7 +80,17 @@ AVI videos are always converted, an MP4 can stay as it is. The original files ar
 
 Every change is saved automatically. If you begin something else, the last five unfinished projects are offered on the start screen.
 
-Import the exported folder in Incyclist.
+### Into Incyclist
+
+*Install into Incyclist* (in *Export*) gives a finished route to the Incyclist app on the same computer. Nothing is copied: Incyclist plays the video from the folder that you exported to,
+on this computer, on a USB drive or in your network, so do not move or delete it. If Incyclist is closed, or during a ride, it takes the route over later. It has to be up to date and must have been opened once.
+- Incyclist changes only when you want it. After a change *Update in Incyclist* writes the files again and tells Incyclist. Your rides and settings of the route stay.
+- The app never writes over a video that Incyclist uses. If it has to be encoded again in the same folder, the new one is called `…_v2.mp4`. *Replace*: Incyclist changes to it, then the old one is deleted.
+  *Keep both*: Incyclist stays with the old one until you update it. Another computer that plays the old video from the same folder is not noticed.
+- As long as the route is in Incyclist its files keep their names, also if you change the title.
+- From the settings of Incyclist the app only takes the folder for videos, to suggest it for the export.
+
+Do you ride on another computer? Import the exported folder in Incyclist there.
 
 Keys: `Space` play, `←`/`→` 1 s (`Shift` 10 s, `Alt` 1 frame), `I`/`O` start/end of a video (*Choose videos*) or of the selection (*Edit*), `X` cut out, `S` new video from the selection, `T` add an info text (*Edit*), `N`/`Shift+N` next/previous blur and `B` blur here (*Privacy*), `Ctrl/Cmd+Z` undo.
 
@@ -114,7 +124,7 @@ npx install-electron   # downloads Electron, npm install does not do it. Without
 npm run testdata   # simulated ride with known truth: videos + bad GPX, in testdata/
 npm run dev
 npm test           # includes a complete export that is loaded with the parser of incyclist-services
-npm run build && node test/ui.mjs && node test/ui-videos.mjs && node test/ui-gps.mjs && node test/ui-privacy.mjs && node test/ui-epm.mjs   # drive the real app
+npm run build && node test/ui.mjs && node test/ui-videos.mjs && node test/ui-incyclist.mjs && node test/ui-gps.mjs && node test/ui-privacy.mjs && node test/ui-epm.mjs   # drive the real app
 npm run dist       # installer for this computer
 ```
 

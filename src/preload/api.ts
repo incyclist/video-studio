@@ -1,5 +1,6 @@
 import type { AddonProblem, AddonState } from '../core/addon'
 import type { Followed } from '../core/follow'
+import type { HandoverRoute, IncyclistState, VideoUse } from '../core/handover'
 import type { HeadTrack, PathPoint } from '../core/heads'
 import type { MatchRequest, MatchResult } from '../core/match'
 import type { FilePart } from '../core/privacy'
@@ -33,7 +34,8 @@ export interface StudioApi {
     /** replaces folders by the videos, GPX and TCX files in them */
     expand(paths: string[]): Promise<string[]>
     chooseGpx(): Promise<string | undefined>
-    chooseFolder(): Promise<string | undefined>
+    /** opens in `dir`, by default where Incyclist keeps its videos */
+    chooseFolder(dir?: string): Promise<string | undefined>
     pathOf(file: File): string
     scan(files: string[]): Promise<ScanReply>
     readText(file: string): Promise<string>
@@ -97,6 +99,15 @@ export interface StudioApi {
     export(job: ExportJob): Promise<ExportedRoute[] | undefined>
     cancelExport(): Promise<void>
     reveal(file: string): Promise<void>
+    /** what Incyclist on this computer knows of these routes */
+    incyclist(ids: string[]): Promise<IncyclistState>
+    /** those of them that are in Incyclist */
+    inIncyclist(ids: string[]): Promise<string[]>
+    videoUsage(files: { id: string, file: string }[]): Promise<VideoUse[]>
+    /** names, empty if the folder cannot be read */
+    filesIn(dir: string): Promise<string[]>
+    /** asks Incyclist to take these routes from where they are. It answers later, see `incyclist` */
+    install(routes: HandoverRoute[]): Promise<void>
     onProxyProgress(fn: (file: string, progress: number) => void): () => void
     /** bytes */
     onAddonProgress(fn: (bytes: number) => void): () => void

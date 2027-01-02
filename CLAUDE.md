@@ -13,7 +13,7 @@ It is used at a desk with mouse and keyboard, like a video editor. It is not use
 | `npm run typecheck` | Type check. Run it after every change, the tests do not do it |
 | `npm test` | Unit tests and a complete export that is loaded with the parser of `incyclist-services` |
 | `npm run build` | Type check and build into `out/`. The UI tests drive this build |
-| `node test/ui.mjs <dir>`, `ui-videos.mjs`, `ui-roads.mjs`, `ui-privacy.mjs`, `ui-epm.mjs` | Drive the real app and write screenshots to `<dir>` |
+| `node test/ui.mjs <dir>`, `ui-videos.mjs`, `ui-incyclist.mjs`, `ui-roads.mjs`, `ui-privacy.mjs`, `ui-epm.mjs` | Drive the real app and write screenshots to `<dir>` |
 
 After a change that the user can see, use the `verify-app` skill.
 For a beta or a release, use the `release` skill.

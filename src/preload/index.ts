@@ -10,7 +10,7 @@ const listen = (channel: string) => (fn: (...args: any[]) => void) => {
 
 const api = {
     ...Object.fromEntries(['chooseVideos', 'chooseRouteVideo', 'chooseVideoFolder', 'chooseImage', 'expand', 'chooseGpx', 'chooseFolder', 'scan', 'readText', 'setMenu', 'ffmpeg', 'chooseFfmpeg', 'selectFfmpeg', 'proxy', 'motion', 'thumbnail', 'addon', 'installAddon', 'cancelAddon', 'removeAddon', 'setSearchRate', 'searchFaces', 'stopSearch', 'follow', 'cancelFollow', 'detail', 'terrain', 'roads', 'cancelRoads', 'saveProject',
-        'openProject', 'openRoute', 'autosave', 'loadAutosave', 'listBackups', 'loadBackup', 'freeSpace', 'fileSize', 'videoLength', 'ask', 'choose', 'savePresets', 'loadPresets', 'export', 'cancelExport', 'reveal'].map(name => [name, call(name)])),
+        'openProject', 'openRoute', 'autosave', 'loadAutosave', 'listBackups', 'loadBackup', 'freeSpace', 'fileSize', 'videoLength', 'ask', 'choose', 'savePresets', 'loadPresets', 'export', 'cancelExport', 'reveal', 'incyclist', 'inIncyclist', 'videoUsage', 'filesIn', 'install'].map(name => [name, call(name)])),
     system: { platform: process.platform, arch: process.arch },
     pathOf: (file: File) => webUtils.getPathForFile(file),
     onMenu: listen('menu'),

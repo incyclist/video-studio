@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import { CODEC_NAMES, lacks } from '../../core/ffmpegGuide'
 import { parseGpx } from '../../core/gpx'
 import type { AddonProblem, AddonState } from '../../core/addon'
+import { ANSWER_TIME, type HandoverReason, type HandoverRoute, handoverStep, type IncyclistState, nextVideoName, type VideoUse } from '../../core/handover'
 import { headAt, pictureTime } from '../../core/heads'
 import { createExportJob, createQuickJob, exportedFiles, fileTime, isEncoded, locate, planCandidate, rideTime, visibleParts } from '../../core/job'
 import { type Issue, listIssues, reopen, solve } from '../../core/issues'
@@ -94,6 +95,10 @@ interface State {
     exported: Record<string, ExportedRoute & { blurs?: number }>
     /** quick previews since the last change */
     quick: Record<string, ExportedRoute>
+    /** what Incyclist on this computer knows of the videos of this project, undefined: not known yet */
+    incyclist?: IncyclistState
+    /** Incyclist is missing or too old for a route: what goes on when the user has changed that */
+    incyclistDialog?: { xml?: string, run: () => unknown }
     /** export settings of the user, for all projects */
     presets: Preset[]
     defaultPreset?: string
@@ -133,7 +138,7 @@ interface State {
 const initial = (): State => ({
     project: defaultProject(), recordings: [], points: [], rideName: '', media: {}, placements: [], time: 0, playing: false, skipCuts: true,
     view: { t0: 0, t1: 1 }, tab: 'files', step: 'stops', activeId: undefined, chosenId: undefined, opened: [], cutEdge: undefined, textId: undefined, draft: undefined, textLang: undefined, holder: undefined, licenceText: undefined, tool: 'select', speed: 1, analysing: 0, messages: [], undoStack: [], redoStack: [], file: undefined, saved: undefined, terrain: undefined, track: undefined,
-    syncInfo: undefined, selection: undefined, selectedId: undefined, busy: undefined, cancel: undefined, exportProgress: undefined, exported: {}, quick: {}, issueId: undefined, presets: [], defaultPreset: undefined, menu: undefined, started: undefined, unfinished: undefined, backups: [], ffmpeg: undefined, ffmpegDialog: false,
+    syncInfo: undefined, selection: undefined, selectedId: undefined, busy: undefined, cancel: undefined, exportProgress: undefined, exported: {}, quick: {}, incyclist: undefined, incyclistDialog: undefined, issueId: undefined, presets: [], defaultPreset: undefined, menu: undefined, started: undefined, unfinished: undefined, backups: [], ffmpeg: undefined, ffmpegDialog: false,
     addon: undefined, addonDialog: false, addonLoad: undefined, addonProblem: undefined, search: undefined, searchFailed: undefined, unreadable: [], box: undefined, following: false, lost: undefined
 })
 
@@ -1033,7 +1038,7 @@ const secondsOf = (item: ExportItem) => item.pieces.reduce((s, p) => s + p.frame
 
 /** the videos to encode that are in the folder already */
 const findVideos = async (job: ExportJob) => (await Promise.all(job.items.filter(isEncoded).map(async item => {
-    const name = `${item.base}.mp4`, file = inFolder(item.dir ?? job.dir, name), size = await window.studio.fileSize(file)
+    const name = item.videoName ?? `${item.base}.mp4`, file = inFolder(item.dir ?? job.dir, name), size = await window.studio.fileSize(file)
     if (size === undefined) return []
     const record = get().project.exports?.[item.id], wanted = secondsOf(item), length = await window.studio.videoLength(file)
     return [{
@@ -1062,7 +1067,7 @@ const aboutFound = (found: FoundVideo[], several: boolean) => found.map(({ name,
  * Shows what is going to happen, before the computer is busy for a long time or files are replaced. The user can also leave out the video,
  * or keep the one that is in the folder. Returns the job as the user wants it, undefined: cancelled
  */
-const confirmExport = async (job: ExportJob, found: FoundVideo[], free: number | undefined): Promise<ExportJob | undefined> => {
+const confirmExport = async (job: ExportJob, found: FoundVideo[], { played, foreign }: { played: string[], foreign: boolean }, free: number | undefined): Promise<ExportJob | undefined> => {
     const chapters = get().recordings.flatMap(r => r.chapters), encoded = job.items.filter(isEncoded), ready = job.items.length - encoded.length
     const copied = job.items.reduce((s, i) => s + (i.reuse && !i.reuse.move ? i.reuse.size : 0), 0)
     const videos = encoded.map(item => {
@@ -1073,7 +1078,7 @@ const confirmExport = async (job: ExportJob, found: FoundVideo[], free: number |
     const noSpace = t('Der Platz auf dem Laufwerk reicht vielleicht nicht.', 'There may not be enough space on the drive.')
     // an update replaces its own files
     const filesOf = (dir: string | undefined, base: string) => exportedFiles(base, !get().project.imported?.program).map(name => ({ name, file: inFolder(dir ?? job.dir, name) }))
-    const own = job.items.flatMap(i => i.reuse?.move ? filesOf(i.dir, i.reuse.base) : []), known = [...own, ...found].map(f => f.file)
+    const own = job.items.flatMap(i => i.reuse?.move ? filesOf(i.dir, i.reuse.base) : i.replaces || i.videoName ? filesOf(i.dir, i.base) : []), known = [...own, ...found].map(f => f.file)
     const others = job.items.flatMap(i => filesOf(i.dir, i.base)).filter(f => !known.some(k => sameFile(k, f.file)))
     const replaced = (await Promise.all(others.map(async f => await window.studio.fileSize(f.file) === undefined ? '' : f.name))).filter(Boolean)
     const cancel = t('Abbrechen', 'Cancel')
@@ -1099,6 +1104,22 @@ const confirmExport = async (job: ExportJob, found: FoundVideo[], free: number |
     const working = t('Du kannst währenddessen weiterarbeiten, andere Programme haben Vorrang.', 'You can go on working meanwhile, other programs have priority.')
     const choose = (video: (item: ExportItem) => ExportItem['video']) => ({ ...job, items: job.items.map(i => isEncoded(i) ? { ...i, video: video(i) } : i) })
     const isFound = (i: ExportItem) => found.some(f => f.id === i.id)
+
+    // Incyclist still plays the videos that are there. They are never written over, the question is only what happens to them afterwards
+    if (played.length) {
+        const replace = t('Ersetzen', 'Replace'), both = t('Beide behalten', 'Keep both'), all = played.length === n, first = job.items.find(i => i.id === played[0])!.videoName!
+        const answer = await window.studio.choose({
+            warning: short, preferred: short ? 2 : 0, buttons: [replace, both, cancel],
+            message: short ? noSpace : n === 1 ? t('Das Video ersetzen, das Incyclist benutzt?', 'Replace the video that Incyclist uses?') : t('Die Videos ersetzen, die Incyclist benutzt?', 'Replace the videos that Incyclist uses?'),
+            detail: [
+                ...all ? [] : [t(`Betrifft ${played.length} von ${n} Videos.`, `Applies to ${played.length} of ${n} videos.`), ''],
+                `${replace}: ${t('Wenn das neue Video fertig ist, wechselt Incyclist dorthin.', 'When the new video is finished, Incyclist changes to it.')} ${foreign ? t('Das alte bleibt im Ordner.', 'The old one stays in the folder.') : t('Danach wird das alte gelöscht.', 'Then the old one is deleted.')}`,
+                `${both}: ${t(`Das neue Video heißt „${first}“. Incyclist bleibt beim alten, bis du „In Incyclist aktualisieren“ klickst.`, `The new video becomes “${first}”. Incyclist stays with the old one until you click “Update in Incyclist”.`)}`,
+                '', ...effort, working
+            ].join('\n')
+        })
+        return answer === 0 ? { ...job, handover: played } : answer === 1 ? { ...job, items: job.items.map(i => played.includes(i.id) ? { ...i, replaces: undefined } : i) } : undefined
+    }
 
     if (!found.length) {
         const answer = await window.studio.choose({
@@ -1154,6 +1175,30 @@ const startProgress = (total: number) => {
     if (get().search) void window.studio.stopSearch()
 }
 
+/** the folders are compared as they are written: the same folder with another path is asked about like any other one */
+const isIn = (dir: string, file: string) => sameFile(inFolder(dir, file.split(/[\\/]/).at(-1)!).replaceAll(/[\\/]+/g, '/'), file.replaceAll(/[\\/]+/g, '/'))
+
+/** A video that Incyclist plays is never written over: the new one gets another name. `foreign`: ids of the videos that stay, as this app has not written them */
+const nameVideos = async (job: ExportJob): Promise<{ job: ExportJob, played: string[], foreign: boolean }> => {
+    const used = new Map<ExportItem, { file: string, use: VideoUse }[]>(), inUse = (i: ExportItem) => used.get(i)?.some(u => u.use === 'this' || u.use === 'foreign')
+    for (const item of job.items.filter(i => !i.reuse?.move)) {
+        const dir = item.dir ?? job.dir, record = get().project.exports?.[item.id], last = record && recordedVideo(record)
+        const files = [...new Set([inFolder(dir, `${item.base}.mp4`), ...last && isIn(dir, last) ? [last] : []])]
+        const uses = await window.studio.videoUsage(files.map(file => ({ id: item.id, file })))
+        used.set(item, files.map((file, i) => ({ file, use: uses[i] })).filter(u => u.use !== 'none'))
+    }
+    // Incyclist was asked to take the last one and did not answer yet: it gets the new one instead, without a question
+    const played = job.items.filter(i => isEncoded(i) && inUse(i) && !used.get(i)!.some(u => u.use === 'asked')).map(i => i.id)
+    const items = await Promise.all(job.items.map(async item => {
+        const uses = used.get(item)
+        // never two questions: if there is one about Incyclist, nothing else is written over either
+        if (!uses || !uses.length && !(played.length && isEncoded(item))) return item
+        const names = [...await window.studio.filesIn(item.dir ?? job.dir), ...uses.map(u => u.file.split(/[\\/]/).at(-1)!)], replaces = uses.filter(u => u.use !== 'other').map(u => u.file)
+        return { ...item, videoName: nextVideoName(item.base, names), ...isEncoded(item) && replaces.length ? { replaces } : {} }
+    }))
+    return { job: { ...job, items }, played, foreign: job.items.some(i => played.includes(i.id) && used.get(i)!.some(u => u.use === 'foreign')) }
+}
+
 /** A small version to watch in Incyclist before the long export. It asks nothing and does not count as an export */
 export const runQuick = (only?: string) => guarded(undefined, async () => {
     const { project, placements, track } = get()
@@ -1167,6 +1212,7 @@ export const runQuick = (only?: string) => guarded(undefined, async () => {
     try {
         const done = await window.studio.export(job)
         done?.forEach(remember)
+        await loadIncyclist()
         if (done?.length) notify(done.length === 1 ? t('Schnellvorschau fertig.', 'Quick preview ready.') : t(`${done.length} Schnellvorschauen fertig.`, `${done.length} quick previews ready.`), true, { label: t('Im Ordner zeigen', 'Show in folder'), run: () => window.studio.reveal(done[0].xml) })
     }
     finally { remember = undefined; set({ exportProgress: undefined }) }
@@ -1182,9 +1228,10 @@ export const runExport = (only?: string, save = false) => guarded(undefined, asy
     const states = await exportStates(), ready = Object.keys(states).filter(id => states[id] === 'ready')
     // the files can have disappeared a moment ago
     save &&= project.candidates.every(c => only && c.id !== only || ready.includes(c.id))
-    const dir = save ? undefined : await window.studio.chooseFolder()
+    const dir = save ? undefined : await window.studio.chooseFolder(only ? project.exports?.[only]?.dir : Object.values(project.exports ?? {}).at(-1)?.dir)
     if (!dir && !save) return
-    const plan = createExportJob(project, placements, track, dir, only, ready)
+    const inIncyclist = await window.studio.inIncyclist(project.candidates.map(c => c.id))
+    const { job: plan, ...use } = await nameVideos(createExportJob(project, placements, track, dir, only, ready, inIncyclist))
     const foreign = save ? plan.items.filter(i => project.exports![i.id].imported) : []
     const theirs = (await Promise.all(foreign.flatMap(i => exportedFiles(i.base, !i.program).filter(f => !f.endsWith('.mp4')).map(async name => await window.studio.fileSize(inFolder(i.dir!, name)) === undefined ? [] : [name])))).flat()
     if (theirs.length && !await window.studio.ask({
@@ -1193,7 +1240,7 @@ export const runExport = (only?: string, save = false) => guarded(undefined, asy
         yes: t('Ersetzen', 'Replace'), no: t('Abbrechen', 'Cancel')
     })) return
     // the question above has named the files
-    const found = await findVideos(plan), job = foreign.length ? plan : await confirmExport(plan, found, dir && await window.studio.freeSpace(dir).catch(() => undefined) || undefined)
+    const found = await findVideos(plan), job = foreign.length ? plan : await confirmExport(plan, found, use, dir && await window.studio.freeSpace(dir).catch(() => undefined) || undefined)
     if (!job) return
     if (job.items.some(isEncoded) && lacks(ffmpeg, project.exportSettings.codec)) {
         const codec = CODEC_NAMES[project.exportSettings.codec]
@@ -1203,7 +1250,7 @@ export const runExport = (only?: string, save = false) => guarded(undefined, asy
     // at once for every video: the finished ones are not encoded again after the others were cancelled
     const visible = hasPrivacy(get()), blurred = Object.fromEntries(job.items.map(i => [i.id, privacyOf(project.candidates.find(c => c.id === i.id)!).blurred]))
     remember = route => {
-        const { id, video, dir, base, key, frames, size, missing } = route, item = job.items.find(i => i.id === id), kept = item?.video === 'keep', record = { dir, base, key: key!, frames, size }
+        const { id, video, dir, base, key, frames, size, missing, stamp } = route, item = job.items.find(i => i.id === id), kept = item?.video === 'keep', record = { dir, base, key: key!, frames, size, stamp }
         // a video that does not fit is not taken for the video of this route
         const known = !missing && (!kept || found.some(f => f.id === id && f.fits))
         // the path protects a kept video: it is not renamed together with the route
@@ -1215,6 +1262,7 @@ export const runExport = (only?: string, save = false) => guarded(undefined, asy
         const done = await window.studio.export(job)
         // the message about a route can arrive after this answer
         done?.forEach(remember)
+        await loadIncyclist()
         if (done?.length) {
             const encoded = job.items.filter(isEncoded).length
             notify(save ? t('Route aktualisiert, das Video ist unverändert.', 'Route updated, the video is the same.')
@@ -1225,13 +1273,100 @@ export const runExport = (only?: string, save = false) => guarded(undefined, asy
     finally { remember = undefined; set({ exportProgress: undefined }) }
 })
 
+// ---- Incyclist on the same computer ----------------------------------------------------------------------------
+
+const candidateName = (id: string) => get().project.candidates.find(c => c.id === id)?.name ?? ''
+export const loadIncyclist = async (): Promise<IncyclistState | undefined> => {
+    const before = get().incyclist?.routes ?? {}
+    try {
+        const incyclist = await window.studio.incyclist(get().project.candidates.map(c => c.id))
+        set({ incyclist })
+        for (const [id, { request, failed }] of Object.entries(incyclist.routes)) {
+            const was = before[id]?.request
+            if (was && !request && !failed && incyclist.routes[id].installed?.video === was.video && candidateName(id)) notify(t(`„${candidateName(id)}“ ist jetzt in Incyclist.`, `“${candidateName(id)}” is in Incyclist now.`), true)
+        }
+        return incyclist
+    }
+    // everything else works without it
+    catch (err) { console.warn(cleanError(err)); return undefined }
+}
+
+/** The answers come some seconds after a request, or much later. What the user does in Incyclist is seen when they come back */
+const watchIncyclist = () => {
+    let count = 0
+    const look = async () => {
+        const state = await loadIncyclist(), { incyclistDialog } = get()
+        if (!incyclistDialog || state?.app !== 'ready') return
+        set({ incyclistDialog: undefined })
+        void incyclistDialog.run()
+    }
+    const focus = () => void look()
+    const timer = setInterval(() => {
+        const open = Object.values(get().incyclist?.routes ?? {}).flatMap(r => r.request ? [Date.now() - Date.parse(r.request.at)] : [])
+        if (open.length && (Math.min(...open) < ANSWER_TIME + 2000 || ++count % 5 === 0)) void loadIncyclist()
+    }, 1000)
+    window.addEventListener('focus', focus)
+    void loadIncyclist()
+    return () => { clearInterval(timer); window.removeEventListener('focus', focus) }
+}
+
+export interface ReadyRoute extends HandoverRoute { /** the files say the same as the project */ current: boolean, dir: string, size: number }
+/** the exported routes, as Incyclist would get them */
+export const exportedRoutes = (): Record<string, ReadyRoute> => {
+    const { project, placements, track } = get()
+    if (!track) return {}
+    return Object.fromEntries(project.candidates.flatMap(c => {
+        const record = project.exports?.[c.id]
+        if (!record) return []
+        try {
+            const { stamp } = createExportJob(project, placements, track, record.dir, c.id).items[0]
+            return [[c.id, { id: c.id, xml: inFolder(record.dir, `${record.base}.xml`), video: recordedVideo(record), stamp, current: !!stamp && record.stamp === stamp, dir: record.dir, size: record.size }]]
+        }
+        // nothing was filmed in this part any more
+        catch { return [] }
+    }))
+}
+
+/** Gives the exported routes to Incyclist, or their quick previews. They stay where they are. What has changed since the export is written first */
+export const installRoutes = (only?: string, quick = false): Promise<void> => guarded(undefined, async () => {
+    const ids = only ? [only] : get().project.candidates.filter(c => c.enabled).map(c => c.id), xml = quick ? get().quick[ids[0]]?.xml : exportedRoutes()[ids[0]]?.xml
+    const state = await loadIncyclist()
+    if (state?.app !== 'ready') { set({ incyclistDialog: { xml, run: () => installRoutes(only, quick) } }); return }
+    if (!quick && ids.some(id => !exportedRoutes()[id]?.current)) {
+        await runExport(only, true)
+        // cancelled, or it has failed: there is a message already
+        if (ids.some(id => !exportedRoutes()[id]?.current)) return
+    }
+    const routes = quick ? ids.flatMap((id): HandoverRoute[] => { const q = get().quick[id]; return q ? [{ id, xml: q.xml, video: q.video, stamp: q.stamp, quick }] : [] }) : ids.map(id => exportedRoutes()[id])
+    // what Incyclist has already, or has just been asked for while the files were written
+    const now = (quick ? state : await loadIncyclist()) ?? state
+    const wanted = routes.filter(r => !['done', 'answer'].includes(handoverStep(now.routes[r.id], r.stamp, r.video, quick)))
+    await window.studio.install(wanted.map(({ id, xml, video, stamp }) => ({ id, xml, video, stamp, quick })))
+    await loadIncyclist()
+}) as Promise<void>
+
+export const closeIncyclistDialog = () => set({ incyclistDialog: undefined })
+
+export const reasonText = (reason: HandoverReason): string => ({
+    FOLDER_NOT_REACHABLE: t('Incyclist konnte die Route nicht öffnen. Der Ordner ist nicht erreichbar.', 'Incyclist could not open the route. The folder cannot be reached.'),
+    NO_PERMISSION: t('Incyclist darf den Ordner nicht lesen.', 'Incyclist is not allowed to read the folder.'),
+    VIDEO_NOT_FOUND: t('Incyclist hat das Video nicht gefunden.', 'Incyclist did not find the video.'),
+    INVALID_ROUTE: t('Incyclist konnte die Route nicht lesen.', 'Incyclist could not read the route.'),
+    NOT_LOCAL: t('Incyclist kann Routen nur aus einem Ordner übernehmen.', 'Incyclist can only take routes from a folder.'),
+    NOT_SAVED: t('Incyclist konnte die Route nicht speichern. Ist das Laufwerk voll?', 'Incyclist could not save the route. Is the drive full?'),
+    RIDE: t('In Incyclist läuft gerade eine Fahrt. Bitte nach der Fahrt noch einmal versuchen.', 'A ride is going on in Incyclist. Please try again after the ride.'),
+    UNSUPPORTED_VERSION: t('Incyclist braucht zuerst ein Update.', 'Incyclist needs an update first.'),
+    UNKNOWN: t('Incyclist konnte die Route nicht übernehmen.', 'Incyclist could not take the route.')
+})[reason] ?? reason
+
 export const listenToMain = () => {
     const offs = [
         window.studio.onProxyProgress((file, progress) => set(s => s.media[file] ? { media: { ...s.media, [file]: { ...s.media[file], progress } } } : {})),
         window.studio.onExportProgress(p => set(s => s.exportProgress ? { exportProgress: { ...s.exportProgress, ...p } } : {})),
         window.studio.onExported(route => remember?.(route)),
         window.studio.onAddonProgress(bytes => { const { addon, addonLoad } = get(); if (addonLoad !== undefined) set({ addonLoad: addon?.state === 'off' && bytes >= addon.size ? 'checking' : bytes }) }),
-        window.studio.onSearchProgress(at => set(s => s.search?.part ? { search: { ...s.search, at } } : {}))
+        window.studio.onSearchProgress(at => set(s => s.search?.part ? { search: { ...s.search, at } } : {})),
+        watchIncyclist()
     ]
     return () => offs.forEach(off => off())
 }

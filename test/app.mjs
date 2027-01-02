@@ -13,7 +13,7 @@ export const withApp = async (run, env) => {
     const temp = mkdtempSync(path.join(os.tmpdir(), 'ivs-ui-'))
     const shots = path.resolve(process.argv[2] ?? path.join(temp, 'shots')), out = path.join(temp, 'export')
     mkdirSync(shots, { recursive: true }); mkdirSync(out)
-    const app = await _electron.launch({ executablePath: process.env.APP ?? electron, args: [...(process.env.APP ? [] : [root]), `--user-data-dir=${path.join(temp, 'user')}`, '--lang=de'], env: { ...process.env, XDG_DATA_HOME: path.join(temp, 'share'), ...env } })
+    const app = await _electron.launch({ executablePath: process.env.APP ?? electron, args: [...(process.env.APP ? [] : [root]), `--user-data-dir=${path.join(temp, 'user')}`, '--lang=de'], env: { ...process.env, XDG_DATA_HOME: path.join(temp, 'share'), XDG_CONFIG_HOME: path.join(temp, 'config'), ...env } })
     const page = await app.firstWindow()
     page.setDefaultTimeout(8000)
     const problems = []

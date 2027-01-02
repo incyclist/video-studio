@@ -13,6 +13,7 @@ The UI tests start the built app with an empty user folder, so they never touch 
 4. **Drive the app**, with a folder for the screenshots outside of the repository:
    - `node test/ui.mjs <dir>/ui`: from the files to the exported videos
    - `node test/ui-videos.mjs <dir>/videos`: creating and changing videos, menus, unfinished projects
+   - `node test/ui-incyclist.mjs <dir>/incyclist`: installing and updating a route, with a folder that looks like that of Incyclist
    - `node test/ui-privacy.mjs <dir>/privacy`: blurring faces, with an add-on without real models
    - `node test/ui-epm.mjs <dir>/epm`: converting a route without positions
    - `node test/ui-gps.mjs <dir>/gps`: only with real GoPro files in `testdata/gopro`, otherwise it is skipped

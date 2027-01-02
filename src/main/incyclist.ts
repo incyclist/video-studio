@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { isObject } from '../core/check'
 import { type HandoverReason, type HandoverRoute, type IncyclistApp, type IncyclistState, type RouteState, videoFile, type VideoUse } from '../core/handover'
 import { quickDir } from './quick'
 
@@ -63,7 +64,12 @@ export class Incyclist {
     }
 
     private async load(): Promise<Records> {
-        this.records ??= { version: 1, routes: {}, written: {}, replaced: [], ...await readJson<Records>(this.recordsFile) }
+        if (!this.records) {
+            const saved = await readJson<Partial<Records>>(this.recordsFile)
+            const entries = <T>(v: unknown) => isObject(v) ? Object.fromEntries(Object.entries(v).filter(([, e]) => isObject(e))) as Record<string, T> : {}
+            const replaced = Array.isArray(saved?.replaced) ? saved.replaced.filter(r => typeof r?.file === 'string' && typeof r.route === 'string') : []
+            this.records = { version: 1, routes: entries(saved?.routes), written: entries(saved?.written), replaced }
+        }
         return this.records
     }
     private readonly save = () => writeJson(this.recordsFile, this.records)

@@ -1,5 +1,5 @@
 // Blurring faces, from turning it on to the exported video, with an add-on without real models: node test/ui-privacy.mjs [folder for screenshots]
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { data, withApp } from './app.mjs'
@@ -194,5 +194,50 @@ try {
         await page.waitForTimeout(400)
         await shot('p18-small-review')
     }, { PRIVACY_ADDON: makeFakeAddon(folder, true) })
+
+    // a project that was edited by hand, and a recording that cannot be read at its beginning
+    await withApp(async tools => {
+        const { app, page, temp, shot, check, answer, button, project, menu, step, expected } = tools
+        expected.push('search failed')
+        await setUp(tools)
+        // nothing is saved before the first change
+        await step('Start/Ende')
+        const end = page.getByLabel('Ende', { exact: true })
+        await end.fill('0:08:20')
+        await end.press('Enter')
+        await menu('privacy')
+        await button('Laden und aktivieren').click()
+        await page.getByRole('tab', { name: 'Privatsphäre', selected: true }).waitFor({ timeout: 20_000 })
+        const file = path.join(temp, 'edited.ivsproj'), edited = { ...await project(), privacy: { blur: true, find: [], searched: [], unfinished: true } }
+        edited.cuts = [...edited.cuts, { id: 'wrong', t0: 'x' }]
+        writeFileSync(file, JSON.stringify(edited))
+        // nothing is asked, the changes are in the autosave
+        await tools.decide(0)
+        await answer([file])
+        await menu('open')
+        await messages(page).getByText('1 Eintrag der Projektdatei ist beschädigt').waitFor({ timeout: 60_000 })
+        await shot('p20-damaged')
+        await app.evaluate(({ ipcMain }) => {
+            const searched = globalThis.searched = []
+            ipcMain.removeHandler('searchFaces')
+            ipcMain.handle('searchFaces', (_, part) => {
+                const key = `${part.file.split(/[\\/]/).at(-1)} ${part.from}`
+                searched.push(key)
+                if (searched[0] === key) throw new Error('damaged')
+                return [{ path: [[part.from + 1, 0.5, 0.5, 0.1], [part.from + 2, 0.5, 0.5, 0.1]] }]
+            })
+        })
+        await tools.tab('Videos festlegen')
+        await page.locator('.candidate .edit').first().click()
+        await page.getByRole('tab', { name: 'Privatsphäre' }).click()
+        await button('Weitersuchen').click()
+        await page.getByText('lassen sich nicht durchsuchen').waitFor({ timeout: 20_000 })
+        await shot('p21-unreadable')
+        const calls = () => app.evaluate(() => globalThis.searched), first = await calls(), { privacy } = await project()
+        check(first.length > 1 && privacy.finds.length === first.length - 1 && privacy.searched.length > 0, `the search goes on behind a part that cannot be read, ${privacy.finds.length} finds are saved (${first.join(', ')})`)
+        await button('Rest durchsuchen').click()
+        await page.waitForTimeout(1000)
+        check((await calls()).slice(first.length).join() === first[0], 'searching again only tries the part that is missing')
+    }, { PRIVACY_ADDON: makeFakeAddon(path.join(folder, 'edited')) })
 }
 finally { rmSync(folder, { recursive: true, force: true }) }

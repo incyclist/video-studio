@@ -1,5 +1,7 @@
-import { readSettings, STANDARD } from './presets'
+import { isObject } from './check'
+import { STANDARD } from './presets'
 import type { Find, Searched } from './privacy'
+import { checkProject } from './projectFile'
 import type { LicenceId } from './rights'
 
 /**
@@ -287,25 +289,26 @@ export const defaultProject = (): Project => ({
     exportSettings: STANDARD
 })
 
-/** Reads a project file, also those of version 0.1 */
-export const readProject = (json: string): Project | undefined => {
-    const saved = JSON.parse(json)
+/** Reads a project file, also those of version 0.1. The user may have edited it: what is missing or wrong never gets into the project. `onLost` gets the number of entries that were left out */
+export const readProject = (json: string, onLost?: (count: number) => void): Project | undefined => {
+    let saved: any
+    try { saved = JSON.parse(json) } catch { return undefined }
     if (![1, 2].includes(saved?.version) || !Array.isArray(saved.videoFiles)) return undefined
-    const base = defaultProject()
-    const { chain, loop, country = '', description = '' } = saved.exportSettings ?? {}
-    const project: Project = { ...base, ...saved, version: 2, sync: { ...base.sync, ...saved.sync }, exportSettings: readSettings(saved.exportSettings) }
+    const { chain, loop, country = '', description = '' } = saved.exportSettings ?? {}, { segments, licence, ...rest } = saved
     if (saved.version === 1) {
-        const old: (Interval & { id: string, name: string, previewT: number, enabled: boolean })[] = saved.segments ?? []
+        const old: { id?: unknown }[] = Array.isArray(segments) ? segments.filter(isObject) : []
         const nextOf = (i: number) => old[i + 1]?.id ?? (loop && i ? old[0].id : undefined)
-        project.candidates = old.map((s, i) => ({ ...s, country, description, parts: [], next: chain ? nextOf(i) : undefined }))
-        delete (project as { segments?: unknown }).segments
+        rest.candidates = old.map((s, i) => ({ ...s, country, description, parts: [], next: chain ? nextOf(i) : undefined }))
     }
+    let lost = 0
+    const project = checkProject(rest, defaultProject(), () => { lost++ })
+    if (!project) return undefined
     // a suggestion that was left out had been replaced by a video of the user
     project.candidates = project.candidates.filter(c => c.enabled || !c.suggested).map(c => ({ ...c, enabled: true }))
     // up to version 0.4 there was one text at the beginning of all videos
-    const { licence } = saved
-    delete (project as { licence?: unknown }).licence
-    if (licence?.enabled && Object.values(licence.text ?? {}).some(v => typeof v === 'string' && v.trim()))
-        project.infoTexts = [...project.candidates.map(c => ({ id: `rights-${c.id}`, t: c.t0, text: licence.text, rights: { video: c.id, start: true, edited: '' } })), ...project.infoTexts]
+    const text = isObject(licence?.text) ? Object.fromEntries(Object.entries(licence.text).filter((e): e is [string, string] => typeof e[1] === 'string')) : {}
+    if (licence?.enabled && Object.values(text).some(v => v.trim()))
+        project.infoTexts = [...project.candidates.map(c => ({ id: `rights-${c.id}`, t: c.t0, text, rights: { video: c.id, start: true, edited: '' } })), ...project.infoTexts]
+    if (lost) onLost?.(lost)
     return project
 }

@@ -88,8 +88,17 @@ const ownFaces = (faces: Box[], people: Box[]): Map<Box, Box> => {
     return res
 }
 
+/** score of a person: usually, or at its best. Less is a sign or a hedge */
+const LIKELY_PERSON = 0.4, CLEAR_PERSON = 0.6
+
+/** The second look: a face stays one if it is enlarged, a sign, a lamp or a wheel does not. It is searched in these sizes (pixels), the score in the middle counts */
+export const LOOK = 320, LOOK_SIZES = [32, 60, 110]
+const LOOK_SCORE = 0.6
+export const isFace = (scores: number[]) => [...scores].sort((a, b) => a - b)[scores.length >> 1] >= LOOK_SCORE
+
 interface Seen { at: number, person: Box, face?: Box }
-interface Track { seen: Seen[] }
+/** `sure`: the face has passed the second look */
+interface Track { seen: Seen[], sure?: boolean }
 
 const predict = (t: Track, at: number): Box => {
     const b = t.seen.at(-1)!, a = t.seen.at(-2)
@@ -99,10 +108,40 @@ const predict = (t: Track, at: number): Box => {
     return { ...b.person, x: b.person.x + (b.person.x - a.person.x) * f, y: b.person.y + (b.person.y - a.person.y) * f, w: b.person.w * size, h: b.person.h * size }
 }
 
+const isSomebody = ({ seen, sure }: Track) => {
+    const people = seen.map(s => s.person.score).sort((a, b) => a - b)
+    return !!sure && (people[people.length >> 1] >= LIKELY_PERSON || people.at(-1)! >= CLEAR_PERSON)
+}
+
 /** a person that has not been seen for this time (s) is a new one afterwards */
 const LOST = 0.8
 /** the cover stays for this time (s) before and after a person is seen */
 const LINGER = 0.3
+
+/** the head of somebody in one picture, in pixels. `seen`: with a face, not only where it has to be */
+interface Head { at: number, head: PathPoint, person: Box, seen: boolean }
+interface Piece { heads: Head[], known: boolean }
+
+/** seconds without the person, and a head that moves that much (parts of its size) meanwhile, until it is somebody else */
+const SAME_GAP = 0.8, SAME_PLACE = 1.2, SAME_FACE = 0.4
+/** the part of the smaller box that lies within the other one */
+const SAME_BOX = 0.7
+const within = (a: Box, b: Box) => { const o = overlap(a, b), sum = a.w * a.h + b.w * b.h; return o * sum / (1 + o) / Math.min(a.w * a.h, b.w * b.h) }
+
+/**
+ * For somebody with a bike there are often two boxes, one with and one without it, and the face belongs to one or the other. So both are the same if they
+ * usually lie on each other, with the head in the same place. Two faces in one picture are two people,
+ * unless the same one was found twice. `a` begins earlier.
+ */
+const isSame = ({ heads: a }: Piece, { heads: b }: Piece) => {
+    const close = (p: PathPoint, q: PathPoint, limit = SAME_PLACE) => Math.hypot(p[1] - q[1], p[2] - q[2]) < limit * Math.max(p[3], q[3])
+    const end = a.at(-1)!, next = b[0]
+    if (next.at > end.at) return next.at - end.at < SAME_GAP && close(end.head, next.head) && Math.abs(Math.log(end.person.h / next.person.h)) < 0.8
+    const here = new Map(a.map(h => [h.at, h])), both = b.flatMap(h => { const o = here.get(h.at); return o ? [[h, o]] : [] })
+    if (both.some(([p, q]) => p.seen && q.seen && !close(p.head, q.head, SAME_FACE))) return false
+    const path = a.map(h => h.head), during = b.filter(h => h.at <= end.at), near = during.filter(h => { const o = headAt({ path }, h.at)!; return close(h.head, [h.at, o.x, o.y, o.size]) })
+    return 2 * near.length >= during.length && 2 * both.filter(([p, q]) => within(p.person, q.person) > SAME_BOX).length >= both.length
+}
 
 /** Follows the people of a recording. Pictures have to come in the order of time. */
 export class HeadFinder {
@@ -123,7 +162,8 @@ export class HeadFinder {
         return [...wanted]
     }
 
-    add(at: number, faces: Box[], people: Box[]) {
+    /** The result needs the second look: `confirm` has to be called for those that are faces */
+    add(at: number, faces: Box[], people: Box[]): { face: Box, confirm(): void }[] {
         const free = withoutDoubles(people).filter(p => p.score >= PERSON || faces.some(f => f.score >= SURE_FACE && isOn(f, p)) || this.active.some(t => overlap(predict(t, at), p) > 0.3))
         const owned = ownFaces(faces, free), known = new Set(owned.values())
         // where people hide each other, there are more faces than people
@@ -146,25 +186,48 @@ export class HeadFinder {
         const lost = (t: Track) => at - t.seen.at(-1)!.at > LOST
         this.done.push(...this.active.filter(lost))
         this.active = this.active.filter(t => !lost(t))
+        return this.active.flatMap(t => { const { at: last, face } = t.seen.at(-1)!; return face && last === at && !t.sure ? [{ face, confirm: () => { t.sure = true } }] : [] })
     }
 
     /** `from`, `to`: what was searched, seconds in the file */
     finish(from: number, to: number): HeadTrack[] {
         this.done.push(...this.active)
         this.active = []
-        return this.done.splice(0).filter(t => t.seen.some(s => s.face)).map(t => this.cover(t, from, to))
+        return this.join(this.done.splice(0).map(t => ({ heads: this.headsOf(t), known: isSomebody(t) }))).map(path => this.cover(path, from, to))
     }
 
-    private cover({ seen }: Track, from: number, to: number): HeadTrack {
+    /** Close to the camera the box of a person jumps, and the rest looks like somebody else: pieces that show the same head become one */
+    private join(pieces: Piece[]): PathPoint[][] {
+        const all = [...pieces].sort((a, b) => a.heads[0].at - b.heads[0].at)
+        for (let i = 0; i < all.length; i++) for (let k = i + 1; k < all.length;) {
+            const a = all[i], b = all[k]
+            if (!isSame(a, b)) { k++; continue }
+            const heads = new Map(a.heads.map(h => [h.at, h]))
+            for (const h of b.heads) if (h.seen || !heads.has(h.at)) heads.set(h.at, h)
+            all[i] = { heads: [...heads.values()].sort((a, b) => a.at - b.at), known: a.known || b.known }
+            all.splice(k, 1)
+            // it has changed: others can belong to it as well now
+            k = i + 1
+        }
+        return all.filter(p => p.known).map(p => p.heads.map(h => h.head))
+    }
+
+    private headsOf({ seen }: Track): Head[] {
+        const heads = (place: (s: Seen) => PathPoint) => seen.map(s => ({ at: s.at, head: place(s), person: s.person, seen: !!s.face }))
         const middle = (v: number[]) => v.sort((a, b) => a - b)[v.length >> 1], hits = seen.filter(s => s.face)
+        if (!hits.length) return heads(({ at, person: p }) => [at, p.x, p.y - 0.4 * p.h, 0.25 * p.h])
         // where the head of this person is, in parts of the height of the person
         const dx = middle(hits.map(s => (s.face!.x - s.person.x) / s.person.h)), dy = middle(hits.map(s => (s.face!.y - (s.person.y - s.person.h / 2)) / s.person.h))
         const size = Math.min(0.3, Math.max(0.12, middle(hits.map(s => Math.max(s.face!.w * 1.25, s.face!.h) / s.person.h))))
-        const path = seen.map(({ at, person: p, face: f }): [number, number, number, number] => {
+        return heads(({ at, person: p, face: f }) => {
             const usual = { x: p.x + dx * p.h, y: p.y - p.h / 2 + dy * p.h, d: size * p.h }
             // helmet and hair belong to it
             return f ? [at, f.x, f.y - 0.08 * f.h, Math.max(f.w * 1.25, f.h) * 1.5] : [at, usual.x, usual.y, usual.d * 1.6]
         })
+    }
+
+    private cover(seen: PathPoint[], from: number, to: number): HeadTrack {
+        const path = [...seen]
         const beyond = (a: typeof path[0], b: typeof path[0], at: number): typeof path[0] => {
             const f = b[0] === a[0] ? 0 : (at - b[0]) / (b[0] - a[0])
             return [at, b[1] + (b[1] - a[1]) * f, b[2] + (b[2] - a[2]) * f, b[3] * 1.15]

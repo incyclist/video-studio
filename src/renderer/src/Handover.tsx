@@ -86,7 +86,7 @@ export const IncyclistDialog = () => {
             : t('Installiere Incyclist und öffne es einmal.', 'Install Incyclist and open it once.')} {t('Komm dann hierher zurück, es geht von selbst weiter.', 'Then come back here, it goes on by itself.')}</p>
         {!old && <div className="info message"><Icon name="info" /><div>{t('Du fährst an einem anderen Computer? Importiere den Ordner dort in Incyclist.', 'Do you ride on another computer? Import the folder in Incyclist there.')} {xml && <button className="link inline" onClick={() => window.studio.reveal(xml)}>{t('Im Ordner zeigen', 'Show in folder')}</button>}</div></div>}
         <div className="row actions"><span className="right" /><button onClick={closeIncyclistDialog}>{t('Schließen', 'Close')}</button>
-            {!old && <button className="primary" onClick={() => window.open('https://incyclist.com')}><Icon name="external-link" />{t('Incyclist holen', 'Get Incyclist')}</button>}
+            {!old && <button className="primary" onClick={() => window.open('https://incyclist.com', '_blank', 'noopener')}><Icon name="external-link" />{t('Incyclist holen', 'Get Incyclist')}</button>}
             {old && platform === 'darwin' && <button className="primary" onClick={() => openIncyclist()}><Icon name="external-link" />{t('Incyclist öffnen', 'Open Incyclist')}</button>}</div>
     </dialog>
 }

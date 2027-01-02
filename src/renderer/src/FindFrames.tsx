@@ -3,7 +3,7 @@ import { headAt } from '../../core/heads'
 import { t } from './i18n'
 import { Icon } from './Icon'
 import { openFindMenu } from './Menu'
-import { editFind, moveBox, toggleFind, useStudio } from './store'
+import { deleteFind, editFind, moveBox, useStudio } from './store'
 
 interface Size { width: number, height: number }
 
@@ -41,14 +41,11 @@ const DrawnBox = ({ width, height }: Size) => {
 export const FindFrames = ({ file, at, width, height }: Size & { file: string, at: number }) => {
     const { project: { privacy }, selectedId, box, time } = useStudio()
     if (!width) return null
-    const here = (privacy?.finds ?? []).flatMap(find => { const head = find.file === file && find.id !== box?.find ? headAt(find, at) : undefined; return head ? [{ find, head }] : [] })
+    const here = (privacy?.finds ?? []).flatMap(find => { const head = find.file === file && !find.off && find.id !== box?.find ? headAt(find, at) : undefined; return head ? [{ find, head }] : [] })
     return <div className="frames" style={{ '--ratio': width / height } as CSSProperties}>
-        {here.map(({ find, head }) => {
-            const off = find.off || !privacy!.blur
-            return <div key={find.id} className={`frame ${off ? 'off' : ''} ${find.id === selectedId ? 'selected' : ''}`} style={place(head)} title={t('Doppelklick: Rahmen ändern', 'Double-click: change the box')}
-                onClick={() => useStudio.setState({ selectedId: find.id, playing: false })} onDoubleClick={() => editFind(find.id)} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); openFindMenu(e, find, time) }}>
-                {find.off ? null : <button className="close" aria-label={find.kind === 'manual' ? t('Löschen', 'Delete') : t('Nicht unkenntlich machen', 'Do not blur')} title={find.kind === 'manual' ? t('Löschen', 'Delete') : t('Nicht unkenntlich machen', 'Do not blur')} onClick={e => { e.stopPropagation(); toggleFind(find.id) }} onDoubleClick={e => e.stopPropagation()}><Icon name="x" size={12} /></button>}</div>
-        })}
+        {here.map(({ find, head }) => <div key={find.id} className={`frame ${privacy!.blur ? '' : 'off'} ${find.id === selectedId ? 'selected' : ''}`} style={place(head)} title={t('Doppelklick: Rahmen ändern', 'Double-click: change the box')}
+            onClick={() => useStudio.setState({ selectedId: find.id, playing: false })} onDoubleClick={() => editFind(find.id)} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); openFindMenu(e, find, time) }}>
+            <button className="close" aria-label={t('Löschen', 'Delete')} title={t('Löschen', 'Delete')} onClick={e => { e.stopPropagation(); deleteFind(find.id) }} onDoubleClick={e => e.stopPropagation()}><Icon name="x" size={12} /></button></div>)}
         {box && box.file === file && Math.abs(box.time - time) < 0.02 && <DrawnBox width={width} height={height} />}
     </div>
 }

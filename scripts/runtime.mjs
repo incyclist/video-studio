@@ -4,7 +4,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -20,7 +20,7 @@ const INTEGRITY = {
     [`onnxruntime-common-${MAC_INTEL}`]: 'sha512-5LFsC9Dukzp2WV6kNHYLNzp8sT6V02IubLCbzw2Xd6X5GOlr65gAX6xiJwyi2URJol/s71gaQLC5F2C25AAR2w=='
 }
 /** the models only use the processor. The last one is contained twice, the other name is the one that is used */
-const UNUSED = ['DirectML.dll', 'dxcompiler.dll', 'dxil.dll', `libonnxruntime.${V}.dylib`]
+const UNUSED = new Set(['DirectML.dll', 'dxcompiler.dll', 'dxil.dll', `libonnxruntime.${V}.dylib`])
 
 const download = async url => {
     const res = await fetch(url)
@@ -55,13 +55,15 @@ export const prepareRuntime = async system => {
         cpSync(file, path.join(dir, name === 'LICENSE' ? 'ONNX-Runtime-LICENSE.txt' : 'ONNX-Runtime-ThirdPartyNotices.txt'))
     }
     cpSync(common, path.join(modules, 'onnxruntime-common'), { recursive: true, filter: f => !/\.map$|\/(lib|src)$/.test(f.replaceAll('\\', '/').slice(common.length)) })
-    for (const part of ['package.json', 'dist', bin]) cpSync(path.join(runtime, part), path.join(modules, 'onnxruntime-node', part), { recursive: true, filter: f => !f.endsWith('.map') && !UNUSED.includes(path.basename(f)) })
+    for (const part of ['package.json', 'dist', bin]) cpSync(path.join(runtime, part), path.join(modules, 'onnxruntime-node', part), { recursive: true, filter: f => !f.endsWith('.map') && !UNUSED.has(path.basename(f)) })
     // last: the app takes a folder with this file as complete
     writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ private: true, version }))
     console.log(`ONNX Runtime ${version} for ${system}`)
 }
 
 /** hook of electron-builder, `arch` is a number there */
-export default ({ electronPlatformName, arch }) => prepareRuntime(`${electronPlatformName}-${{ 1: 'x64', 3: 'arm64' }[arch]}`)
+export default function beforePack({ electronPlatformName, arch }) {
+    return prepareRuntime(`${electronPlatformName}-${{ 1: 'x64', 3: 'arm64' }[arch]}`)
+}
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await prepareRuntime(process.argv[2] ?? `${process.platform}-${process.arch}`)

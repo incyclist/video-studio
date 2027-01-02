@@ -7,7 +7,13 @@ await withApp(async ({ app, page, temp, out, shot, check, answer, decide, questi
     const appDir = path.join(temp, 'config', 'Incyclist'), folder = name => path.join(appDir, 'video-studio', name), list = path.join(appDir, 'routes', 'db.json')
     const json = (file, content) => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, JSON.stringify(content)) }
     const requests = () => existsSync(folder('requests')) ? readdirSync(folder('requests')).filter(f => f.endsWith('.json')).map(f => JSON.parse(readFileSync(path.join(folder('requests'), f), 'utf8'))) : []
-    const until = async (what, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end;) { if (what()) return true; await page.waitForTimeout(100) } return false }
+    const until = async (what, ms = 8000) => {
+        for (const end = Date.now() + ms; Date.now() < end;) {
+            if (what()) return true
+            await page.waitForTimeout(100)
+        }
+        return false
+    }
     /** what Incyclist does with the next request */
     const incyclist = async (status, reason) => {
         await until(() => requests().some(r => r.type === 'install'))

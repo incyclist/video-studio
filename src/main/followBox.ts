@@ -52,7 +52,7 @@ export const followBox = async (task: FollowTask, onProgress: (at: number) => vo
         for (let end = first.time; end - from > frame / 2;) {
             const start = Math.max(from, end - PART), part: Picture[] = []
             for await (const p of read(start, end)) if (p.time < end - frame / 2) part.push(p)
-            if (part.length) yield part.reverse()
+            if (part.length) yield part.toReversed()
             end = start
         }
     })())

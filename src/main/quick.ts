@@ -3,7 +3,7 @@ import path from 'node:path'
 import { nextVideoName } from '../core/handover'
 import { exportCandidates, type ExportedRoute, type ExportJob, type ExportProgress } from './exporter'
 
-const OURS = /_quick\.xml$/
+const OURS = '_quick.xml'
 
 /** the folder of a route */
 export const quickDir = (root: string, id: string) => path.join(root, id.replaceAll(/[^\w-]/g, '_').slice(0, 80))
@@ -14,7 +14,7 @@ export const quickDir = (root: string, id: string) => path.join(root, id.replace
  */
 export const exportQuick = async (job: ExportJob, root: string, onProgress: (p: ExportProgress) => void, signal?: AbortSignal, onRoute?: (r: ExportedRoute) => unknown): Promise<ExportedRoute[]> => {
     const items = await Promise.all(job.items.map(async item => {
-        const dir = quickDir(root, item.id), files = await readdir(dir).catch(() => []), base = files.find(f => OURS.test(f))?.slice(0, -4) ?? item.base
+        const dir = quickDir(root, item.id), files = await readdir(dir).catch(() => []), base = files.find(f => f.endsWith(OURS))?.slice(0, -4) ?? item.base
         return { ...item, dir, base, videoName: nextVideoName(base, files) }
     }))
     return exportCandidates({ ...job, dir: root, items }, onProgress, signal, onRoute)

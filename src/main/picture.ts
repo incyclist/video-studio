@@ -13,7 +13,9 @@ const imageFormat = async (file: string): Promise<string | undefined> => {
         const head = Buffer.alloc(12)
         await handle.read(head, 0, 12, 0)
         const text = head.toString('latin1')
-        return text.startsWith('\xff\xd8\xff') ? 'jpeg_pipe' : text.startsWith('\x89PNG') ? 'png_pipe' : text.startsWith('RIFF') && text.endsWith('WEBP') ? 'webp_pipe' : undefined
+        if (text.startsWith('\xff\xd8\xff')) return 'jpeg_pipe'
+        if (text.startsWith('\x89PNG')) return 'png_pipe'
+        return text.startsWith('RIFF') && text.endsWith('WEBP') ? 'webp_pipe' : undefined
     }
     finally { await handle.close() }
 }
@@ -39,7 +41,7 @@ export const previewPicture = async (file: string, time: number, signal?: AbortS
         const video = !format && blurs?.length ? (await readVideoInfo(file)).video : undefined, full = 'out_range=pc,format=yuvj420p', scale = `${[...squarePixels(file), PREVIEW_CROP].join()},scale=384:216:flags=lanczos`
         const blur = video && createBlur(blurs!, { ...video, crop: true }, 216, Number(input[1] ?? 0), { num: 1000, den: 1 }, 1, `scale=${full}`)
         await runFfmpeg([...input, '-i', file, ...blur ? [...blur.input, '-filter_complex', `[0:v:0]${scale},format=yuv420p[in];${blur.graph}`, '-map', '[out]'] : ['-map', '0:v:0', '-vf', `${scale}:${full}`], '-frames:v', '1',
-            '-c:v', 'mjpeg', '-q:v', '2', '-f', 'image2pipe', 'pipe:1'], { signal, input: blur && blur.frames, onData: c => chunks.push(c) })
+            '-c:v', 'mjpeg', '-q:v', '2', '-f', 'image2pipe', 'pipe:1'], { signal, input: blur?.frames, onData: c => chunks.push(c) })
         if (chunks.length) return Buffer.concat(chunks)
     }
     throw new Error('The preview image could not be read')

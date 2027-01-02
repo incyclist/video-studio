@@ -31,7 +31,7 @@ const readAvi = async (file: string): Promise<Mp4Info> => {
     const { mtimeMs } = await stat(file)
     const text = await new Promise<string>(resolve => execFile(ffmpegPath(), ['-hide_banner', '-nostdin', '-i', file], { windowsHide: true, timeout: 30_000 }, (_, __, stderr) => resolve(stderr)))
     const time = /Duration: (\d+):(\d+):([\d.]+)/.exec(text), line = /Stream #.*: Video: .*/.exec(text)?.[0] ?? ''
-    const codec = /Video: (\w+)/.exec(line)?.[1], size = /, (\d+)x(\d+)/.exec(line), rate = /([\d.]+) fps/.exec(line) ?? /([\d.]+) tbr/.exec(line)
+    const codec = /Video: (\w+)/.exec(line)?.[1], size = /, (\d{1,6})x(\d{1,6})/.exec(line), rate = /([\d.]{1,12}) fps/.exec(line) ?? /([\d.]{1,12}) tbr/.exec(line)
     if (!time || !codec || !size || !rate) throw new Error('The video cannot be read')
     const duration = Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3]), fps = Number(rate[1]), height = Number(size[2])
     // the pixels of old films are not square
@@ -127,7 +127,7 @@ export const scanVideos = async (files: string[]): Promise<ScanResult> => {
     for (const file of new Set(files)) {
         try {
             const { video, created } = await readVideoInfo(file)
-            if (!video || !video.frames) throw new Error('No video track')
+            if (!video?.frames) throw new Error('No video track')
             const { duration, fps, width, height, codec } = video
             scanned.push({ path: file, created, duration, fps, width, height, codec, lrv: await findLrv(file, duration) })
         }
@@ -165,7 +165,7 @@ const encodeProxy = async (file: string, duration: number, target: string, dir: 
     const temp = target.replace(/\.mp4$/, '.part.mp4')
     const codec = (await readVideoInfo(file)).video?.codec
     const encode = () => runDecoding(codec, decoder => ['-y', ...decoder, '-i', file, '-map', '0:v:0', '-an', '-dn', '-sn', '-map_metadata', '-1',
-        '-vf', 'scale=-2:min(540\\,ih):flags=fast_bilinear,format=yuv420p', '-r', '30', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '27', '-g', '15', '-movflags', '+faststart', temp],
+        '-vf', String.raw`scale=-2:min(540\,ih):flags=fast_bilinear,format=yuv420p`, '-r', '30', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '27', '-g', '15', '-movflags', '+faststart', temp],
         { signal, onProgress: s => onProgress?.(Math.min(1, s / duration)) })
     try {
         await encode()

@@ -8,7 +8,7 @@ import { ADDON_FILES } from '../src/core/addon.ts'
 import { SYSTEMS } from './runtime.mjs'
 
 /** What was there when the models were chosen. Add a newer one here if it was looked at and is not used */
-const KNOWN_YUNET = ['face_detection_yunet_2023mar.onnx', 'face_detection_yunet_2026may.onnx'], KNOWN_YOLOX = '0.3.0'
+const KNOWN_YUNET = new Set(['face_detection_yunet_2023mar.onnx', 'face_detection_yunet_2026may.onnx']), KNOWN_YOLOX = '0.3.0'
 
 const urgent = process.argv.includes('--urgent'), found = []
 /** servers that do not answer for a moment are no finding */
@@ -37,7 +37,7 @@ for (const { name, url, sha256 } of ADDON_FILES) await check(name, async () => {
     return createHash('sha256').update(Buffer.from(await res.arrayBuffer())).digest('hex') === sha256 ? [] : [`has another content, users cannot use it: ${url}`]
 })
 if (!urgent) await check('YuNet', async () => (await json('https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet'))
-    .map(f => f.name).filter(n => n.endsWith('.onnx') && !/int8/.test(n) && !KNOWN_YUNET.includes(n)).map(n => `there is a new model, ${n}`))
+    .map(f => f.name).filter(n => n.endsWith('.onnx') && !/int8/.test(n) && !KNOWN_YUNET.has(n)).map(n => `there is a new model, ${n}`))
 if (!urgent) await check('YOLOX', async () => {
     const { tag_name: tag, html_url: page } = await json('https://api.github.com/repos/Megvii-BaseDetection/YOLOX/releases/latest')
     return tag === KNOWN_YOLOX ? [] : [`there is a new release, ${tag}: ${page}`]
@@ -54,5 +54,6 @@ for (const version of versions) await check(`ONNX Runtime ${version}`, async () 
     return vulns.map(v => `known vulnerability ${v.id}: ${v.summary ?? ''}`)
 })
 
-console.log(found.length ? found.join('\n') : urgent ? 'Models can be loaded, no known vulnerabilities.' : 'Models and ONNX Runtime are up to date.')
+const fine = urgent ? 'Models can be loaded, no known vulnerabilities.' : 'Models and ONNX Runtime are up to date.'
+console.log(found.join('\n') || fine)
 if (found.length) process.exitCode = 1

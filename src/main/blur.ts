@@ -18,7 +18,7 @@ export interface Blur {
     input: string[]
     /** puts the blur onto the pictures from `[in]` */
     graph: string
-    frames(): AsyncGenerator<Buffer>
+    frames(): Iterable<Buffer>
 }
 
 /** `shape`: the recording, `outHeight`: of the pictures that are written, `format`: what is done with them at the end. `at`: seconds in the file of the first picture */
@@ -45,7 +45,7 @@ export const createBlur = (blurs: HeadTrack[], { width, height, crop, ...source 
         }
     }
     const empty = Buffer.alloc(mw * mh * 4)
-    const frames = async function* () {
+    const frames = function* () {
         for (let i = 0; i < count; i++) {
             // the filter fps takes the nearest picture
             const time = pictureTime(at + (i + 0.49) * fps.den / fps.num, source.fps, at)
@@ -59,6 +59,7 @@ export const createBlur = (blurs: HeadTrack[], { width, height, crop, ...source 
     const n = used.length, names = (prefix: string) => used.map(i => `[${prefix}${i}]`).join('')
     // Both are counted, so that the times of the recording cannot shift them. That loses the frame rate: without it ffmpeg would leave out pictures.
     const rate = `fps=${fps.num}/${fps.den}`, counted = `settb=${fps.den}/${fps.num},setpts=N`
+    const below = (k: number) => k ? `o${used[k - 1]}` : 'base', after = (k: number) => k === n - 1 ? `,${rate},${format}[out]` : `[o${used[k]}]`
     const graph = [
         // the overlay loses the last picture of a recording: that one is doubled. The number of pictures to write is limited anyway
         `[in]tpad=stop=1:stop_mode=clone,${counted},split=${n + 1}[base]${names('v')}`,
@@ -67,7 +68,7 @@ export const createBlur = (blurs: HeadTrack[], { width, height, crop, ...source 
             const cell = Math.max(2, LEVELS[i] * H / PATCHES), small = (v: number) => Math.max(2, Math.round(v / cell))
             return [
                 `[v${i}]scale=${small(W)}:${small(H)}:flags=area,scale=${W}:${H}:flags=bicubic[s${i}]`, `[p${i}]scale=${W}:${H}:flags=bilinear,format=gray[m${i}]`,
-                `[s${i}][m${i}]alphamerge[b${i}]`, `[${k ? `o${used[k - 1]}` : 'base'}][b${i}]overlay=format=yuv420${k === n - 1 ? `,${rate},${format}[out]` : `[o${i}]`}`
+                `[s${i}][m${i}]alphamerge[b${i}]`, `[${below(k)}][b${i}]overlay=format=yuv420${after(k)}`
             ]
         })
     ].join(';')

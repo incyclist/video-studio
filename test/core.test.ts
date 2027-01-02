@@ -548,7 +548,7 @@ describe('info texts', () => {
     test('breaks long lines at a space', () => {
         expect(wrap('kurz\n\nzweite')).toEqual(['kurz', '', 'zweite'])
         const lines = wrap('word '.repeat(30))
-        expect(lines.length).toBe(3)
+        expect(lines).toHaveLength(3)
         expect(lines.every(l => l.length <= 55 && !l.startsWith(' ') && !l.endsWith(' '))).toBe(true)
         expect(wrap('x'.repeat(80))).toEqual(['x'.repeat(80)])
     })

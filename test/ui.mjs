@@ -406,7 +406,7 @@ await withApp(async ({ app, page, temp, out, shot, check, canvas, answer, decide
     check(statSync(path.join(out, 'DE_Lahn_Ohm.mp4')).mtimeMs === finished, 'the finished video is not encoded again after the export was cancelled')
     check(files.length === 8 && files.includes('DE_Lahn_Ohm.xml'), `files: ${files.join(', ')}`)
     const xml = readFileSync(path.join(out, 'DE_Lahn_Ohm.xml'), 'utf8')
-    check(['<gpx-import>', '<title>Lahn &amp; Ohm</title>', '<next-video>', '<cut time=', '<segment name=', '<information distance="0" en="Video: Test', '\\naus dem 13. Jahrhundert"', '<copyright-holder>Test Rider</copyright-holder>', '<licence-id>CC-BY-4.0</licence-id>'].every(s => xml.includes(s)), 'gpx-import with title, next-video, cuts, segments and info texts')
+    check(['<gpx-import>', '<title>Lahn &amp; Ohm</title>', '<next-video>', '<cut time=', '<segment name=', '<information distance="0" en="Video: Test', String.raw`\naus dem 13. Jahrhundert"`, '<copyright-holder>Test Rider</copyright-holder>', '<licence-id>CC-BY-4.0</licence-id>'].every(s => xml.includes(s)), 'gpx-import with title, next-video, cuts, segments and info texts')
 
     // only the description changes: the video is not encoded again
     const stamp = file => { const { mtimeMs, size } = statSync(path.join(out, file)); return `${mtimeMs} ${size}` }
@@ -466,7 +466,11 @@ await withApp(async ({ app, page, temp, out, shot, check, canvas, answer, decide
     // nothing German is left in English
     await menu('en')
     const german = []
-    const look = async where => { const text = (await page.locator('body').innerText()).replaceAll('Lahn und Ohm', ''); const m = text.match(/.*([äöüß]|\b(und|der|die|das|nicht|Schnitt|Stopp|Strecke|Aufnahme|Aufnahmen|Bild)\b).*/); if (m) german.push(`${where}: ${m[0]}`) }
+    const look = async where => {
+        const lines = (await page.locator('body').innerText()).replaceAll('Lahn und Ohm', '').split('\n')
+        const line = lines.find(l => /[äöüß]|\b(und|der|die|das|nicht|Schnitt|Stopp|Strecke|Aufnahme|Aufnahmen|Bild)\b/.test(l))
+        if (line) german.push(`${where}: ${line}`)
+    }
     for (const name of ['Load', 'Reference point', 'Choose videos']) { await tab(name); await look(name) }
     await page.locator('.candidate .edit').first().click()
     for (const name of ['Start/end', 'Cuts', 'Tasks', 'Track', 'Texts', 'Details', 'Export']) { await step(name); await page.evaluate(() => document.querySelectorAll('details').forEach(d => { d.open = true })); await look(name) }

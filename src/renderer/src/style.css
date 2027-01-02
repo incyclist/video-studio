@@ -158,9 +158,8 @@ nav button.active, nav button.active:hover:not(:disabled) { background: none; co
 .noimage { width: 100%; aspect-ratio: 16/9; border-radius: 4px; background: #000; display: grid; place-content: center; color: var(--text-muted); }
 img.preview { width: 100%; border-radius: 4px; display: block; }
 .candidate { display: flex; align-items: center; gap: 6px; padding: 6px; }
-.candidate .open { flex: 1; min-width: 0; display: flex; gap: 9px; align-items: center; background: none; border: 0; padding: 0; text-align: left; white-space: normal; }
+.candidate .open { flex: 1; min-width: 0; display: flex; gap: 9px; align-items: center; justify-content: flex-start; background: none; border: 0; padding: 0; text-align: left; white-space: normal; }
 .candidate .open img, .candidate .open .noimage { width: 96px; flex: none; aspect-ratio: 16/9; border-radius: 4px; }
-.candidate .open { justify-content: flex-start; }
 .candidate .open > span:last-child { flex: 1; min-width: 0; display: grid; }
 .candidate:hover:not(.selected) { border-color: var(--border); }
 .candidate.selected { box-shadow: 0 0 0 1px var(--focus); }

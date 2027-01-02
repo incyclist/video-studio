@@ -8,6 +8,11 @@ import { ADDON_FILES, ADDON_VERSION, type AddonProblem, type AddonState } from '
 import { CancelledError } from './ffmpeg'
 
 export class AddonError extends Error { constructor(readonly problem: AddonProblem, cause?: unknown) { super(`ADDON_${problem.toUpperCase()}`, { cause }) } }
+/** what went wrong while a file was being loaded */
+const asAddonError = (err: unknown) => {
+    if (err instanceof AddonError) return err
+    return new AddonError((err as NodeJS.ErrnoException | undefined)?.code === 'ENOSPC' ? 'space' : 'offline', err)
+}
 
 interface Installed { version: string, rate: number }
 
@@ -72,7 +77,7 @@ export class Addon {
                 if (!res.ok || !res.body) throw new AddonError('server')
                 const count = new Transform({ transform(chunk: Buffer, _, done) { bytes += chunk.length; onProgress(bytes); done(bytes > most ? new AddonError('damaged') : null, chunk) } })
                 await pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), count, createWriteStream(target), { signal })
-                    .catch(err => { stop(); throw err instanceof AddonError ? err : new AddonError(err?.code === 'ENOSPC' ? 'space' : 'offline', err) })
+                    .catch(err => { stop(); throw asAddonError(err) })
                 if (await sha256(target) !== wanted) throw new AddonError('damaged')
                 stop()
             }

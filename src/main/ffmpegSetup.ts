@@ -52,8 +52,14 @@ export const checkFfmpeg = async (file: string): Promise<FfmpegState> => {
     const { version, recent } = parsed
     if (!recent) return { state: 'too-old', path: file, version }
     const list = await run(file, ['-hide_banner', '-encoders'])
-    const has = (encoder: string) => !(list instanceof Error) && new RegExp(`^ V\\S+ +${encoder} `, 'm').test(list.out)
+    const has = (encoder: string) => !(list instanceof Error) && new RegExp(String.raw`^ V\S+ +${encoder} `, 'm').test(list.out)
     return has('libx264') ? { state: 'ok', path: file, version, h265: has('libx265'), av1: has('libsvtav1') || has('libaom-av1') } : { state: 'no-encoder', path: file, version }
+}
+
+/** where other apps keep their data */
+const dataFolder = (platform: string, env: NodeJS.ProcessEnv, home: string): string | undefined => {
+    if (platform === 'win32') return env.APPDATA
+    return platform === 'darwin' ? path.posix.join(home, 'Library/Application Support') : env.XDG_CONFIG_HOME || path.posix.join(home, '.config')
 }
 
 /** Where ffmpeg is usually found if it has been installed */
@@ -65,14 +71,18 @@ export const usualPlaces = (platform = process.platform, env = process.env, home
     if (platform === 'darwin') dirs.push('/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin')
     else if (platform === 'linux') dirs.push('/usr/local/bin', '/usr/bin', '/snap/bin', p.join(home, '.local/bin'))
     // the Indoor Cycling app has its own copy
-    const data = platform === 'win32' ? env.APPDATA : platform === 'darwin' ? p.join(home, 'Library/Application Support') : env.XDG_CONFIG_HOME || p.join(home, '.config')
+    const data = dataFolder(platform, env, home)
     if (data) dirs.push(p.join(data, 'Incyclist', 'bin'))
     return [...new Set(dirs)].map(d => p.join(d, name))
 }
 
 /** where the dialog for an installed program starts */
-export const programFolder = (platform = process.platform, env = process.env, exists: (dir: string) => boolean = existsSync) =>
-    (platform === 'win32' ? ['C:\\ffmpeg\\bin', env.ProgramFiles ?? 'C:\\Program Files'] : platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : ['/usr/bin']).find(d => exists(d))
+export const programFolder = (platform = process.platform, env = process.env, exists: (dir: string) => boolean = existsSync) => {
+    let dirs = ['/usr/bin']
+    if (platform === 'win32') dirs = [String.raw`C:\ffmpeg\bin`, env.ProgramFiles ?? String.raw`C:\Program Files`]
+    else if (platform === 'darwin') dirs = ['/opt/homebrew/bin', '/usr/local/bin']
+    return dirs.find(d => exists(d))
+}
 
 const findIn = async (dir: string, depth = 4): Promise<string | undefined> => {
     const entries = await readdir(dir, { withFileTypes: true })
@@ -90,7 +100,7 @@ const findIn = async (dir: string, depth = 4): Promise<string | undefined> => {
 /** The tar of Windows and macOS also reads zip files, the one of Linux only tar files */
 export const unpack = async (archive: string, dir: string): Promise<boolean> => {
     // not the tar of Git for Windows, which takes C: for the name of a computer
-    const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar'
+    const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot ?? String.raw`C:\Windows`, 'System32', 'tar.exe') : 'tar'
     const [program, args] = process.platform === 'linux' && /\.zip$/i.test(archive) ? ['unzip', ['-q', '-o', archive, '-d', dir]] : [tar, ['-xf', archive, '-C', dir]]
     const res = await run(program, args, UNPACK_TIMEOUT)
     return !(res instanceof Error) && res.code === 0

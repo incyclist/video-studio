@@ -15,7 +15,7 @@ await withApp(async ({ page, temp, shot, check, answer, tab, button, project }) 
     const fixes = rec.gps, first = fixes[0], last = fixes.at(-1)
     const gpx = async (name, lat) => {
         const points = Array.from({ length: Math.ceil(rec.duration) + 120 }, (_, i) => {
-            const t = i - 60, p = fixes.find(p => p.t >= t) ?? last, away = t < first.t ? first.t - t : t > last.t ? t - last.t : 0
+            const t = i - 60, p = fixes.find(p => p.t >= t) ?? last, away = Math.max(0, first.t - t, t - last.t)
             return `<trkpt lat="${p.lat + lat + (t < first.t ? -1 : 1) * away * 5e-5}" lon="${p.lng}"><ele>100</ele><time>${new Date((rec.gpsStart + t) * 1000).toISOString()}</time></trkpt>`
         })
         const file = path.join(temp, name)
